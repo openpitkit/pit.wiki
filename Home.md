@@ -1,1 +1,20 @@
-Welcome to the pit wiki!
+# Pit: Pre-trade Integrity Toolkit
+
+Choose a language:
+
+- [English](en/Home)
+- [Русский](ru/Home)
+
+## Source of truth
+
+This wiki is a derived view. Authoritative technical details live in:
+
+- the code and rustdoc in `openpitkit/pit`;
+- the project documents in `pit.git/doc/`.
+
+## Structure
+
+Language-specific pages are stored in root language folders:
+
+- `en/` — English pages
+- `ru/` — Russian pages
