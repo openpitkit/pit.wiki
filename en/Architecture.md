@@ -85,9 +85,9 @@ Policy names must be unique across both stages. `EngineBuilder::build()`
 returns `EngineBuildError::DuplicatePolicyName` if the same policy name appears
 more than once.
 
-`Engine` can only be created through `Engine::builder()` /
-`EngineBuilder::new()`. The builder may still produce an empty engine with no
-policies, but there is no direct default constructor anymore.
+`Engine` is created through `Engine::builder()` / `EngineBuilder::new()`.
+`EngineBuilder` also implements `Default`, so `EngineBuilder::default()` is
+available. The builder may produce an empty engine with no policies.
 
 The engine is **not thread-safe**. If a platform shares it across threads, the
 platform must provide synchronization outside the SDK.
@@ -97,6 +97,12 @@ Internally, engine state lives behind `Rc<RefCell<EngineInner>>`. Deferred
 objects reach back into the engine through `Weak<RefCell<EngineInner>>`.
 This preserves capability isolation: the caller cannot recover the engine API
 from a request or reservation.
+
+**Lifetime contract**: `Engine` must outlive all `Request` and `Reservation`
+objects derived from it. If the engine is dropped while a request or
+reservation is still alive, executing or finalizing that handle returns an
+error. Dropping a `Reservation` after the engine is gone is a silent no-op
+because rollback into a dead engine is meaningless.
 
 ## Two-stage pipeline
 

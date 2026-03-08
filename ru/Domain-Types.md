@@ -207,6 +207,7 @@ assert_eq!(sum.to_decimal().to_string(), "70");
 | `Underflow { param }` | Отрицательный результат для неотрицательного типа |
 | `DivisionByZero { param }` | Делитель равен нулю |
 | `InvalidFloat` | На границе интеграции передан NaN или infinity |
+| `InvalidPrice` | Недопустимое значение цены (например ноль) |
 | `InvalidFormat { param, input }` | Строковый ввод не удалось распарсить |
 
 ## Связанные страницы

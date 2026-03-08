@@ -96,8 +96,8 @@ let policy = OrderValidationPolicy::new();
 - реализованный P&L накапливается по расчётному активу;
 - после срабатывания kill switch остаётся активным до явного вызова
   `reset_pnl()`;
-- знак барьера в текущей реализации не валидируется, поэтому вызывающий код
-  должен передавать положительный абсолютный порог убытка;
+- барьер должен быть положительным значением, представляющим максимально
+  допустимый убыток; конструктор валидирует, что барьер больше нуля;
 - актив без настроенного барьера отклоняется немедленно.
 
 #### Почему PnlKillSwitch важен
@@ -219,18 +219,22 @@ let policy = OrderSizeLimitPolicy::new(
 
 - Нет лимита для расчётного актива:
   Scope: `Order`
+  Code: `RiskConfigurationMissing`
   Reason: `order size limit missing`
   Пример details: `settlement asset USD has no configured limit`
 - Превышено количество:
   Scope: `Order`
+  Code: `OrderQtyExceedsLimit`
   Reason: `order quantity exceeded`
   Пример details: `requested 11, max allowed: 10`
 - Превышен `notional`:
   Scope: `Order`
+  Code: `OrderNotionalExceedsLimit`
   Reason: `order notional exceeded`
   Пример details: `requested 1010, max allowed: 1000`
 - Превышены оба лимита:
   Scope: `Order`
+  Code: `OrderExceedsLimit`
   Reason: `order size exceeded`
   Пример details:
   requested quantity 11, max allowed: 10;
@@ -255,13 +259,13 @@ impl CheckPreTradeStartPolicy for SessionPolicy {
 
     fn check_pre_trade_start(&self, _order: &Order) -> Result<(), Reject> {
         if !self.active.get() {
-            return Err(Reject {
-                code: RejectCode::SystemUnavailable,
-                reason: "session inactive".to_owned(),
-                details: "trading session is closed".to_owned(),
-                policy: self.name(),
-                scope: RejectScope::Account,
-            });
+            return Err(Reject::new(
+                self.name(),
+                RejectScope::Account,
+                RejectCode::SystemUnavailable,
+                "session inactive",
+                "trading session is closed",
+            ));
         }
         Ok(())
     }
@@ -290,13 +294,13 @@ impl Policy for NotionalCapPolicy {
     ) {
         let abs = ctx.notional().to_decimal().abs();
         if abs > self.cap.to_decimal() {
-            rejects.push(Reject {
-                code: RejectCode::OrderNotionalExceedsLimit,
-                reason: "notional cap exceeded".to_owned(),
-                details: format!("requested {}, max allowed: {}", abs, self.cap),
-                policy: self.name(),
-                scope: openpit::pretrade::RejectScope::Order,
-            });
+            rejects.push(Reject::new(
+                self.name(),
+                openpit::pretrade::RejectScope::Order,
+                RejectCode::OrderNotionalExceedsLimit,
+                "notional cap exceeded",
+                format!("requested {}, max allowed: {}", abs, self.cap),
+            ));
         }
     }
 }

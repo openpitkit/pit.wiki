@@ -88,9 +88,9 @@ openpit
 `EngineBuilder::build()` возвращает `EngineBuildError::DuplicatePolicyName`,
 если одно и то же имя встречается более одного раза.
 
-`Engine` теперь может создаваться только через `Engine::builder()` /
-`EngineBuilder::new()`. Сам builder по-прежнему может собрать пустой движок без
-политик, но прямого дефолтного конструктора больше нет.
+`Engine` создаётся через `Engine::builder()` / `EngineBuilder::new()`.
+`EngineBuilder` также реализует `Default`, поэтому доступен
+`EngineBuilder::default()`. Builder может собрать пустой движок без политик.
 
 Движок **не потокобезопасен**. Если платформа разделяет его между потоками,
 она должна обеспечить синхронизацию вне SDK.
@@ -100,6 +100,12 @@ handle-объекты `Request` и `Reservation` держат только capab
 те уже возвращаются к движку через `Weak<RefCell<EngineInner>>`. Это сохраняет
 capability isolation: по request или reservation нельзя восстановить публичный
 API движка.
+
+**Контракт времени жизни**: `Engine` должен жить дольше всех `Request` и
+`Reservation`, полученных из него. Если движок уничтожен, пока request или
+reservation ещё существует, вызов execute или финализации вернёт ошибку.
+Уничтожение `Reservation` после смерти движка — тихий no-op, потому что
+rollback в мёртвый движок бессмыслен.
 
 ## Двухстадийный пайплайн
 

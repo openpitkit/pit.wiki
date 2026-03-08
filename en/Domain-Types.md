@@ -200,6 +200,7 @@ type rejected the value or arithmetic operation.
 | `Underflow { param }` | Result became negative for a non-negative type |
 | `DivisionByZero { param }` | Divisor is zero |
 | `InvalidFloat` | NaN or infinity was passed from a float boundary |
+| `InvalidPrice` | Price has an invalid value (for example zero in division) |
 | `InvalidFormat { param, input }` | String input cannot be parsed |
 
 ## Related pages
