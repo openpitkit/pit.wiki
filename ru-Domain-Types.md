@@ -212,7 +212,7 @@ assert_eq!(sum.to_decimal().to_string(), "70");
 
 ## Связанные страницы
 
-- [Начало работы](Getting-Started) — первое использование `Asset`, `Price`
+- [Начало работы](ru-Getting-Started) — первое использование `Asset`, `Price`
   и `Pnl`
-- [Пайплайн pre-trade](Pre-trade-Pipeline) — где эти значения проходят
+- [Пайплайн pre-trade](ru-Pre-trade-Pipeline) — где эти значения проходят
   через движок

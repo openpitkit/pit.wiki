@@ -177,7 +177,7 @@ Pit is intentionally narrow in scope.
 
 ## Related pages
 
-- [Getting Started](Getting-Started) — first engine construction
-- [Pre-trade Pipeline](Pre-trade-Pipeline) — lifecycle and caller contract
-- [Policies](Policies) — behavior of the policy layer
-- [Domain Types](Domain-Types) — typed financial values used by the engine
+- [Getting Started](en-Getting-Started) — first engine construction
+- [Pre-trade Pipeline](en-Pre-trade-Pipeline) — lifecycle and caller contract
+- [Policies](en-Policies) — behavior of the policy layer
+- [Domain Types](en-Domain-Types) — typed financial values used by the engine

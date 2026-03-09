@@ -205,6 +205,6 @@ type rejected the value or arithmetic operation.
 
 ## Related pages
 
-- [Getting Started](Getting-Started) — first use of `Asset`, `Price`, and `Pnl`
-- [Pre-trade Pipeline](Pre-trade-Pipeline) — where these values flow through
+- [Getting Started](en-Getting-Started) — first use of `Asset`, `Price`, and `Pnl`
+- [Pre-trade Pipeline](en-Pre-trade-Pipeline) — where these values flow through
   the engine

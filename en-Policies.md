@@ -379,6 +379,6 @@ Normal business rejects are returned via `StartPreTradeResult` and
 
 ## Related pages
 
-- [Architecture](Architecture) — engine boundaries and mutation model
-- [Pre-trade Pipeline](Pre-trade-Pipeline) — where policies run in the order
+- [Architecture](en-Architecture) — engine boundaries and mutation model
+- [Pre-trade Pipeline](en-Pre-trade-Pipeline) — where policies run in the order
   lifecycle

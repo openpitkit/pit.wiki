@@ -90,21 +90,21 @@ non-published C ABI bridge rather than a finished public SDK surface.
 
 ### English
 
-- [Home](Home) — this page
-- [Getting Started](Getting-Started) — first integration and request flow
-- [Architecture](Architecture) — crate layout, engine model, mutation system
-- [Pre-trade Pipeline](Pre-trade-Pipeline) — lifecycle of a single order
-- [Policies](Policies) — built-in policy behavior and extension points
-- [Domain Types](Domain-Types) — typed financial values used by the SDK
+- [Home](en-Home) — this page
+- [Getting Started](en-Getting-Started) — first integration and request flow
+- [Architecture](en-Architecture) — crate layout, engine model, mutation system
+- [Pre-trade Pipeline](en-Pre-trade-Pipeline) — lifecycle of a single order
+- [Policies](en-Policies) — built-in policy behavior and extension points
+- [Domain Types](en-Domain-Types) — typed financial values used by the SDK
 
 ### Russian
 
-- [Главная](../ru/Home) — overview in Russian
-- [Начало работы](../ru/Getting-Started) — first integration in Russian
-- [Архитектура](../ru/Architecture) — architecture in Russian
-- [Пайплайн pre-trade](../ru/Pre-trade-Pipeline) — request lifecycle in Russian
-- [Политики](../ru/Policies) — policy reference in Russian
-- [Доменные типы](../ru/Domain-Types) — value types in Russian
+- [Главная](ru-Home) — overview in Russian
+- [Начало работы](ru-Getting-Started) — first integration in Russian
+- [Архитектура](ru-Architecture) — architecture in Russian
+- [Пайплайн pre-trade](ru-Pre-trade-Pipeline) — request lifecycle in Russian
+- [Политики](ru-Policies) — policy reference in Russian
+- [Доменные типы](ru-Domain-Types) — value types in Russian
 
 ## Source of truth
 

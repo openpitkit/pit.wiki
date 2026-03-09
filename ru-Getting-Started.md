@@ -1,23 +1,23 @@
-# Getting Started
+# Начало работы
 
-This page shows the smallest useful Rust integration of `openpit` and explains
-the ownership boundary between the SDK and the host trading system.
+Эта страница показывает минимальное полезное встраивание `openpit` в Rust и
+объясняет границу ответственности между SDK и хостовой торговой системой.
 
-## 1. Add the dependency
+## 1. Добавьте зависимость
 
 ```toml
 [dependencies]
 openpit = "0.1.0"
 ```
 
-## 2. Configure the engine
+## 2. Сконфигурируйте движок
 
-Build the engine once during platform initialization. Policies are evaluated in
-registration order.
+Собирайте движок один раз на этапе инициализации платформы. Политики
+выполняются в порядке регистрации.
 
-The example below uses an `AAPL` instrument that settles in `USD`. The
-settlement asset matters because P&L barriers, fees, and notional limits are
-expressed in that asset.
+В примере ниже используется инструмент `AAPL` с расчётом в `USD`. Расчётный
+актив важен потому, что барьеры по P&L, комиссии и лимиты по номиналу
+выражаются именно в нём.
 
 ```rust
 use std::time::Duration;
@@ -37,7 +37,7 @@ let pnl = PnlKillSwitchPolicy::new(
     (usd.clone(), Pnl::from_str("1000").expect("valid literal")),
     [],
 );
-// Halt USD-settled trading after 1000 of realized losses.
+// Остановить торговлю USD-инструментами после 1000 реализованного убытка.
 
 let rate = RateLimitPolicy::new(100, Duration::from_secs(1));
 
@@ -59,7 +59,7 @@ let engine = Engine::builder()
     .expect("engine config must be valid");
 ```
 
-## 3. Submit an order
+## 3. Проверьте ордер
 
 ```rust
 let order = Order {
@@ -96,14 +96,15 @@ let reservation = match request.execute() {
     }
 };
 
-// The host system decides when the reservation becomes real state.
-reservation.commit(); // or rollback()
+// Хостовая система сама решает, когда резервация становится реальным
+// состоянием.
+reservation.commit(); // или rollback()
 ```
 
-## 4. Feed back execution results
+## 4. Верните результат исполнения обратно в движок
 
-After an execution is known, send the realized outcome back into the engine so
-that cumulative policies can update their state.
+Когда результат исполнения известен, передайте реализованный outcome обратно в
+движок, чтобы накопительные политики обновили своё состояние.
 
 ```rust
 use openpit::param::Fee;
@@ -123,17 +124,17 @@ if result.kill_switch_triggered {
 }
 ```
 
-## Operational notes
+## Операционные замечания
 
-- The engine is in-memory. Persistence of positions, balances, or reservation
-  state belongs to the caller.
-- `Engine` is not thread-safe. If multiple threads share it, external
-  synchronization is required.
-- `ExecutionReport` carries realized outcomes only. Pit does not calculate P&L
-  from fills or market data on its own.
+- Движок работает в памяти. Персистентность позиций, балансов и состояния
+  резерваций принадлежит вызывающей стороне.
+- `Engine` не потокобезопасен. При совместном использовании между потоками
+  нужна внешняя синхронизация.
+- `ExecutionReport` несёт только реализованный результат. Pit не считает P&L
+  из fill-событий или market data самостоятельно.
 
-## Related pages
+## Связанные страницы
 
-- [Architecture](Architecture) — engine model and crate layout
-- [Pre-trade Pipeline](Pre-trade-Pipeline) — request lifecycle in detail
-- [Policies](Policies) — behavior of the built-in controls
+- [Архитектура](ru-Architecture) — модель движка и структура крейтов
+- [Пайплайн pre-trade](ru-Pre-trade-Pipeline) — жизненный цикл запроса
+- [Политики](ru-Policies) — поведение встроенных контролей

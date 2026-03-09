@@ -381,6 +381,6 @@ class NotionalCapPolicy(openpit.pretrade.Policy):
 
 ## Связанные страницы
 
-- [Архитектура](Architecture) — границы движка и модель мутаций
-- [Пайплайн pre-trade](Pre-trade-Pipeline) — место политик в жизненном
+- [Архитектура](ru-Architecture) — границы движка и модель мутаций
+- [Пайплайн pre-trade](ru-Pre-trade-Pipeline) — место политик в жизненном
   цикле ордера

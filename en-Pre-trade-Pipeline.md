@@ -223,7 +223,7 @@ lifecycle around it.
 
 ## Related pages
 
-- [Architecture](Architecture) — engine model and mutation system
-- [Policies](Policies) — built-in policy behavior
-- [Domain Types](Domain-Types) — meanings of `Pnl`, `CashFlow`, `Fee`, and
+- [Architecture](en-Architecture) — engine model and mutation system
+- [Policies](en-Policies) — built-in policy behavior
+- [Domain Types](en-Domain-Types) — meanings of `Pnl`, `CashFlow`, `Fee`, and
   other values

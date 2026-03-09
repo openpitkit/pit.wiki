@@ -92,25 +92,25 @@ production-grade ядре:
 
 ### Английский
 
-- [Home](../en/Home) — overview in English
-- [Getting Started](../en/Getting-Started) — первое встраивание и поток
+- [Home](en-Home) — overview in English
+- [Getting Started](en-Getting-Started) — первое встраивание и поток
   запроса
-- [Architecture](../en/Architecture) — структура крейтов, модель движка,
+- [Architecture](en-Architecture) — структура крейтов, модель движка,
   мутации
-- [Pre-trade Pipeline](../en/Pre-trade-Pipeline) — жизненный цикл одного
+- [Pre-trade Pipeline](en-Pre-trade-Pipeline) — жизненный цикл одного
   ордера
-- [Policies](../en/Policies) — поведение встроенных политик и точки
+- [Policies](en-Policies) — поведение встроенных политик и точки
   расширения
-- [Domain Types](../en/Domain-Types) — типизированные финансовые значения SDK
+- [Domain Types](en-Domain-Types) — типизированные финансовые значения SDK
 
 ### Русский
 
-- [Главная](Home) — эта страница
-- [Начало работы](Getting-Started) — первое встраивание на русском
-- [Архитектура](Architecture) — архитектура на русском
-- [Пайплайн pre-trade](Pre-trade-Pipeline) — жизненный цикл запроса
-- [Политики](Policies) — справочник политик
-- [Доменные типы](Domain-Types) — типы значений на русском
+- [Главная](ru-Home) — эта страница
+- [Начало работы](ru-Getting-Started) — первое встраивание на русском
+- [Архитектура](ru-Architecture) — архитектура на русском
+- [Пайплайн pre-trade](ru-Pre-trade-Pipeline) — жизненный цикл запроса
+- [Политики](ru-Policies) — справочник политик
+- [Доменные типы](ru-Domain-Types) — типы значений на русском
 
 ## Источник истины
 
