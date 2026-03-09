@@ -2,8 +2,8 @@
 
 Choose a language:
 
-- [English](en/Home)
-- [Русский](ru/Home)
+- [English](wiki/en/Home)
+- [Русский](wiki/ru/Home)
 
 ## Source of truth
 
