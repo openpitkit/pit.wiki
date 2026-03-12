@@ -1,0 +1,123 @@
+# Architecture
+
+This page describes the current public architecture of Pit.
+
+## Design Goals
+
+- `Embeddable`: no separate service, no network hop, no runtime requirement
+- `Deterministic`: the same order, policy state, and policy set produce the
+  same decision
+- `Fail-safe by default`: unfinalized reservations roll back automatically
+- `Financially precise`: domain values use exact decimal semantics through
+  `param` types
+
+## Current SDKs
+
+- Rust [crate `openpit`](https://crates.io/crates/openpit)
+- Python [package `openpit`](https://pypi.org/project/openpit/)
+
+## Public API Areas
+
+- `Domain values`: prices, quantities, pnl, cash flow, volume, side, leverage
+  Rust: `openpit::param`
+  Python: `openpit.param`
+- `Core entities`: order, execution report, instrument, engine
+  Rust: crate root and `openpit::core`
+  Python: package root and `openpit.core`
+- `Pre-trade pipeline`: policies, rejects, requests, reservations, reports
+  Rust: `openpit::pretrade`
+  Python: `openpit.pretrade`
+
+## Engine
+
+`Engine` coordinates the public pre-trade lifecycle:
+
+1. Build an engine.
+2. Run the `start stage`.
+3. Execute the deferred request.
+4. Finalize the reservation.
+5. Apply post-trade feedback.
+
+Current engine behavior:
+
+- The builder may create an empty engine with no policies.
+- Policy names must be unique across both stages.
+- Engine instances are single-threaded. If a host application shares one
+  across threads, synchronization stays outside the SDK.
+- A deferred request or reservation depends on the engine instance that
+  created it.
+
+## Order and Report Contracts
+
+Pit currently exposes two public integration styles:
+
+- Rust can evaluate caller-defined order and execution-report types directly
+  when they implement the required capability traits. Order traits include
+  `HasTradeAmount`, `HasOrderPrice`, `HasInstrument`, and `HasSide`. Report
+  traits include `HasPnl`, `HasFee`, and `HasInstrument`. Policies declare
+  only the traits they actually use, so a policy that only inspects trade
+  amount and price requires `O: HasTradeAmount + HasOrderPrice` and is
+  compatible with any order type that provides those two capabilities.
+- Python exposes fixed public record models:
+  `openpit.Order` and `openpit.ExecutionReport`.
+
+Both SDKs use the same staged flow and the same standard reject shape.
+
+## Two-Stage Pipeline
+
+Pit separates early admission checks from main-stage checks that may reserve
+state.
+
+```text
+Order
+  │
+  ▼
+Start stage
+  │
+  ├─ Reject
+  ▼
+Request
+  │
+  ▼
+Execute request
+  │
+  ├─ Reject list
+  ▼
+Reservation
+  │
+  ├─ Commit
+  └─ Rollback
+```
+
+Stage semantics:
+
+- `Start stage` stops at the first reject.
+- `Main stage` evaluates all configured policies.
+- If any main-stage policy rejects, accumulated mutations roll back before the
+  reject list is returned.
+
+## State Changes
+
+Main-stage policies do not finalize state directly. They emit `Mutation`
+pairs that the engine applies later.
+
+Current public mutation kinds are:
+
+- Reserve notional for a settlement asset
+- Set a kill-switch state
+
+## Current Boundaries
+
+Pit is intentionally narrow in scope:
+
+- It is a pre-trade engine, not an OMS or EMS.
+- It does not provide persistence or external data sources.
+- It does not provide venue connectivity.
+- The current built-in policies are all `start stage` policies.
+
+## Related Pages
+
+- [Getting Started](Getting-Started): First engine construction
+- [Pre-trade Pipeline](Pre-trade-Pipeline): Request and reservation lifecycle
+- [Policies](Policies): Built-in controls and custom policy hooks
+- [Domain Types](Domain-Types): Typed financial values used by the engine
