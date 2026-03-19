@@ -26,6 +26,13 @@ Current behavior:
 - Allows zero price
 - Allows negative price
 
+Required fields to populate:
+
+- `Order`:
+  `trade_amount`
+- `Execution Report`:
+  none
+
 Rejects:
 
 - Zero quantity
@@ -59,6 +66,13 @@ Post-trade behavior:
 - If the report also includes a fee, the fee is applied as a negative P&L
   contribution before the barrier check
 
+Required fields to populate:
+
+- `Order`:
+  `instrument`
+- `Execution Report`:
+  `instrument`, `pnl`, `fee`
+
 Rejects:
 
 - Missing barrier for the settlement asset
@@ -78,6 +92,13 @@ Current behavior:
 - Never rolls the counter back
 - Drops expired timestamps when a new request arrives
 
+Required fields to populate:
+
+- `Order`:
+  none
+- `Execution Report`:
+  none
+
 Reject:
 
 - Code: `RateLimitExceeded`
@@ -96,6 +117,13 @@ Current behavior:
 - Rejects with `OrderValueCalculationFailed` when `price` is needed but missing
 - Returns a single combined reject when both quantity and notional exceed the
   configured limits
+
+Required fields to populate:
+
+- `Order`:
+  `instrument`, `trade_amount`, `price`
+- `Execution Report`:
+  none
 
 Rejects:
 
