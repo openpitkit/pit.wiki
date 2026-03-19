@@ -8,6 +8,7 @@ cash flow, and identifiers are not mixed accidentally.
 
 | Concept | Meaning | Rust | Python |
 | --- | --- | --- | --- |
+| AccountId | Type-safe account identifier | `openpit::param::AccountId` | `openpit.param.AccountId` |
 | Asset | Asset or currency identifier such as `AAPL` or `USD` | `openpit::param::Asset` | `openpit.param.Asset` |
 | Side | Trade direction: buy or sell | `openpit::param::Side` | `openpit.param.Side` |
 | PositionSide | Hedge-mode leg: long or short | `openpit::param::PositionSide` | `openpit.param.PositionSide` |
@@ -21,6 +22,31 @@ cash flow, and identifiers are not mixed accidentally.
 | Leverage | Per-order leverage multiplier | `openpit::param::Leverage` | `openpit.param.Leverage` and `openpit.Leverage` |
 | FillType | Execution-event classification such as trade or liquidation | `openpit::param::FillType` | Not exposed |
 | PositionEffect | Position action reported by the venue: open or close | `openpit::param::PositionEffect` | Not exposed |
+
+## Account Identifiers
+
+`AccountId` is designed optimized for speed and costs. Two constructors are
+available:
+
+- `from_u64`: zero cost, zero collision risk; preferred whenever the broker or
+  venue assigns numeric account IDs.
+- `from_str`: hashes the string with FNV-1a 64-bit; collisions are
+  theoretically possible. Collision probability for `n` distinct account
+  strings:
+
+  | Accounts  | P(at least one collision) |
+  | --------- | ------------------------- |
+  | 1 000     | < 3 × 10⁻¹⁴               |
+  | 10 000    | < 3 × 10⁻¹²               |
+  | 100 000   | < 3 × 10⁻¹⁰               |
+  | 1 000 000 | < 3 × 10⁻⁸                |
+
+  See <http://www.isthe.com/chongo/tech/comp/fnv/> for the algorithm
+  specification.
+
+  If collision risk is unacceptable, maintain your own collision-free
+  string→u64 mapping (e.g. a registry or a database sequence) and pass the
+  resulting integer to `from_u64`.
 
 ## Sign Conventions
 
