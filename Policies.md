@@ -184,15 +184,40 @@ where
         rejects: &mut Vec<Reject>,
     ) {
         let order = ctx.order();
-        let requested_notional = match (order.trade_amount(), order.price()) {
+        let trade_amount = match order.trade_amount() {
+            Ok(trade_amount) => trade_amount,
+            Err(error) => {
+                rejects.push(Reject::new(
+                    <Self as Policy<O, R>>::name(self),
+                    RejectScope::Order,
+                    RejectCode::MissingRequiredField,
+                    "required order field missing",
+                    error.to_string(),
+                ));
+                return;
+            }
+        };
+        let price = match order.price() {
+            Ok(price) => price,
+            Err(error) => {
+                rejects.push(Reject::new(
+                    <Self as Policy<O, R>>::name(self),
+                    RejectScope::Order,
+                    RejectCode::MissingRequiredField,
+                    "required order field missing",
+                    error.to_string(),
+                ));
+                return;
+            }
+        };
+        let requested_notional = match (trade_amount, price) {
             (TradeAmount::Volume(volume), _) => volume,
-            (TradeAmount::Quantity(quantity), Some(price)) => match price
-                .calculate_volume(quantity)
+            (TradeAmount::Quantity(quantity), Some(price)) => match price.calculate_volume(quantity)
             {
                 Ok(v) => v,
                 Err(_) => {
                     rejects.push(Reject::new(
-                        self.name(),
+                        <Self as Policy<O, R>>::name(self),
                         RejectScope::Order,
                         RejectCode::OrderValueCalculationFailed,
                         "order value calculation failed",
@@ -203,7 +228,7 @@ where
             },
             (TradeAmount::Quantity(_), None) => {
                 rejects.push(Reject::new(
-                    self.name(),
+                    <Self as Policy<O, R>>::name(self),
                     RejectScope::Order,
                     RejectCode::OrderValueCalculationFailed,
                     "order value calculation failed",
@@ -211,11 +236,21 @@ where
                 ));
                 return;
             }
+            _ => {
+                rejects.push(Reject::new(
+                    <Self as Policy<O, R>>::name(self),
+                    RejectScope::Order,
+                    RejectCode::UnsupportedOrderType,
+                    "unsupported order type",
+                    "custom trade amount variant is not supported by this policy",
+                ));
+                return;
+            }
         };
 
         if requested_notional > self.max_abs_notional {
             rejects.push(Reject::new(
-                self.name(),
+                <Self as Policy<O, R>>::name(self),
                 RejectScope::Order,
                 RejectCode::RiskLimitExceeded,
                 "strategy cap exceeded",
@@ -309,24 +344,23 @@ class NotionalCapPolicy(openpit.pretrade.Policy):
 
 </details>
 
-## Custom Order Models
-
-Rust and Python can evaluate caller-defined order models directly.
-Rust uses capability traits (`Has*`) and can compose `OrderOperation` with
-project-only fields plus `Deref` to inherit required capabilities.
-Python custom models inherit from `openpit.Order` or
-`openpit.ExecutionReport`, and the original subclass instance reaches policy
-callbacks unchanged.
-
-### Example: Use Your Own Order Model
+## Custom `Order` and `Execution Report` Models
 
 <details>
 <summary>Rust</summary>
 
+Rust project part uses capability traits (`Has*`) and can compose
+`OrderOperation` with project-only fields plus `Deref` to inherit required
+capabilities.
+
+See [Custom Rust Types](Custom-Rust-Types) for the full companion derive setup,
+manual trait implementations, and finer-grained wrapper composition of custom
+order and execution-report models.
+
 ```rust
 use std::ops::Deref;
 
-use openpit::param::{Asset, Fee, Pnl, Price, Quantity, Side, TradeAmount};
+use openpit::param::{AccountId, Asset, Fee, Pnl, Price, Quantity, Side, TradeAmount};
 use openpit::pretrade::{Context, Mutations, Policy, Reject, RejectCode, RejectScope};
 use openpit::{
     Engine, ExecutionReportOperation, FinancialImpact, HasTradeAmount, Instrument,
@@ -393,7 +427,7 @@ where
         let order = ctx.order();
         if order.strategy_tag() == "blocked" {
             rejects.push(Reject::new(
-                self.name(),
+                <Self as Policy<O, R>>::name(self),
                 RejectScope::Order,
                 RejectCode::ComplianceRestriction,
                 "strategy blocked",
@@ -418,6 +452,7 @@ let order = StrategyOrder {
             Asset::new("AAPL")?,
             Asset::new("USD")?,
         ),
+        account_id: AccountId::from_u64(99224416),
         side: Side::Buy,
         trade_amount: TradeAmount::Quantity(
             Quantity::from_str("10")?
@@ -440,6 +475,9 @@ reservation.commit();
 <details>
 <summary>Python</summary>
 
+Python custom models inherit from `openpit.Order` or `openpit.ExecutionReport`,
+and the original subclass instance reaches policy callbacks unchanged.
+
 ```python
 import typing
 
@@ -456,6 +494,7 @@ class StrategyOrder(openpit.Order):
                     openpit.param.Asset("USD"),
                 ),
                 side=openpit.param.Side.BUY,
+                account_id=openpit.param.AccountId.from_u64(99224416),
                 trade_amount=openpit.param.Quantity("10"),
                 price=openpit.param.Price("25"),
             ),
@@ -475,6 +514,7 @@ class StrategyReport(openpit.ExecutionReport):
                     openpit.param.Asset("USD"),
                 ),
                 side=openpit.param.Side.BUY,
+                account_id=openpit.param.AccountId.from_u64(99224416),
             ),
             financial_impact=openpit.FinancialImpact(
                 pnl=openpit.param.Pnl("5"),
@@ -509,7 +549,7 @@ class StrategyTagPolicy(openpit.pretrade.Policy):
                         scope=openpit.pretrade.RejectScope.ORDER,
                     )
                 ]
-        )
+            )
         return openpit.pretrade.PolicyDecision.accept()
 
     @typing.override

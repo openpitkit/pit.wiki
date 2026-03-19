@@ -56,5 +56,7 @@ evolution during the pre‑stable phase.
   meanings
 - [Domain Types](Domain-Types): Public value types, meanings, sign conventions,
   and leverage range
+- [Custom Rust Types](Custom-Rust-Types): Manual capability traits and
+  derive-based wrapper composition
 - [Architecture](Architecture): Public integration model and current SDK
   surfaces

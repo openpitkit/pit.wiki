@@ -63,6 +63,9 @@ Pit currently exposes two public integration styles:
 
 Both SDKs use the same staged flow and the same standard reject shape.
 
+Rust-specific guidance for manual trait implementations and derive-based
+wrapper composition is documented in [Custom Rust Types](Custom-Rust-Types).
+
 ## Two-Stage Pipeline
 
 Pit separates early admission checks from main-stage checks that may reserve
@@ -118,6 +121,7 @@ Pit is intentionally narrow in scope:
 ## Related Pages
 
 - [Getting Started](Getting-Started): First engine construction
+- [Custom Rust Types](Custom-Rust-Types): Capability traits and wrapper authoring
 - [Pre-trade Pipeline](Pre-trade-Pipeline): Request and reservation lifecycle
 - [Policies](Policies): Built-in controls and custom policy hooks
 - [Domain Types](Domain-Types): Typed financial values used by the engine

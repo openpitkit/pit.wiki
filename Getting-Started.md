@@ -40,7 +40,7 @@ pip install openpit
 ```rust
 use std::time::Duration;
 
-use openpit::param::{Asset, Pnl, Quantity, Volume};
+use openpit::param::{AccountId, Asset, Pnl, Quantity, Volume};
 use openpit::pretrade::policies::{
     OrderSizeLimit,
     OrderSizeLimitPolicy,
@@ -93,6 +93,15 @@ capability traits. A policy that declares `O: HasTradeAmount + HasOrderPrice`
 will not compile unless the order type satisfies both bounds. Custom order
 types gain capabilities either by implementing the traits directly or by using
 `Deref` to delegate to an `OrderOperation` base.
+
+For custom wrappers you can choose:
+
+- explicit manual `impl Has*` (maximum control),
+- `#[derive(RequestFields)]` with namespaced `#[openpit(...)]` annotations
+  (less boilerplate).
+
+See [Custom Rust Types](Custom-Rust-Types) for the supported setup, manual
+field implementations, and derive-based wrapper composition.
 
 </details>
 
@@ -149,6 +158,7 @@ let order = OrderOperation {
         Asset::new("AAPL")?,
         Asset::new("USD")?,
     ),
+    account_id: AccountId::from_u64(99224416),
     side: Side::Buy,
     trade_amount: TradeAmount::Quantity(
         Quantity::from_str("100")?,
@@ -203,6 +213,7 @@ order = openpit.Order(
             openpit.param.Asset("AAPL"),
             openpit.param.Asset("USD"),
         ),
+        account_id=openpit.param.AccountId.from_u64(99224416),
         side=openpit.param.Side.BUY,
         trade_amount=openpit.param.Quantity("100"),
         price=openpit.param.Price("185"),
@@ -240,7 +251,7 @@ use openpit::{
     FinancialImpact, ExecutionReportOperation, WithFinancialImpact,
     WithExecutionReportOperation,
 };
-use openpit::param::{Asset, Fee, Pnl, Side};
+use openpit::param::{AccountId, Asset, Fee, Pnl, Side};
 use openpit::Instrument;
 
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -257,6 +268,7 @@ let report = WithExecutionReportOperation {
             Asset::new("AAPL")?,
             Asset::new("USD")?,
         ),
+        account_id: AccountId::from_u64(99224416),
         side: Side::Buy,
     },
 };
@@ -281,6 +293,7 @@ report = openpit.ExecutionReport(
             openpit.param.Asset("AAPL"),
             openpit.param.Asset("USD"),
         ),
+        account_id=openpit.param.AccountId.from_u64(99224416),
         side=openpit.param.Side.BUY,
     ),
     financial_impact=openpit.FinancialImpact(
