@@ -19,6 +19,8 @@ cash flow, and identifiers are not mixed accidentally.
 | Volume | Absolute monetary size, usually order notional | `openpit::param::Volume` | `openpit.param.Volume` |
 | CashFlow | Signed cash movement | `openpit::param::CashFlow` | `openpit.param.CashFlow` |
 | PositionSize | Signed exposure size | `openpit::param::PositionSize` | `openpit.param.PositionSize` |
+| AdjustmentAmount | Signed account-adjustment payload variant (`delta` or `absolute`) | `openpit::param::AdjustmentAmount` | `openpit.param.AdjustmentAmount` |
+| PositionMode | Derivatives position accounting mode (`netting` or `hedged`) | `openpit::param::PositionMode` | `openpit.param.PositionMode` |
 | Leverage | Per-order leverage multiplier | `openpit::param::Leverage` | `openpit.param.Leverage` and `openpit.Leverage` |
 | FillType | Execution-event classification such as trade or liquidation | `openpit::param::FillType` | Not exposed |
 | PositionEffect | Position action reported by the venue: open or close | `openpit::param::PositionEffect` | Not exposed |

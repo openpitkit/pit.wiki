@@ -97,6 +97,24 @@ struct WithMyOperation<T> {
 }
 ```
 
+Account-adjustment wrappers follow the same composition style as order/report
+wrappers. Example:
+
+```rust
+use openpit::RequestFields;
+
+#[derive(RequestFields)]
+struct WithAccountAdjustmentAmount<T> {
+    inner: T,
+    #[openpit(
+        HasAccountAdjustmentTotal,
+        HasAccountAdjustmentReserved,
+        HasAccountAdjustmentPending
+    )]
+    amount: openpit::AccountAdjustmentAmount,
+}
+```
+
 In this pattern:
 
 - `#[openpit(Has...)]` on a field generates direct implementations for the

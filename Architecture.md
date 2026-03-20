@@ -21,7 +21,7 @@ This page describes the current public architecture of Pit.
 - `Domain values`: prices, quantities, pnl, cash flow, volume, side, leverage
   Rust: `openpit::param`
   Python: `openpit.param`
-- `Core entities`: order, execution report, instrument, engine
+- `Core entities`: order, execution report, account adjustment, instrument, engine
   Rust: crate root and `openpit::core`
   Python: package root and `openpit.core`
 - `Pre-trade pipeline`: policies, rejects, requests, reservations, reports
@@ -47,9 +47,10 @@ Current engine behavior:
 - A deferred request or reservation depends on the engine instance that
   created it.
 
-## Order and Report Contracts
+## Order, Execution Report and Account Adjustment Contracts
 
-Pit currently exposes two public integration styles:
+Pit currently exposes public integration models for orders, execution reports,
+and non-trading account adjustments:
 
 - Rust can evaluate caller-defined order and execution-report types directly
   when they implement the required capability traits. Order traits include
@@ -59,7 +60,7 @@ Pit currently exposes two public integration styles:
   amount and price requires `O: HasTradeAmount + HasOrderPrice` and is
   compatible with any order type that provides those two capabilities.
 - Python exposes fixed public record models:
-  `openpit.Order` and `openpit.ExecutionReport`.
+  `openpit.Order`, `openpit.ExecutionReport`, and `openpit.AccountAdjustment`.
 
 Both SDKs use the same staged flow and the same standard reject shape.
 
