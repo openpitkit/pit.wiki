@@ -50,8 +50,12 @@ evolution during the pre‑stable phase.
   end-to-end flow
 - [Pre-trade Pipeline](Pre-trade-Pipeline): Lifecycle, result handling, and
   finalization rules
+- [Account Adjustments](Account-Adjustments): Non-trade (NTO) adjustment model,
+  atomic batch validation, and policy hooks
 - [Policies](Policies): Start-stage and main-stage behavior, built-ins, and
   custom policies
+- [Policy API](Policy-API): Custom policy hooks, language interfaces, and
+  rollback patterns
 - [Reject Codes](Reject-Codes): Standard business reject codes and their
   meanings
 - [Domain Types](Domain-Types): Public value types, meanings, sign conventions,

@@ -8,6 +8,10 @@ This page uses the conceptual step names `start stage`, `execute request`,
 `finalize reservation`, and `apply execution report` in prose. Exact API names
 stay inside the code blocks and type tables.
 
+Non-trade operation (NTO) batch validation is handled by
+`Apply account adjustments`
+and documented in [Account Adjustments](Account-Adjustments).
+
 ## Lifecycle
 
 ```text
@@ -196,6 +200,8 @@ else:
 ## Related Pages
 
 - [Getting Started](Getting-Started): First end-to-end setup
+- [Account Adjustments](Account-Adjustments): Non-trade (NTO) batch semantics
+  and API
 - [Policies](Policies): Built-in controls and custom policy hooks
 - [Reject Codes](Reject-Codes): Standard business reject codes
 - [Architecture](Architecture): Public integration model

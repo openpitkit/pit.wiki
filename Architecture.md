@@ -37,6 +37,8 @@ This page describes the current public architecture of Pit.
 3. Execute the deferred request.
 4. Finalize the reservation.
 5. Apply post-trade feedback.
+6. Optionally validate non-trade operation (NTO) batches through
+   `apply account adjustments`.
 
 Current engine behavior:
 
@@ -46,6 +48,8 @@ Current engine behavior:
   across threads, synchronization stays outside the SDK.
 - A deferred request or reservation depends on the engine instance that
   created it.
+- Account-adjustment batch validation is atomic: first reject aborts the whole
+  batch.
 
 ## Order, Execution Report and Account Adjustment Contracts
 
@@ -100,6 +104,26 @@ Stage semantics:
 - If any main-stage policy rejects, accumulated mutations roll back before the
   reject list is returned.
 
+## Account Adjustment Pipeline
+
+`Account adjustment` is validated through a dedicated atomic batch flow:
+
+```text
+Account adjustment batch
+  │
+  ▼
+Batch validation
+  │
+  ├─ Accepted batch
+  └─ Rejected batch { failed index, reject reason }
+```
+
+Semantics:
+
+- Deterministic traversal by batch order and policy registration order
+- First reject stops evaluation
+- All-or-nothing batch outcome
+
 ## State Changes
 
 Main-stage policies do not finalize state directly. They emit `Mutation`
@@ -124,5 +148,7 @@ Pit is intentionally narrow in scope:
 - [Getting Started](Getting-Started): First engine construction
 - [Custom Rust Types](Custom-Rust-Types): Capability traits and wrapper authoring
 - [Pre-trade Pipeline](Pre-trade-Pipeline): Request and reservation lifecycle
+- [Account Adjustments](Account-Adjustments): Non-trade operation (NTO) batch
+  model and semantics
 - [Policies](Policies): Built-in controls and custom policy hooks
 - [Domain Types](Domain-Types): Typed financial values used by the engine
