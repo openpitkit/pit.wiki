@@ -40,6 +40,8 @@ apply execution report
   explicitly by the caller
 - Post-trade: Feeds realized outcomes back into policies through an execution
   report
+- Shortcut: `execute_pre_trade` does not add a new lifecycle, it only composes
+  existing `start stage` and `execute request` into one call
 
 ## Public Return Types
 
@@ -177,6 +179,47 @@ match request.execute() {
 start_result = engine.start_pre_trade(order=order)
 execute_result = start_result.request.execute()
 
+if execute_result:
+    execute_result.reservation.commit()
+else:
+    for reject in execute_result.rejects:
+        print(
+            f"rejected by {reject.policy} "
+            f"[{reject.code}]: {reject.reason}: {reject.details}"
+        )
+```
+
+</details>
+
+### Example: Shortcut for Start + Main Stages
+
+<details>
+<summary>Rust</summary>
+
+```rust
+match engine.execute_pre_trade(order) {
+    Ok(reservation) => reservation.commit(),
+    Err(rejects) => {
+        for reject in &rejects {
+            eprintln!(
+                "rejected by {} [{}]: {} ({})",
+                reject.policy,
+                reject.code,
+                reject.reason,
+                reject.details
+            );
+        }
+    }
+}
+```
+
+</details>
+
+<details>
+<summary>Python</summary>
+
+```python
+execute_result = engine.execute_pre_trade(order=order)
 if execute_result:
     execute_result.reservation.commit()
 else:

@@ -1,7 +1,7 @@
 <!-- markdownlint-disable MD033 -->
 # Getting Started
 
-Pit has two full public SDKs today:
+Pit has full public SDKs today:
 
 - Rust [crate `openpit`](https://crates.io/crates/openpit)
 - Python [package `openpit`](https://pypi.org/project/openpit/)
@@ -10,13 +10,17 @@ This page uses the conceptual step names `start stage`, `execute request`,
 `finalize reservation`, and `apply execution report` in prose. Exact API names
 stay inside the code blocks.
 
-Both SDKs follow the same operational flow:
+SDK follow the same operational flow:
 
 1. Build an engine once during application startup.
 2. Run the `start stage` for each order.
 3. `Execute request` if the start stage passes.
 4. `Finalize reservation` explicitly.
 5. `Apply execution report` after realized outcomes are known.
+
+For the common path where no custom logic is needed between `start stage` and
+`execute request`, both SDKs provide the `execute_pre_trade` shortcut that
+composes these two steps.
 
 ## Install
 
@@ -102,6 +106,50 @@ For custom wrappers you can choose:
 
 See [Custom Rust Types](Custom-Rust-Types) for the supported setup, manual
 field implementations, and derive-based wrapper composition.
+
+</details>
+
+### Example: Shortcut for Start + Main Stages
+
+<details>
+<summary>Rust</summary>
+
+```rust
+let reservation = match engine.execute_pre_trade(order) {
+    Ok(reservation) => reservation,
+    Err(rejects) => {
+        for reject in &rejects {
+            eprintln!(
+                "rejected by {} [{}]: {} ({})",
+                reject.policy,
+                reject.code,
+                reject.reason,
+                reject.details
+            );
+        }
+        return;
+    }
+};
+
+reservation.commit();
+```
+
+</details>
+
+<details>
+<summary>Python</summary>
+
+```python
+execute_result = engine.execute_pre_trade(order=order)
+if not execute_result:
+    messages = ", ".join(
+        f"{reject.policy} [{reject.code}]: {reject.reason}: {reject.details}"
+        for reject in execute_result.rejects
+    )
+    raise RuntimeError(messages)
+
+execute_result.reservation.commit()
+```
 
 </details>
 
