@@ -67,6 +67,7 @@ struct MyOrder {
 
 impl HasInstrument for MyOrder {
     fn instrument(&self) -> Result<&Instrument, RequestFieldAccessError> {
+        // Expose the project field through the capability trait expected by policies.
         Ok(&self.instrument)
     }
 }
@@ -87,12 +88,23 @@ composition style.
 Typical shape:
 
 ```rust
-use openpit::RequestFields;
+use openpit::param::{AccountId, Price, TradeAmount};
+use openpit::{
+    HasAccountId, HasInstrument, HasOrderPrice, HasTradeAmount, Instrument,
+    RequestFieldAccessError, RequestFields,
+};
 
 #[derive(RequestFields)]
 struct WithMyOperation<T> {
+    // Preserve capabilities already provided by outer wrappers.
     inner: T,
-    #[openpit(HasInstrument, HasAccountId, HasTradeAmount, HasOrderPrice)]
+    // Map SDK capability traits onto the embedded standard operation record.
+    #[openpit(
+        HasInstrument(instrument -> Result<&Instrument, RequestFieldAccessError>),
+        HasAccountId(account_id -> Result<AccountId, RequestFieldAccessError>),
+        HasTradeAmount(trade_amount -> Result<TradeAmount, RequestFieldAccessError>),
+        HasOrderPrice(price -> Result<Option<Price>, RequestFieldAccessError>)
+    )]
     operation: openpit::OrderOperation,
 }
 ```
@@ -101,63 +113,107 @@ Account-adjustment wrappers follow the same composition style as order/report
 wrappers. Example:
 
 ```rust
-use openpit::RequestFields;
+use openpit::param::{AdjustmentAmount, Asset, PositionSize};
+use openpit::{
+    HasAccountAdjustmentPending, HasAccountAdjustmentReserved, HasAccountAdjustmentTotal,
+    HasBalanceAsset, RequestFieldAccessError, RequestFields,
+};
+
+struct BalanceContext {
+    asset: Asset,
+}
+
+impl HasBalanceAsset for BalanceContext {
+    fn balance_asset(&self) -> Result<&Asset, RequestFieldAccessError> {
+        Ok(&self.asset)
+    }
+}
 
 #[derive(RequestFields)]
 struct WithAccountAdjustmentAmount<T> {
+    // Keep balance-level capabilities from the outer context available.
+    #[openpit(inner, HasBalanceAsset(balance_asset -> Result<&Asset, RequestFieldAccessError>))]
     inner: T,
+    // Expose the standard account-adjustment amount fields through capability traits.
     #[openpit(
-        HasAccountAdjustmentTotal,
-        HasAccountAdjustmentReserved,
-        HasAccountAdjustmentPending
+        HasAccountAdjustmentTotal(
+            total -> Result<Option<AdjustmentAmount>, RequestFieldAccessError>
+        ),
+        HasAccountAdjustmentReserved(
+            reserved -> Result<Option<AdjustmentAmount>, RequestFieldAccessError>
+        ),
+        HasAccountAdjustmentPending(
+            pending -> Result<Option<AdjustmentAmount>, RequestFieldAccessError>
+        )
     )]
     amount: openpit::AccountAdjustmentAmount,
 }
+
+let wrapper = WithAccountAdjustmentAmount {
+    inner: BalanceContext {
+        asset: Asset::new("USD")?,
+    },
+    amount: openpit::AccountAdjustmentAmount {
+        total: Some(AdjustmentAmount::Absolute(PositionSize::from_str("100")?)),
+        reserved: Some(AdjustmentAmount::Delta(PositionSize::from_str("-20")?)),
+        pending: Some(AdjustmentAmount::Delta(PositionSize::from_str("5")?)),
+    },
+};
 ```
 
 In this pattern:
 
-- `#[openpit(Has...)]` on a field generates direct implementations for the
-  listed capability traits,
-- the `inner` field is used for passthrough implementations for traits not
-  mapped directly on the wrapper itself.
+- `#[openpit(Trait(method -> ReturnType))]` on a field generates a direct impl
+  for that trait,
+- `#[openpit(HasSomething(-> ReturnType))]` is the shorthand form when the
+  derive can infer the method name from a `Has*` trait,
+- `#[openpit(inner, ...)]` marks the passthrough field and generates delegated
+  impls for the listed traits.
 
 That means a wrapper can add new fields while preserving all previously
 available capabilities from the inner type.
 
 ## Selecting the Inner Field
 
-By default, `RequestFields` looks for a field literally named `inner`.
+`RequestFields` does not infer passthrough from the field name alone.
+Passthrough implementations are generated only for traits listed on a field
+marked with `#[openpit(inner, ...)]`.
 
-If your wrapper uses a different field name, mark it explicitly:
+If your wrapper uses a different field name, mark it explicitly and list the
+traits that should delegate to that field:
 
 ```rust
-use openpit::RequestFields;
+use openpit::{
+    HasInstrument, Instrument, RequestFieldAccessError, RequestFields,
+};
 
 #[derive(RequestFields)]
 struct WithMyOperation<T> {
-    #[openpit(inner)]
+    // Explicitly declare which traits should passthrough
+    // to the non-standard inner field.
+    #[openpit(inner, HasInstrument(instrument -> Result<&Instrument, RequestFieldAccessError>))]
     base: T,
-    #[openpit(HasInstrument)]
-    operation: openpit::OrderOperation,
 }
 ```
 
-If no `inner` field exists and no field is marked with `#[openpit(inner)]`,
-compilation fails with a diagnostic.
+Without the trait list on the `inner` field, no passthrough impls are
+generated.
 
 ## Attribute Syntax
 
 `RequestFields` accepts only namespaced attributes:
 
 ```rust
-#[openpit(HasInstrument, HasAccountId)]
+#[openpit(
+    HasInstrument(instrument -> Result<&Instrument, RequestFieldAccessError>),
+    HasAccountId(account_id -> Result<AccountId, RequestFieldAccessError>)
+)]
 ```
 
 and:
 
 ```rust
-#[openpit(inner)]
+#[openpit(inner, HasInstrument(-> Result<&Instrument, RequestFieldAccessError>))]
 ```
 
 Legacy syntax:
@@ -174,11 +230,13 @@ is rejected on purpose. The derive emits a compile-time error that points to
 `RequestFields` is for wrapper composition, not for arbitrary structural
 introspection.
 
-The derive knows the `openpit` capability traits and generates trait impls
-against the `openpit` API using absolute paths such as `::openpit::HasInstrument`.
-This is an expected companion-crate relationship: the derive has no business
-logic, but it does know the trait names, methods, and return types required by
-the core crate.
+The derive generates implementations for the exact trait paths listed in
+`#[openpit(...)]`. For direct field mappings it calls the named method on that
+field. For `#[openpit(inner, ...)]` mappings it generates passthrough impls with
+the corresponding `where InnerType: Trait` bound.
+
+Method inference in the `Trait(-> ReturnType)` form only works for `Has*` trait
+names. For any other trait name, spell out the method explicitly.
 
 Compatibility is guaranteed for the supported path where `RequestFields` is
 re-exported from `openpit` under the `derive` feature and both crates move in

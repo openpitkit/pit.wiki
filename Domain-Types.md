@@ -6,24 +6,25 @@ cash flow, and identifiers are not mixed accidentally.
 
 ## Public Types
 
-| Concept | Meaning | Rust | Python |
-| --- | --- | --- | --- |
-| AccountId | Type-safe account identifier | `openpit::param::AccountId` | `openpit.param.AccountId` |
-| Asset | Asset or currency identifier such as `AAPL` or `USD` | `openpit::param::Asset` | `openpit.param.Asset` |
-| Side | Trade direction: buy or sell | `openpit::param::Side` | `openpit.param.Side` |
-| PositionSide | Hedge-mode leg: long or short | `openpit::param::PositionSide` | `openpit.param.PositionSide` |
-| Quantity | Requested or filled size in instrument units | `openpit::param::Quantity` | `openpit.param.Quantity` |
-| Price | Signed per-unit price | `openpit::param::Price` | `openpit.param.Price` |
-| PnL | Realized profit or loss in the settlement asset | `openpit::param::Pnl` | `openpit.param.Pnl` |
-| Fee | Fee paid or rebate received in the settlement asset | `openpit::param::Fee` | `openpit.param.Fee` |
-| Volume | Absolute monetary size, usually order notional | `openpit::param::Volume` | `openpit.param.Volume` |
-| CashFlow | Signed cash movement | `openpit::param::CashFlow` | `openpit.param.CashFlow` |
-| PositionSize | Signed exposure size | `openpit::param::PositionSize` | `openpit.param.PositionSize` |
-| AdjustmentAmount | Signed account-adjustment payload variant (`delta` or `absolute`) | `openpit::param::AdjustmentAmount` | `openpit.param.AdjustmentAmount` |
-| PositionMode | Derivatives position accounting mode (`netting` or `hedged`) | `openpit::param::PositionMode` | `openpit.param.PositionMode` |
-| Leverage | Per-order leverage multiplier | `openpit::param::Leverage` | `openpit.param.Leverage` and `openpit.Leverage` |
-| FillType | Execution-event classification such as trade or liquidation | `openpit::param::FillType` | Not exposed |
-| PositionEffect | Position action reported by the venue: open or close | `openpit::param::PositionEffect` | Not exposed |
+| Concept | Meaning | Go | Python | Rust |
+| --- | --- | --- | --- | --- |
+| AccountId | Type-safe account identifier | `openpit/param.AccountID` | `openpit.param.AccountId` | `openpit::param::AccountId` |
+| Asset | Asset or currency identifier such as `AAPL` or `USD` | `openpit/param.Asset` | `openpit.param.Asset` | `openpit::param::Asset` |
+| Side | Trade direction: buy or sell | `openpit/param.Side` | `openpit.param.Side` | `openpit::param::Side` |
+| PositionSide | Hedge-mode leg: long or short | `openpit/param.PositionSide` | `openpit.param.PositionSide` | `openpit::param::PositionSide` |
+| Quantity | Requested or filled size in instrument units | `openpit/param.Quantity` | `openpit.param.Quantity` | `openpit::param::Quantity` |
+| Price | Signed per-unit price | `openpit/param.Price` | `openpit.param.Price` | `openpit::param::Price` |
+| PnL | Realized profit or loss in the settlement asset | `openpit/param.Pnl` | `openpit.param.Pnl` | `openpit::param::Pnl` |
+| Fee | Fee paid or rebate received in the settlement asset | `openpit/param.Fee` | `openpit.param.Fee` | `openpit::param::Fee` |
+| Volume | Absolute monetary size of a trade order | `openpit/param.Volume` | `openpit.param.Volume` | `openpit::param::Volume` |
+| Notional | Monetary position exposure: `\|price\| × qty`, used for margin and risk | `openpit/param.Notional` | `openpit.param.Notional` | `openpit::param::Notional` |
+| CashFlow | Signed cash movement | `openpit/param.CashFlow` | `openpit.param.CashFlow` | `openpit::param::CashFlow` |
+| PositionSize | Signed exposure size | `openpit/param.PositionSize` | `openpit.param.PositionSize` | `openpit::param::PositionSize` |
+| AdjustmentAmount | Signed account-adjustment payload variant (`delta` or `absolute`) | `openpit.AdjustmentAmount` | `openpit.param.AdjustmentAmount` | `openpit::param::AdjustmentAmount` |
+| PositionMode | Derivatives position accounting mode (`netting` or `hedged`) | `openpit/param.PositionMode` | `openpit.param.PositionMode` | `openpit::param::PositionMode` |
+| Leverage | Per-order leverage multiplier | `openpit/param.Leverage` | `openpit.param.Leverage` and `openpit.Leverage` | `openpit::param::Leverage` |
+| FillType | Execution-event classification such as trade or liquidation | Not exposed | `openpit.param.FillType` | `openpit::param::FillType` |
+| PositionEffect | Position action reported by the venue: open or close | `openpit/param.PositionEffect` | `openpit.param.PositionEffect` | `openpit::param::PositionEffect` |
 
 ## Account Identifiers
 
@@ -59,15 +60,15 @@ available:
 | `CashFlow` | Inflow | Outflow |
 | `PositionSize` | Long | Short |
 
-`Quantity` and `Volume` can never be negative.
+`Quantity`, `Volume`, and `Notional` can never be negative.
 
-Orders use a single `trade_amount` field with context defined by its type
+Orders use a single `trade amount` field with context defined by its type
 where the target technology supports that shape. Otherwise, integrations may
 expose two separate fields/arguments (`quantity` and `volume`) with equivalent
 semantics.
 
-- `trade_amount` as `Quantity`: run the order by instrument amount
-- `trade_amount` as `Volume`: run the order by settlement notional
+- `trade amount` as `Quantity`: run the order by instrument amount
+- `trade amount` as `Volume`: run the order by settlement notional
 - `Price` present: treat it as the worst execution price allowed
 - `Price` absent: treat the order as market-price execution
 
@@ -99,13 +100,23 @@ Rust behavior:
 - Rounded constructors accept an explicit `RoundingStrategy`
 - `Price::calculate_volume(quantity)` and `Quantity::calculate_volume(price)`
   compute absolute notional as `|price| × quantity`
+- `Notional::from_price_quantity(price, quantity)` computes position exposure
+  as `|price| × quantity`
+- `Notional::margin_required(leverage)` computes required margin as
+  `notional / leverage` using exact decimal arithmetic
+- `Notional::from_volume(v)` / `Volume::from_notional(n)` reinterpret between
+  trade size and position exposure without numeric change
 
 Python behavior:
 
-- The public wrappers validate inputs and expose canonical string values through
-  `.value`
-- Invalid inputs raise `ValueError`
-- `ParamKind` and `RoundingStrategy` are exposed as stable string constants
+- All decimal-based param types behave like ``decimal.Decimal`` with
+  domain-type safety: arithmetic works only between operands of the same type.
+- Constructor accepts ``Decimal``, ``str``, ``int``, or ``float``.
+- The ``.decimal`` property returns the underlying ``decimal.Decimal`` for
+  cross-type computations or standard-library interop.
+- ``str(value)`` produces the canonical decimal string.
+- Invalid inputs raise ``ValueError``.
+- ``ParamKind`` and ``RoundingStrategy`` are exposed as stable string constants.
 
 ## Public Constants and Errors
 
@@ -124,65 +135,79 @@ The Python wrappers do not expose the Rust arithmetic error enum directly.
 
 ### Example: Create Validated Values
 
-<details>
-<summary>Rust</summary>
+Go:
+
+```go
+asset, _ := param.NewAsset("AAPL")
+quantity, _ := param.NewQuantity("10.5")
+price, _ := param.NewPrice("185")
+pnl, _ := param.NewPnl("-12.5")
+
+assert(asset == "AAPL")
+assert(string(quantity) == "10.500000000000000000")
+assert(string(price) == "185.000000000000000000")
+assert(string(pnl) == "-12.500000000000000000")
+```
+
+Python:
+
+```python
+import openpit
+from decimal import Decimal
+
+# Build validated value objects at the integration boundary.
+asset = "AAPL"
+quantity = openpit.param.Quantity("10.5")
+price = openpit.param.Price(185)
+pnl = openpit.param.Pnl(-12.5)
+
+# Domain types with exact decimal semantics.
+assert asset == "AAPL"
+assert str(quantity) == "10.5"
+assert str(price) == "185"
+assert str(pnl) == "-12.5"
+
+# The .decimal property provides the underlying Decimal for interop.
+assert quantity.decimal == Decimal("10.5")
+assert isinstance(price.decimal, Decimal)
+```
+
+Rust:
 
 ```rust
 use openpit::param::{Asset, Pnl, Price, Quantity};
 
+// Build validated value objects at the integration boundary.
 let asset = Asset::new("AAPL").expect("asset code must be valid");
 let quantity = Quantity::from_str("10.5").expect("quantity must be valid");
 let price = Price::from_str("185").expect("price must be valid");
 let pnl = Pnl::from_str("-12.5").expect("pnl must be valid");
 
+// The wrappers normalize formatting while preserving domain meaning.
 assert_eq!(asset.as_ref(), "AAPL");
 assert_eq!(quantity.to_string(), "10.5");
 assert_eq!(price.to_string(), "185");
 assert_eq!(pnl.to_string(), "-12.5");
 ```
 
-</details>
-
-<details>
-<summary>Python</summary>
-
-```python
-import openpit
-
-asset = openpit.param.Asset("AAPL")
-quantity = openpit.param.Quantity("10.5")
-price = openpit.param.Price(185)
-pnl = openpit.param.Pnl(-12.5)
-
-assert asset.value == "AAPL"
-assert quantity.value == "10.5"
-assert price.value == "185"
-assert pnl.value == "-12.5"
-```
-
-</details>
-
 ### Example: Work With Directional Types
 
-<details>
-<summary>Rust</summary>
+Go:
 
-```rust
-use openpit::param::{PositionSide, Side};
+```go
+var side param.Side = param.SideBuy
+var positionSide param.PositionSide = param.PositionSideLong
 
-assert_eq!(Side::Buy.opposite(), Side::Sell);
-assert_eq!(Side::Sell.sign(), -1);
-assert_eq!(PositionSide::Long.opposite(), PositionSide::Short);
+assert(side == param.SideBuy)
+assert(positionSide == param.PositionSideLong)
 ```
 
-</details>
-
-<details>
-<summary>Python</summary>
+Python:
 
 ```python
 import openpit
 
+# Directional helpers keep side logic explicit instead of comparing raw strings.
 side = openpit.param.Side.BUY
 position_side = openpit.param.PositionSide.LONG
 
@@ -191,39 +216,56 @@ assert side.sign() == 1
 assert position_side.opposite().value == "short"
 ```
 
-</details>
+Rust:
+
+```rust
+use openpit::param::{PositionSide, Side};
+
+// Directional helpers keep side logic explicit instead of comparing raw strings.
+assert_eq!(Side::Buy.opposite(), Side::Sell);
+assert_eq!(Side::Sell.sign(), -1);
+assert_eq!(PositionSide::Long.opposite(), PositionSide::Short);
+```
 
 ### Example: Create Leverage
 
-<details>
-<summary>Rust</summary>
+Go:
 
-```rust
-use openpit::param::Leverage;
+```go
+fromMultiplier, _ := param.NewLeverage("100")
+fromFloat, _ := param.NewLeverage("100.5")
 
-let from_multiplier = Leverage::from_u16(100).expect("valid leverage");
-let from_float = Leverage::from_f64(100.5).expect("valid leverage");
-
-assert_eq!(from_multiplier.value(), 100.0);
-assert_eq!(from_float.value(), 100.5);
+assert(string(fromMultiplier) == "100.000000000000000000")
+assert(string(fromFloat) == "100.500000000000000000")
 ```
 
-</details>
-
-<details>
-<summary>Python</summary>
+Python:
 
 ```python
 import openpit
 
-from_multiplier = openpit.param.Leverage.from_u16(100)
-from_float = openpit.param.Leverage.from_f64(100.5)
+# Leverage is a plain multiplier with direct int/float constructors.
+from_multiplier = openpit.param.Leverage(100)
+from_float = openpit.param.Leverage(100.5)
 
+# Both constructors end up with the same strongly typed leverage wrapper.
 assert from_multiplier.value == 100.0
 assert from_float.value == 100.5
 ```
 
-</details>
+Rust:
+
+```rust
+use openpit::param::Leverage;
+
+// Pick the constructor that matches the upstream representation you receive.
+let from_multiplier = Leverage::from_u16(100).expect("valid leverage");
+let from_float = Leverage::from_f64(100.5).expect("valid leverage");
+
+// Both constructors end up with the same strongly typed leverage wrapper.
+assert_eq!(from_multiplier.value(), 100.0);
+assert_eq!(from_float.value(), 100.5);
+```
 
 ## Related Pages
 

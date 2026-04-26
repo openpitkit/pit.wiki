@@ -35,10 +35,102 @@ atomic batch:
 - Outcome is all-or-nothing: a reject means the full batch is rejected
 - On reject, caller receives `failed index` and the policy reject payload
 
+Operational guidance:
+
+- If external logic needs to correct policy-related state while the engine is
+  active, prefer `apply account adjustments` over direct parallel mutation of
+  custom-policy fields.
+- Direct parallel access to custom-policy state still requires host-side
+  synchronization.
+
 ## Examples
 
-<details>
-<summary>Rust</summary>
+Go:
+
+```go
+accountID := param.NewAccountIDFromU64(99224416)
+
+usd, _ := param.NewAsset("USD")
+spx, _ := param.NewAsset("SPX")
+entryPrice, _ := param.NewPrice("95000")
+totalCash, _ := param.NewPositionSize("10000")
+totalPosition, _ := param.NewPositionSize("-3")
+
+adjustments := []openpit.AccountAdjustment{
+  {
+    Operation: &openpit.AccountAdjustmentOperation{
+      Balance: &openpit.AccountAdjustmentBalanceOperation{
+        Asset: usd,
+      },
+    },
+    Amount: &openpit.AccountAdjustmentAmount{
+      Total: &openpit.AdjustmentAmount{
+        Kind:  openpit.AdjustmentAmountKindAbsolute,
+        Value: totalCash,
+      },
+    },
+  },
+  {
+    Operation: &openpit.AccountAdjustmentOperation{
+      Position: &openpit.AccountAdjustmentPositionOperation{
+        Instrument: openpit.Instrument{
+          UnderlyingAsset: spx,
+          SettlementAsset: usd,
+        },
+        CollateralAsset:  usd,
+        AverageEntryPrice: entryPrice,
+        Mode:             param.PositionModeHedged,
+      },
+    },
+    Amount: &openpit.AccountAdjustmentAmount{
+      Total: &openpit.AdjustmentAmount{
+        Kind:  openpit.AdjustmentAmountKindAbsolute,
+        Value: totalPosition,
+      },
+    },
+  },
+}
+
+_ = engine.ApplyAccountAdjustment(accountID, adjustments)
+```
+
+Python:
+
+```python
+# Build one batch that mixes balance and position adjustments.
+account_id = openpit.param.AccountId.from_u64(99224416)
+
+adjustments = [
+    openpit.AccountAdjustment(
+        operation=openpit.AccountAdjustmentBalanceOperation(asset="USD"),
+        amount=openpit.AccountAdjustmentAmount(
+            total=openpit.param.AdjustmentAmount.absolute(
+                openpit.param.PositionSize(10000)
+            )
+        ),
+    ),
+    openpit.AccountAdjustment(
+        operation=openpit.AccountAdjustmentPositionOperation(
+            instrument=openpit.Instrument("SPX", "USD"),
+            collateral_asset="USD",
+            average_entry_price=openpit.param.Price(95000),
+            mode=openpit.param.PositionMode.HEDGED,
+        ),
+        amount=openpit.AccountAdjustmentAmount(
+            total=openpit.param.AdjustmentAmount.absolute(
+                openpit.param.PositionSize(-3)
+            )
+        ),
+    ),
+]
+
+# The engine validates the whole batch atomically.
+engine = openpit.Engine.builder().build()
+result = engine.apply_account_adjustment(account_id=account_id, adjustments=adjustments)
+assert result.ok
+```
+
+Rust:
 
 ```rust
 use openpit::param::{
@@ -61,6 +153,7 @@ struct AccountAdjustment {
     amount: AccountAdjustmentAmount,
 }
 
+// Build one batch that mixes balance and position adjustments.
 let account_id = AccountId::from_u64(99224416);
 
 let adjustments = vec![
@@ -102,54 +195,11 @@ let adjustments = vec![
     },
 ];
 
+// The engine validates the whole batch atomically.
 let engine = Engine::<(), (), AccountAdjustment>::builder().build()?;
 let result = engine.apply_account_adjustment(account_id, &adjustments);
 assert!(result.is_ok());
 ```
-
-</details>
-
-<details>
-<summary>Python</summary>
-
-```python
-account_id = openpit.param.AccountId.from_u64(99224416)
-
-adjustments = [
-    openpit.AccountAdjustment(
-        operation=openpit.AccountAdjustmentBalanceOperation(
-            asset=openpit.param.Asset("USD"),
-        ),
-        amount=openpit.AccountAdjustmentAmount(
-            total=openpit.param.AdjustmentAmount.absolute(
-                openpit.param.PositionSize(10000)
-            )
-        ),
-    ),
-    openpit.AccountAdjustment(
-        operation=openpit.AccountAdjustmentPositionOperation(
-            instrument=openpit.Instrument(
-                openpit.param.Asset("SPX"),
-                openpit.param.Asset("USD"),
-            ),
-            collateral_asset=openpit.param.Asset("USD"),
-            average_entry_price=openpit.param.Price(95000),
-            mode=openpit.param.PositionMode.HEDGED,
-        ),
-        amount=openpit.AccountAdjustmentAmount(
-            total=openpit.param.AdjustmentAmount.absolute(
-                openpit.param.PositionSize(-3)
-            )
-        ),
-    ),
-]
-
-engine = openpit.Engine.builder().build()
-result = engine.apply_account_adjustment(account_id=account_id, adjustments=adjustments)
-assert result.ok
-```
-
-</details>
 
 ## Writing an Account Adjustment Policy with Rollback
 
@@ -176,19 +226,96 @@ The policy below tracks cumulative adjustment totals per asset and rejects the
 batch if any asset exceeds a configured limit. On rejection, all previously
 accumulated totals are rolled back to their state before the batch started.
 
-<details>
-<summary>Rust</summary>
+Go:
+
+```go
+type CumulativeLimitPolicy struct {
+  maxCumulative param.Volume
+  totals        map[string]param.Volume
+}
+
+func (v *CumulativeLimitPolicy) Name() string { return "CumulativeLimitPolicy" }
+
+func (v *CumulativeLimitPolicy) ApplyAccountAdjustment(
+  accountID param.AccountID,
+  adjustment openpit.AccountAdjustment,
+) (*pretrade.Reject, func(), func()) {
+  _ = accountID
+  _ = adjustment
+  return nil, func() {}, func() {}
+}
+```
+
+Python:
+
+```python
+import openpit
+
+
+class CumulativeLimitPolicy(openpit.AccountAdjustmentPolicy):
+    """Tracks cumulative totals per asset, rejects batch on limit breach."""
+
+    def __init__(self, max_cumulative: openpit.param.Volume) -> None:
+        self._max = max_cumulative
+        self._totals: dict[str, openpit.param.Volume] = {}
+
+    @property
+    def name(self) -> str:
+        return "CumulativeLimitPolicy"
+
+    def apply_account_adjustment(
+        self,
+        ctx: openpit.AccountAdjustmentContext,
+        account_id: openpit.param.AccountId,
+        adjustment: openpit.AccountAdjustment,
+    ) -> (
+        openpit.pretrade.PolicyReject
+        | tuple[openpit.Mutation, ...]
+        | None
+    ):
+        del ctx, account_id
+        # Use the asset as the aggregation key for the cumulative limit.
+        asset_id = adjustment.operation.asset
+
+        prev = self._totals.get(asset_id, openpit.param.Volume("0"))
+        # Simplified - real code would add delta to prev.
+        new_total = prev
+
+        # Reject if limit breached.
+        if new_total > self._max:
+            return openpit.pretrade.PolicyReject(
+                code=openpit.pretrade.RejectCode.RISK_LIMIT_EXCEEDED,
+                reason="cumulative limit exceeded",
+                details=f"{asset_id}: {new_total} > {self._max}",
+                scope=openpit.pretrade.RejectScope.ACCOUNT,
+            )
+
+        # Apply immediately so later adjustments in the same batch
+        # see the updated total.
+        self._totals[asset_id] = new_total
+
+        # Rollback by absolute value - safe in account adjustment pipeline
+        # because no external system sees intermediate batch state.
+        prev_value = prev
+        asset_key = asset_id
+        return (
+            openpit.Mutation(
+                commit=lambda: None,  # Commit is empty: state was applied eagerly.
+                rollback=lambda: self._totals.__setitem__(asset_key, prev_value),
+            ),
+        )
+```
+
+Rust:
 
 ```rust
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::str::FromStr;
 
+use openpit::{AccountAdjustmentContext, AccountAdjustmentPolicy, Mutation};
 use openpit::param::{AccountId, Volume};
-use openpit::pretrade::{
-    AccountAdjustmentPolicy, Mutation, Mutations, Reject, RejectCode, RejectScope,
-};
+use openpit::pretrade::{Reject, RejectCode, RejectScope};
 
 struct BalanceLimitPolicy {
     max_total: Volume,
@@ -211,16 +338,18 @@ trait HasAssetDelta {
 }
 
 impl<A: HasAssetDelta> AccountAdjustmentPolicy<A> for BalanceLimitPolicy {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "BalanceLimitPolicy"
     }
 
     fn apply_account_adjustment(
         &self,
+        _ctx: &AccountAdjustmentContext,
         _account_id: AccountId,
         adjustment: &A,
         mutations: &mut Mutations,
     ) -> Result<(), Reject> {
+        // Use the asset as the aggregation key for the cumulative limit.
         let asset_id = adjustment.asset_id().to_owned();
         let delta = adjustment.delta();
 
@@ -236,7 +365,7 @@ impl<A: HasAssetDelta> AccountAdjustmentPolicy<A> for BalanceLimitPolicy {
 
         if new_total > self.max_total {
             return Err(Reject::new(
-                self.name(),
+                <Self as AccountAdjustmentPolicy<A>>::name(self),
                 RejectScope::Account,
                 RejectCode::RiskLimitExceeded,
                 "cumulative adjustment exceeds limit",
@@ -244,7 +373,8 @@ impl<A: HasAssetDelta> AccountAdjustmentPolicy<A> for BalanceLimitPolicy {
             ));
         }
 
-        // Apply the new total immediately.
+        // Apply immediately so later adjustments in the same batch
+        // see the updated total.
         self.totals
             .borrow_mut()
             .insert(asset_id.clone(), new_total);
@@ -259,7 +389,7 @@ impl<A: HasAssetDelta> AccountAdjustmentPolicy<A> for BalanceLimitPolicy {
 
         mutations.push(Mutation::new(
             move || {
-                // Commit: state is already applied, nothing extra needed.
+                // Commit is empty: state was applied eagerly.
                 let _ = commit_totals;
                 let _ = commit_asset;
             },
@@ -275,65 +405,3 @@ impl<A: HasAssetDelta> AccountAdjustmentPolicy<A> for BalanceLimitPolicy {
     }
 }
 ```
-
-</details>
-
-<details>
-<summary>Python</summary>
-
-```python
-import openpit
-
-
-class CumulativeLimitPolicy(openpit.pretrade.AccountAdjustmentPolicy):
-    """Tracks cumulative totals per asset, rejects batch on limit breach."""
-
-    def __init__(self, max_cumulative: openpit.param.Volume) -> None:
-        self._max = max_cumulative
-        self._totals: dict[str, openpit.param.Volume] = {}
-
-    @property
-    def name(self) -> str:
-        return "CumulativeLimitPolicy"
-
-    def apply_account_adjustment(
-        self,
-        account_id: openpit.param.AccountId,
-        adjustment: openpit.AccountAdjustment,
-    ) -> (
-        openpit.pretrade.PolicyReject
-        | tuple[openpit.pretrade.Mutation, ...]
-        | None
-    ):
-        _ = account_id
-        asset_id = adjustment.operation.asset.value
-
-        prev = self._totals.get(asset_id, openpit.param.Volume("0"))
-        # Simplified - real code would add delta to prev.
-        new_total = prev
-
-        # Reject if limit breached.
-        if new_total > self._max:
-            return openpit.pretrade.PolicyReject(
-                code=openpit.pretrade.RejectCode.RISK_LIMIT_EXCEEDED,
-                reason="cumulative limit exceeded",
-                details=f"{asset_id}: {new_total.value} > {self._max.value}",
-                scope=openpit.pretrade.RejectScope.ACCOUNT,
-            )
-
-        # Apply immediately and register rollback.
-        self._totals[asset_id] = new_total
-
-        # Rollback by absolute value - safe in account adjustment pipeline
-        # because no external system sees intermediate batch state.
-        prev_value = prev
-        asset_key = asset_id
-        return (
-            openpit.pretrade.Mutation(
-                commit=lambda: None,  # state already applied
-                rollback=lambda: self._totals.__setitem__(asset_key, prev_value),
-            ),
-        )
-```
-
-</details>

@@ -40,16 +40,20 @@ apply execution report
   explicitly by the caller
 - Post-trade: Feeds realized outcomes back into policies through an execution
   report
-- Shortcut: `execute_pre_trade` does not add a new lifecycle, it only composes
+- Shortcut: `execute pre-trade` does not add a new lifecycle, it only composes
   existing `start stage` and `execute request` into one call
+- Context seam: start-stage and main-stage callbacks both receive `Pre-trade context`.
+  Operation payload (`order`) stays a separate callback argument.
 
 ## Public Return Types
 
-| Step | Rust | Python |
-| --- | --- | --- |
-| Start stage | `Result<Request<O>, Reject>` | `StartPreTradeResult` |
-| Main stage | `Result<Reservation, Vec<Reject>>` | `ExecuteResult` |
-| Post-trade | `PostTradeResult` | `PostTradeResult` |
+<!-- markdownlint-disable MD013 -->
+| Step | Go | Python | Rust |
+| --- | --- | --- | --- |
+| Start stage | `(*PreTradeRequest, error)` | `StartPreTradeResult` | `Result<PreTradeRequest<_>, Reject>` |
+| Main stage | `(*PreTradeReservation, error)` | `ExecuteResult` | `Result<PreTradeReservation, Rejects>` |
+| Post-trade | `PostTradeResult` | `PostTradeResult` | `PostTradeResult` |
+<!-- markdownlint-enable MD013 -->
 
 The Rust SDK uses `Result` for business rejects. The Python SDK returns result
 objects for business rejects and reserves exceptions for invalid inputs or API
@@ -57,7 +61,7 @@ misuse.
 
 ## Request
 
-`Request` is the deferred handle returned after the `start stage` passes.
+`Pre-trade request` is the deferred handle returned after the `start stage` passes.
 
 - It represents a single-use capability.
 - It does not expose engine internals back to the caller.
@@ -66,7 +70,7 @@ misuse.
 
 ## Reservation
 
-`Reservation` is the finalizable handle returned after `execute request`
+`PreTradeReservation` is the finalizable handle returned after `execute request`
 passes.
 
 - `commit` keeps the reserved state.
@@ -108,11 +112,57 @@ policy reports a blocked state after the report is applied.
 ### Example: Handle a Start-Stage Reject
 
 <details>
+<summary>Go</summary>
+
+```go
+request, rejects, err := engine.StartPreTrade(order)
+if err != nil {
+  panic(err)
+}
+if rejects != nil {
+  for _, r := range rejects {
+    fmt.Printf(
+      "rejected by %s [%d]: %s (%s)\n",
+      r.Policy,
+      r.Code,
+      r.Reason,
+      r.Details,
+    )
+  }
+  return
+}
+defer request.Close()
+```
+
+</details>
+
+<details>
+<summary>Python</summary>
+
+```python
+# Start stage returns either a reject or a deferred request handle.
+start_result = engine.start_pre_trade(order=order)
+if not start_result:
+    for reject in start_result.rejects:
+        print(
+            f"rejected by {reject.policy} "
+            f"[{reject.code}]: {reject.reason}: {reject.details}"
+        )
+else:
+    # Keep the request object if later code wants to enter the main stage.
+    request = start_result.request
+```
+
+</details>
+
+<details>
 <summary>Rust</summary>
 
 ```rust
+// Start stage returns either a reject or a deferred request handle.
 match engine.start_pre_trade(order) {
     Ok(request) => {
+        // Keep the request object if later code wants to enter the main stage.
         let _request = request;
     }
     Err(reject) => {
@@ -129,24 +179,65 @@ match engine.start_pre_trade(order) {
 
 </details>
 
+### Example: Execute the Main Stage and Finalize the Reservation
+
+<details>
+<summary>Go</summary>
+
+```go
+request, rejects, err := engine.StartPreTrade(order)
+if err != nil {
+  panic(err)
+}
+if rejects != nil {
+  panic("start stage rejected")
+}
+defer request.Close()
+
+reservation, rejects, err := request.Execute()
+if err != nil {
+  panic(err)
+}
+if rejects != nil {
+  for _, r := range rejects {
+    fmt.Printf(
+      "rejected by %s [%d]: %s (%s)\n",
+      r.Policy,
+      r.Code,
+      r.Reason,
+      r.Details,
+    )
+  }
+  return
+}
+defer reservation.Close()
+
+// Commit only after the caller knows the reservation should become durable.
+reservation.Commit()
+```
+
+</details>
+
 <details>
 <summary>Python</summary>
 
 ```python
 start_result = engine.start_pre_trade(order=order)
-if not start_result:
-    reject = start_result.reject
-    print(
-        f"rejected by {reject.policy} "
-        f"[{reject.code}]: {reject.reason}: {reject.details}"
-    )
+# Main stage consumes the deferred request and returns reservation or rejects.
+execute_result = start_result.request.execute()
+
+if execute_result:
+    # Commit only after the caller knows the reservation should become durable.
+    execute_result.reservation.commit()
 else:
-    request = start_result.request
+    for reject in execute_result.rejects:
+        print(
+            f"rejected by {reject.policy} "
+            f"[{reject.code}]: {reject.reason}: {reject.details}"
+        )
 ```
 
 </details>
-
-### Example: Execute the Main Stage and Finalize the Reservation
 
 <details>
 <summary>Rust</summary>
@@ -154,8 +245,12 @@ else:
 ```rust
 let request = engine.start_pre_trade(order).expect("start stage must pass");
 
+// Main stage consumes the deferred request and returns reservation or rejects.
 match request.execute() {
-    Ok(reservation) => reservation.commit(),
+    Ok(reservation) => {
+        // Commit only after the caller knows the reservation should become durable.
+        reservation.commit()
+    }
     Err(rejects) => {
         for reject in &rejects {
             eprintln!(
@@ -168,25 +263,6 @@ match request.execute() {
         }
     }
 }
-```
-
-</details>
-
-<details>
-<summary>Python</summary>
-
-```python
-start_result = engine.start_pre_trade(order=order)
-execute_result = start_result.request.execute()
-
-if execute_result:
-    execute_result.reservation.commit()
-else:
-    for reject in execute_result.rejects:
-        print(
-            f"rejected by {reject.policy} "
-            f"[{reject.code}]: {reject.reason}: {reject.details}"
-        )
 ```
 
 </details>
@@ -194,11 +270,63 @@ else:
 ### Example: Shortcut for Start + Main Stages
 
 <details>
+<summary>Go</summary>
+
+```go
+// The shortcut runs start stage and main stage as one convenience call.
+reservation, rejects, err := engine.ExecutePreTrade(order)
+if err != nil {
+  panic(err)
+}
+if rejects != nil {
+  for _, r := range rejects {
+    fmt.Printf(
+      "rejected by %s [%d]: %s (%s)\n",
+      r.Policy,
+      r.Code,
+      r.Reason,
+      r.Details,
+    )
+  }
+  return
+}
+defer reservation.Close()
+
+// Finalization is still explicit even when the two stages are composed.
+reservation.Commit()
+```
+
+</details>
+
+<details>
+<summary>Python</summary>
+
+```python
+# The shortcut runs start stage and main stage as one convenience call.
+execute_result = engine.execute_pre_trade(order=order)
+if execute_result:
+    # Finalization is still explicit even when the two stages are composed.
+    execute_result.reservation.commit()
+else:
+    for reject in execute_result.rejects:
+        print(
+            f"rejected by {reject.policy} "
+            f"[{reject.code}]: {reject.reason}: {reject.details}"
+        )
+```
+
+</details>
+
+<details>
 <summary>Rust</summary>
 
 ```rust
+// The shortcut runs start stage and main stage as one convenience call.
 match engine.execute_pre_trade(order) {
-    Ok(reservation) => reservation.commit(),
+    Ok(reservation) => {
+        // Finalization is still explicit even when the two stages are composed.
+        reservation.commit()
+    }
     Err(rejects) => {
         for reject in &rejects {
             eprintln!(
@@ -215,19 +343,45 @@ match engine.execute_pre_trade(order) {
 
 </details>
 
+### Example: Apply Post-Trade Feedback
+
+<details>
+<summary>Go</summary>
+
+```go
+// Execution reports feed realized outcomes back into cumulative policy state.
+result, err := engine.ApplyExecutionReport(report)
+if err != nil {
+  panic(err)
+}
+if result.KillSwitchTriggered {
+  fmt.Println("halt new orders until the blocked state is cleared")
+}
+```
+
+</details>
+
 <details>
 <summary>Python</summary>
 
 ```python
-execute_result = engine.execute_pre_trade(order=order)
-if execute_result:
-    execute_result.reservation.commit()
-else:
-    for reject in execute_result.rejects:
-        print(
-            f"rejected by {reject.policy} "
-            f"[{reject.code}]: {reject.reason}: {reject.details}"
-        )
+# Execution reports feed realized outcomes back into cumulative policy state.
+result = engine.apply_execution_report(report=report)
+if result.kill_switch_triggered:
+    print("halt new orders until the blocked state is cleared")
+```
+
+</details>
+
+<details>
+<summary>Rust</summary>
+
+```rust
+// Execution reports feed realized outcomes back into cumulative policy state.
+let result = engine.apply_execution_report(&report);
+if result.kill_switch_triggered {
+    eprintln!("halt new orders until the blocked state is cleared");
+}
 ```
 
 </details>

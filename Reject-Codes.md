@@ -74,6 +74,12 @@ the human-readable context for the specific case.
 | `SelfMatchPrevention` | The request would self-match |
 | `ShortSaleRestriction` | The request violates a short-sale restriction |
 
+## Custom policy
+
+| Code | Meaning |
+| --- | --- |
+| `Custom` | Custom reject code, depends on policy implementation. `user data` reject field could be used for extended information. |
+
 ## System Fallback
 
 | Code | Meaning |

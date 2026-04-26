@@ -13,20 +13,24 @@ This page describes the current public architecture of Pit.
 
 ## Current SDKs
 
-- Rust [crate `openpit`](https://crates.io/crates/openpit)
+- Go [module `pit-go`](https://github.com/openpitkit/pit-go)
 - Python [package `openpit`](https://pypi.org/project/openpit/)
+- Rust [crate `openpit`](https://crates.io/crates/openpit)
 
 ## Public API Areas
 
 - `Domain values`: prices, quantities, pnl, cash flow, volume, side, leverage
-  Rust: `openpit::param`
+  Go: `openpit/param`
   Python: `openpit.param`
+  Rust: `openpit::param`
 - `Core entities`: order, execution report, account adjustment, instrument, engine
-  Rust: crate root and `openpit::core`
+  Go: package root `openpit`
   Python: package root and `openpit.core`
+  Rust: crate root and `openpit::core`
 - `Pre-trade pipeline`: policies, rejects, requests, reservations, reports
-  Rust: `openpit::pretrade`
+  Go: `openpit/pretrade`
   Python: `openpit.pretrade`
+  Rust: `openpit::pretrade`
 
 ## Engine
 
@@ -84,14 +88,14 @@ Start stage
   │
   ├─ Reject
   ▼
-Request
+Pre-trade request
   │
   ▼
 Execute request
   │
   ├─ Reject list
   ▼
-Reservation
+Pre-trade reservation
   │
   ├─ Commit
   └─ Rollback
@@ -126,7 +130,7 @@ Semantics:
 
 ## State Changes
 
-Main-stage policies do not finalize state directly. They emit `Mutation`
+Main-stage policies do not finalize state directly. They emit `Pre-trade mutation`
 pairs that the engine applies later.
 
 Current public mutation kinds are:

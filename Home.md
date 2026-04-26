@@ -25,8 +25,10 @@ evolution during the pre‑stable phase.
 ## Current SDKs
 
 - Project website [openpit.dev](https://openpit.dev/)
-- Rust [crate `openpit`](https://crates.io/crates/openpit)
+- Go [module `pit-go`](https://github.com/openpitkit/pit-go)
 - Python [package `openpit`](https://pypi.org/project/openpit/)
+- Rust [crate `openpit`](https://crates.io/crates/openpit)
+- C [API header and docs](https://github.com/openpitkit/pit/blob/main/docs/c-api/index.md)
 
 ## Core Flow
 
@@ -58,6 +60,8 @@ evolution during the pre‑stable phase.
   rollback patterns
 - [Reject Codes](Reject-Codes): Standard business reject codes and their
   meanings
+- [Threading Contract](Threading-Contract): Single-threaded-per-call execution,
+  thread-portable sequential usage, and `user_data` ownership contract
 - [Domain Types](Domain-Types): Public value types, meanings, sign conventions,
   and leverage range
 - [Custom Rust Types](Custom-Rust-Types): Manual capability traits and

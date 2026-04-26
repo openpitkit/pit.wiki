@@ -3,14 +3,15 @@
 
 Pit has full public SDKs today:
 
-- Rust [crate `openpit`](https://crates.io/crates/openpit)
+- Go [module `pit-go`](https://github.com/openpitkit/pit-go)
 - Python [package `openpit`](https://pypi.org/project/openpit/)
+- Rust [crate `openpit`](https://crates.io/crates/openpit)
 
 This page uses the conceptual step names `start stage`, `execute request`,
 `finalize reservation`, and `apply execution report` in prose. Exact API names
 stay inside the code blocks.
 
-SDK follow the same operational flow:
+SDKs follow the same operational flow:
 
 1. Build an engine once during application startup.
 2. Run the `start stage` for each order.
@@ -18,16 +19,12 @@ SDK follow the same operational flow:
 4. `Finalize reservation` explicitly.
 5. `Apply execution report` after realized outcomes are known.
 
-For the common path where no custom logic is needed between `start stage` and
-`execute request`, both SDKs provide the `execute_pre_trade` shortcut that
-composes these two steps.
-
 ## Install
 
-### Rust
+### Go
 
 ```bash
-cargo add openpit
+go get github.com/openpitkit/pit-go
 ```
 
 ### Python
@@ -36,7 +33,278 @@ cargo add openpit
 pip install openpit
 ```
 
-### Example: Build an Engine
+### Rust
+
+```bash
+cargo add openpit
+```
+
+## Example: Build an Engine
+
+<details>
+<summary>Go</summary>
+
+```go
+package main
+
+import (
+ "fmt"
+ "log"
+
+ pit "github.com/openpitkit/pit-go"
+ "github.com/openpitkit/pit-go/model"
+ "github.com/openpitkit/pit-go/param"
+ "github.com/openpitkit/pit-go/pretrade/policies"
+)
+
+func main() {
+ usd := param.NewAsset("USD")
+
+ barrier, err := param.NewPnlFromString("1000")
+ if err != nil {
+  log.Fatal(err)
+ }
+ maxQty, err := param.NewQuantityFromString("500")
+ if err != nil {
+  log.Fatal(err)
+ }
+ maxNotional, err := param.NewVolumeFromString("100000")
+ if err != nil {
+  log.Fatal(err)
+ }
+
+ // 1. Configure policies.
+ pnlPolicy, err := policies.NewPnlKillSwitchPolicy(
+  policies.PnlKillSwitchBarrier{
+   SettlementAsset: usd,
+   Barrier:         barrier,
+  },
+ )
+ if err != nil {
+  log.Fatal(err)
+ }
+ defer pnlPolicy.Close()
+
+ sizePolicy, err := policies.NewOrderSizeLimitPolicy(
+  policies.OrderSizeLimit{
+   SettlementAsset: usd,
+   MaxQuantity:     maxQty,
+   MaxNotional:     maxNotional,
+  },
+ )
+ if err != nil {
+  log.Fatal(err)
+ }
+ defer sizePolicy.Close()
+
+ // 2. Build the engine (one time at the platform initialization).
+ builder, err := pit.NewEngineBuilder()
+ if err != nil {
+  log.Fatal(err)
+ }
+ builder.CheckPreTradeStartPolicy(
+  policies.NewOrderValidation(),
+  pnlPolicy,
+  policies.NewRateLimitPolicy(100, 1),
+  sizePolicy,
+ )
+ engine, err := builder.Build()
+ if err != nil {
+  log.Fatal(err)
+ }
+ defer engine.Stop()
+
+ // 3. Check an order.
+ order := model.NewOrder()
+ op := order.EnsureOperationView()
+ op.SetInstrument(param.NewInstrument(param.NewAsset("AAPL"), usd))
+ op.SetAccountID(param.NewAccountIDFromInt(99224416))
+ op.SetSide(param.SideBuy)
+ price, _ := param.NewPriceFromString("185")
+ qty, _ := param.NewQuantityFromString("100")
+ op.SetTradeAmount(param.NewQuantityTradeAmount(qty))
+ op.SetPrice(price)
+
+ request, rejects, err := engine.StartPreTrade(order)
+ if err != nil {
+  log.Fatal(err)
+ }
+ if rejects != nil {
+  for _, r := range rejects {
+   fmt.Printf("rejected by %s [%d]: %s (%s)\n", r.Policy, r.Code, r.Reason, r.Details)
+  }
+  return
+ }
+ defer request.Close()
+
+ // 4. Quick, lightweight checks were performed during start stage. The
+ // system state has not yet changed (except controls that must observe every
+ // request). Before the heavy-duty checks, other work on the request can be
+ // performed simply by holding the request object.
+
+ // 5. Real pre-trade and risk control.
+ reservation, rejects, err := request.Execute()
+ if err != nil {
+  log.Fatal(err)
+ }
+ if rejects != nil {
+  for _, r := range rejects {
+   fmt.Printf("rejected by %s [%d]: %s (%s)\n", r.Policy, r.Code, r.Reason, r.Details)
+  }
+  return
+ }
+ defer reservation.Close()
+
+ // Optional shortcut for the same two-stage flow:
+ // reservation, rejects, err := engine.ExecutePreTrade(order)
+
+ // 6. If the request is successfully sent to the venue, it must be committed.
+ // The rollback must be called otherwise to revert all performed reservations.
+ reservation.Commit()
+
+ // 7. The order goes to the venue and returns with an execution report.
+ report := model.NewExecutionReport()
+ reportOp := model.NewExecutionReportOperation()
+ reportOp.SetInstrument(param.NewInstrument(param.NewAsset("AAPL"), usd))
+ reportOp.SetAccountID(param.NewAccountIDFromInt(99224416))
+ reportOp.SetSide(param.SideBuy)
+ report.SetOperation(reportOp)
+
+ pnl, _ := param.NewPnlFromString("-50")
+ fee, _ := param.NewFeeFromString("3.4")
+ impact := model.NewExecutionReportFinancialImpact()
+ impact.SetPnl(pnl)
+ impact.SetFee(fee)
+ report.SetFinancialImpact(impact)
+
+ result, err := engine.ApplyExecutionReport(report)
+ if err != nil {
+  log.Fatal(err)
+ }
+
+ // 8. After each execution report is applied, the system may report that it
+ // has been determined in advance that all subsequent requests will be
+ // rejected if the account status does not change.
+ if result.KillSwitchTriggered {
+  fmt.Println("halt new orders until the blocked state is cleared")
+ }
+}
+```
+
+</details>
+
+<details>
+<summary>Python</summary>
+
+```python
+import openpit
+
+# 1. Configure policies.
+pnl_policy = openpit.pretrade.policies.PnlKillSwitchPolicy(
+    settlement_asset="USD",
+    barrier=openpit.param.Pnl("1000"),
+)
+
+rate_limit_policy = openpit.pretrade.policies.RateLimitPolicy(
+    max_orders=100,
+    window_seconds=1,
+)
+
+order_size_policy = openpit.pretrade.policies.OrderSizeLimitPolicy(
+    limit=openpit.pretrade.policies.OrderSizeLimit(
+        settlement_asset="USD",
+        max_quantity=openpit.param.Quantity("500"),
+        max_notional=openpit.param.Volume("100000"),
+    )
+)
+
+# 2. Build the engine (one time at the platform initialization).
+engine = (
+    openpit.Engine.builder()
+    .check_pre_trade_start_policy(
+        policy=openpit.pretrade.policies.OrderValidationPolicy(),
+    )
+    .check_pre_trade_start_policy(policy=pnl_policy)
+    .check_pre_trade_start_policy(policy=rate_limit_policy)
+    .check_pre_trade_start_policy(policy=order_size_policy)
+    .build()
+)
+
+# 3. Check an order.
+order = openpit.Order(
+    operation=openpit.OrderOperation(
+        instrument=openpit.Instrument("AAPL", "USD"),
+        account_id=openpit.param.AccountId.from_u64(99224416),
+        side=openpit.param.Side.BUY,
+        trade_amount=openpit.param.TradeAmount.quantity(100.0),
+        price=openpit.param.Price(185.0),
+    ),
+)
+
+start_result = engine.start_pre_trade(order=order)
+
+if not start_result:
+    messages = ", ".join(
+        f"{r.policy} [{r.code}]: {r.reason}: {r.details}"
+        for r in start_result.rejects
+    )
+    raise RuntimeError(messages)
+
+request = start_result.request
+
+# 4. Quick, lightweight checks, such as fat-finger scope or enabled kill
+# switch, were performed during pre-trade request creation. The system state
+# has not yet changed, except in cases where each request, even rejected ones,
+# must be considered. Before the heavy-duty checks, other work on the request
+# can be performed simply by holding the request object.
+
+# 5. Real pre-trade and risk control.
+execute_result = request.execute()
+
+# Optional shortcut for the same two-stage flow:
+# execute_result = engine.execute_pre_trade(order=order)
+
+if not execute_result:
+    messages = ", ".join(
+        f"{reject.policy} [{reject.code}]: {reject.reason}: {reject.details}"
+        for reject in execute_result.rejects
+    )
+    raise RuntimeError(messages)
+
+reservation = execute_result.reservation
+
+# 6. If the request is successfully sent to the venue, it must be committed.
+# The rollback must be called otherwise to revert all performed reservations.
+try:
+    send_order_to_venue(order)
+except Exception:
+    reservation.rollback()
+    raise
+
+reservation.commit()
+
+# 7. The order goes to the venue and returns with an execution report.
+report = openpit.ExecutionReport(
+    operation=openpit.ExecutionReportOperation(
+        instrument=openpit.Instrument("AAPL", "USD"),
+        account_id=openpit.param.AccountId.from_u64(99224416),
+        side=openpit.param.Side.BUY,
+    ),
+    financial_impact=openpit.FinancialImpact(
+        pnl=openpit.param.Pnl("-50"),
+        fee=openpit.param.Fee("3.4"),
+    ),
+)
+
+result = engine.apply_execution_report(report=report)
+
+# 8. After each execution report is applied, the system may report that it has
+# been determined in advance that all subsequent requests will be rejected if
+# the account status does not change.
+assert result.kill_switch_triggered is False
+```
+
+</details>
 
 <details>
 <summary>Rust</summary>
@@ -44,30 +312,25 @@ pip install openpit
 ```rust
 use std::time::Duration;
 
-use openpit::param::{AccountId, Asset, Pnl, Quantity, Volume};
-use openpit::pretrade::policies::{
-    OrderSizeLimit,
-    OrderSizeLimitPolicy,
-    OrderValidationPolicy,
-    PnlKillSwitchPolicy,
-    RateLimitPolicy,
-};
 use openpit::{
     FinancialImpact, ExecutionReportOperation, OrderOperation,
     WithFinancialImpact, WithExecutionReportOperation,
 };
-use openpit::Engine;
+use openpit::param::{
+    AccountId, Asset, Fee, Pnl, Price, Quantity, Side, TradeAmount, Volume,
+};
+use openpit::pretrade::policies::{OrderSizeLimit, OrderSizeLimitPolicy};
+use openpit::pretrade::policies::OrderValidationPolicy;
+use openpit::pretrade::policies::PnlKillSwitchPolicy;
+use openpit::pretrade::policies::RateLimitPolicy;
+use openpit::{Engine, Instrument};
 
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
-type ExecutionReport = WithExecutionReportOperation<WithFinancialImpact<()>>;
-
 let usd = Asset::new("USD")?;
 
+# 1. Configure policies.
 let pnl_policy = PnlKillSwitchPolicy::new(
-    (
-        usd.clone(),
-        Pnl::from_str("1000")?,
-    ),
+    (usd.clone(), Pnl::from_str("1000")?),
     [],
 )?;
 
@@ -82,34 +345,122 @@ let size_policy = OrderSizeLimitPolicy::new(
     [],
 );
 
-let engine = Engine::<OrderOperation, ExecutionReport>::builder()
+# 2. Build the engine (one time at the platform initialization).
+let engine = Engine::builder()
     .check_pre_trade_start_policy(OrderValidationPolicy::new())
     .check_pre_trade_start_policy(pnl_policy)
     .check_pre_trade_start_policy(rate_limit_policy)
     .check_pre_trade_start_policy(size_policy)
     .build()?;
+
+# 3. Check an order.
+let order = OrderOperation {
+    instrument: Instrument::new(
+        Asset::new("AAPL")?,
+        usd.clone(),
+    ),
+    account_id: AccountId::from_u64(99224416),
+    side: Side::Buy,
+    trade_amount: TradeAmount::Quantity(
+        Quantity::from_f64(100.0)?,
+    ),
+    price: Some(Price::from_str("185")?),
+};
+
+let request = engine.start_pre_trade(order)?;
+
+# 4. Quick, lightweight checks, such as fat-finger scope or enabled killswitch,
+# were performed during pre-trade request creation. The system state has not
+# yet changed, except in cases where each request, even rejected ones, must be
+# considered (for example, to prevent frequent transfers). Before the
+# heavy-duty checks, other work on the request can be performed simply by
+# holding the request object.
+
+# 5. Real pre-trade and risk control.
+let reservation = request.execute()?;
+
+# Optional shortcut for the same two-stage flow:
+# let reservation = engine.execute_pre_trade(order)?;
+
+# 6. If the request is successfully sent to the venue, it must be committed.
+# The rollback must be called otherwise to revert all performed reservations.
+reservation.commit();
+
+# 5. The order goes to the venue and returns with an execution report.
+let report = WithExecutionReportOperation {
+    inner: WithFinancialImpact {
+        inner: (),
+        financial_impact: FinancialImpact {
+            pnl: Pnl::from_str("-50")?,
+            fee: Fee::from_str("3.4")?,
+        },
+    },
+    operation: ExecutionReportOperation {
+        instrument: Instrument::new(
+            Asset::new("AAPL")?,
+            usd,
+        ),
+        account_id: AccountId::from_u64(99224416),
+        side: Side::Buy,
+    },
+};
+
+let result = engine.apply_execution_report(&report);
+
+# 6. After each execution report is applied, the system may report that it has
+# been determined in advance that all subsequent requests will be rejected if
+# the account status does not change.
+assert!(!result.kill_switch_triggered);
 # Ok(())
 # }
 ```
 
-The Rust SDK verifies policy-to-order compatibility at compile time through
-capability traits. A policy that declares `O: HasTradeAmount + HasOrderPrice`
-will not compile unless the order type satisfies both bounds. Custom order
-types gain capabilities either by implementing the traits directly or by using
-`Deref` to delegate to an `OrderOperation` base.
+</details>
 
-For custom wrappers you can choose:
+## Example: Shortcut for Start + Main Stages
 
-- explicit manual `impl Has*` (maximum control),
-- `#[derive(RequestFields)]` with namespaced `#[openpit(...)]` annotations
-  (less boilerplate).
+<details>
+<summary>Go</summary>
 
-See [Custom Rust Types](Custom-Rust-Types) for the supported setup, manual
-field implementations, and derive-based wrapper composition.
+```go
+reservation, rejects, err := engine.ExecutePreTrade(order)
+if err != nil {
+ log.Fatal(err)
+}
+if rejects != nil {
+ for _, r := range rejects {
+  log.Printf(
+   "rejected by %s [%d]: %s (%s)",
+   r.Policy,
+   r.Code,
+   r.Reason,
+   r.Details,
+  )
+ }
+ return
+}
+defer reservation.Close()
+reservation.Commit()
+```
 
 </details>
 
-### Example: Shortcut for Start + Main Stages
+<details>
+<summary>Python</summary>
+
+```python
+execute_result = engine.execute_pre_trade(order=order)
+if not execute_result:
+    messages = ", ".join(
+        f"{reject.policy} [{reject.code}]: {reject.reason}: {reject.details}"
+        for reject in execute_result.rejects
+    )
+    raise RuntimeError(messages)
+
+execute_result.reservation.commit()
+```
+
+</details>
 
 <details>
 <summary>Rust</summary>
@@ -136,11 +487,65 @@ reservation.commit();
 
 </details>
 
+## Example: Run an Order Through the Engine
+
+<details>
+<summary>Go</summary>
+
+```go
+request, rejects, err := engine.StartPreTrade(order)
+if err != nil {
+ log.Fatal(err)
+}
+if rejects != nil {
+ for _, r := range rejects {
+  log.Printf(
+   "rejected by %s [%d]: %s (%s)",
+   r.Policy,
+   r.Code,
+   r.Reason,
+   r.Details,
+  )
+ }
+ return
+}
+defer request.Close()
+
+reservation, rejects, err := request.Execute()
+if err != nil {
+ log.Fatal(err)
+}
+if rejects != nil {
+ for _, r := range rejects {
+  log.Printf(
+   "rejected by %s [%d]: %s (%s)",
+   r.Policy,
+   r.Code,
+   r.Reason,
+   r.Details,
+  )
+ }
+ return
+}
+defer reservation.Close()
+reservation.Commit()
+```
+
+</details>
+
 <details>
 <summary>Python</summary>
 
 ```python
-execute_result = engine.execute_pre_trade(order=order)
+start_result = engine.start_pre_trade(order=order)
+if not start_result:
+    messages = ", ".join(
+        f"{r.policy} [{r.code}]: {r.reason}: {r.details}"
+        for r in start_result.rejects
+    )
+    raise RuntimeError(messages)
+
+execute_result = start_result.request.execute()
 if not execute_result:
     messages = ", ".join(
         f"{reject.policy} [{reject.code}]: {reject.reason}: {reject.details}"
@@ -154,66 +559,9 @@ execute_result.reservation.commit()
 </details>
 
 <details>
-<summary>Python</summary>
-
-```python
-import openpit
-
-pnl_policy = openpit.pretrade.policies.PnlKillSwitchPolicy(
-    settlement_asset=openpit.param.Asset("USD"),
-    barrier=openpit.param.Pnl("1000"),
-)
-
-rate_limit_policy = openpit.pretrade.policies.RateLimitPolicy(
-    max_orders=100,
-    window_seconds=1,
-)
-
-order_size_policy = openpit.pretrade.policies.OrderSizeLimitPolicy(
-    limit=openpit.pretrade.policies.OrderSizeLimit(
-        settlement_asset=openpit.param.Asset("USD"),
-        max_quantity=openpit.param.Quantity("500"),
-        max_notional=openpit.param.Volume("100000"),
-    )
-)
-
-engine = (
-    openpit.Engine.builder()
-    .check_pre_trade_start_policy(
-        policy=openpit.pretrade.policies.OrderValidationPolicy(),
-    )
-    .check_pre_trade_start_policy(policy=pnl_policy)
-    .check_pre_trade_start_policy(policy=rate_limit_policy)
-    .check_pre_trade_start_policy(policy=order_size_policy)
-    .build()
-)
-```
-
-</details>
-
-### Example: Run an Order Through the Engine
-
-<details>
 <summary>Rust</summary>
 
 ```rust
-use openpit::param::{Asset, Price, Quantity, Side, TradeAmount};
-use openpit::{Instrument, OrderOperation};
-
-# fn main() -> Result<(), Box<dyn std::error::Error>> {
-let order = OrderOperation {
-    instrument: Instrument::new(
-        Asset::new("AAPL")?,
-        Asset::new("USD")?,
-    ),
-    account_id: AccountId::from_u64(99224416),
-    side: Side::Buy,
-    trade_amount: TradeAmount::Quantity(
-        Quantity::from_str("100")?,
-    ),
-    price: Some(Price::from_str("185")?),
-};
-
 let request = match engine.start_pre_trade(order) {
     Ok(request) => request,
     Err(reject) => {
@@ -245,8 +593,24 @@ let reservation = match request.execute() {
 };
 
 reservation.commit();
-# Ok(())
-# }
+```
+
+</details>
+
+## Example: Apply Post-Trade Feedback
+
+<details>
+<summary>Go</summary>
+
+```go
+// Execution reports feed realized outcomes back into cumulative policy state.
+result, err := engine.ApplyExecutionReport(report)
+if err != nil {
+ log.Fatal(err)
+}
+if result.KillSwitchTriggered {
+ log.Print("halt new orders until the blocked state is cleared")
+}
 ```
 
 </details>
@@ -255,104 +619,21 @@ reservation.commit();
 <summary>Python</summary>
 
 ```python
-order = openpit.Order(
-    operation=openpit.OrderOperation(
-        instrument=openpit.Instrument(
-            openpit.param.Asset("AAPL"),
-            openpit.param.Asset("USD"),
-        ),
-        account_id=openpit.param.AccountId.from_u64(99224416),
-        side=openpit.param.Side.BUY,
-        trade_amount=openpit.param.Quantity("100"),
-        price=openpit.param.Price("185"),
-    ),
-)
-
-start_result = engine.start_pre_trade(order=order)
-if not start_result:
-    reject = start_result.reject
-    raise RuntimeError(
-        f"{reject.policy} [{reject.code}]: {reject.reason}: {reject.details}"
-    )
-
-execute_result = start_result.request.execute()
-if not execute_result:
-    messages = ", ".join(
-        f"{reject.policy} [{reject.code}]: {reject.reason}: {reject.details}"
-        for reject in execute_result.rejects
-    )
-    raise RuntimeError(messages)
-
-reservation = execute_result.reservation
-reservation.commit()
+result = engine.apply_execution_report(report=report)
+if result.kill_switch_triggered:
+    print("halt new orders until the blocked state is cleared")
 ```
 
 </details>
-
-### Example: Apply Post-Trade Feedback
 
 <details>
 <summary>Rust</summary>
 
 ```rust
-use openpit::{
-    FinancialImpact, ExecutionReportOperation, WithFinancialImpact,
-    WithExecutionReportOperation,
-};
-use openpit::param::{AccountId, Asset, Fee, Pnl, Side};
-use openpit::Instrument;
-
-# fn main() -> Result<(), Box<dyn std::error::Error>> {
-let report = WithExecutionReportOperation {
-    inner: WithFinancialImpact {
-        inner: (),
-        financial_impact: FinancialImpact {
-            pnl: Pnl::from_str("-50")?,
-            fee: Fee::from_str("3")?,
-        },
-    },
-    operation: ExecutionReportOperation {
-        instrument: Instrument::new(
-            Asset::new("AAPL")?,
-            Asset::new("USD")?,
-        ),
-        account_id: AccountId::from_u64(99224416),
-        side: Side::Buy,
-    },
-};
-
 let result = engine.apply_execution_report(&report);
 if result.kill_switch_triggered {
     eprintln!("halt new orders until the blocked state is cleared");
 }
-# Ok(())
-# }
-```
-
-</details>
-
-<details>
-<summary>Python</summary>
-
-```python
-report = openpit.ExecutionReport(
-    operation=openpit.ExecutionReportOperation(
-        instrument=openpit.Instrument(
-            openpit.param.Asset("AAPL"),
-            openpit.param.Asset("USD"),
-        ),
-        account_id=openpit.param.AccountId.from_u64(99224416),
-        side=openpit.param.Side.BUY,
-    ),
-    financial_impact=openpit.FinancialImpact(
-        pnl=openpit.param.Pnl("-50"),
-        fee=openpit.param.Fee("3"),
-    ),
-)
-
-result = engine.apply_execution_report(report=report)
-if result.kill_switch_triggered:
-    print("halt new orders until the blocked state is cleared")
 ```
 
 </details>
@@ -364,6 +645,9 @@ if result.kill_switch_triggered:
 - Pit does not calculate realized P&L from raw fills for you. The caller sends
   realized outcomes through execution reports.
 - One shared engine instance does not coordinate concurrent access for you.
+- Do not read or mutate custom-policy state in parallel with engine calls on
+  the same engine instance. Either synchronize access manually, or feed
+  state corrections through `apply account adjustments` only.
 
 ## Related Pages
 
