@@ -145,8 +145,7 @@ Rejects:
 
 ## Custom Policy API
 
-Custom policy interfaces, callbacks, and language-specific examples moved to
-[Policy API](Policy-API).
+Custom policy interfaces, callbacks, and language-specific examples: [Policy API](Policy-API).
 
 ## Related Pages
 

@@ -25,7 +25,7 @@ evolution during the pre‑stable phase.
 ## Current SDKs
 
 - Project website [openpit.dev](https://openpit.dev/)
-- Go [module `pit-go`](https://github.com/openpitkit/pit-go)
+- Go [module `go.openpit.dev/openpit`](https://go.openpit.dev/openpit)
 - Python [package `openpit`](https://pypi.org/project/openpit/)
 - Rust [crate `openpit`](https://crates.io/crates/openpit)
 - C [API header and docs](https://github.com/openpitkit/pit/blob/main/docs/c-api/index.md)

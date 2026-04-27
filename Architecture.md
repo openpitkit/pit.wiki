@@ -13,7 +13,7 @@ This page describes the current public architecture of Pit.
 
 ## Current SDKs
 
-- Go [module `pit-go`](https://github.com/openpitkit/pit-go)
+- Go [module `go.openpit.dev/openpit`](https://go.openpit.dev/openpit)
 - Python [package `openpit`](https://pypi.org/project/openpit/)
 - Rust [crate `openpit`](https://crates.io/crates/openpit)
 

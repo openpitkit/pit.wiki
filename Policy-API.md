@@ -95,11 +95,11 @@ package main
 import (
  "fmt"
 
- "github.com/openpitkit/pit-go/model"
- "github.com/openpitkit/pit-go/param"
- "github.com/openpitkit/pit-go/pretrade"
- "github.com/openpitkit/pit-go/reject"
- "github.com/openpitkit/pit-go/tx"
+ "go.openpit.dev/openpit/model"
+ "go.openpit.dev/openpit/param"
+ "go.openpit.dev/openpit/pretrade"
+ "go.openpit.dev/openpit/reject"
+ "go.openpit.dev/openpit/tx"
 )
 
 type NotionalCapPolicy struct {
@@ -407,11 +407,11 @@ package main
 import (
  "fmt"
 
- "github.com/openpitkit/pit-go/model"
- "github.com/openpitkit/pit-go/param"
- "github.com/openpitkit/pit-go/pretrade"
- "github.com/openpitkit/pit-go/reject"
- "github.com/openpitkit/pit-go/tx"
+ "go.openpit.dev/openpit/model"
+ "go.openpit.dev/openpit/param"
+ "go.openpit.dev/openpit/pretrade"
+ "go.openpit.dev/openpit/reject"
+ "go.openpit.dev/openpit/tx"
 )
 
 type ReserveThenValidatePolicy struct {
@@ -631,10 +631,10 @@ import (
  "fmt"
  "log"
 
- pit "github.com/openpitkit/pit-go"
- "github.com/openpitkit/pit-go/model"
- "github.com/openpitkit/pit-go/pretrade"
- "github.com/openpitkit/pit-go/reject"
+ "go.openpit.dev/openpit"
+ "go.openpit.dev/openpit/model"
+ "go.openpit.dev/openpit/pretrade"
+ "go.openpit.dev/openpit/reject"
 )
 
 // StrategyOrder carries project-specific metadata alongside the standard order.
@@ -677,7 +677,7 @@ func (p *StrategyTagPolicy) ApplyExecutionReport(StrategyReport) bool {
 }
 
 func main() {
- builder, err := pit.NewClientPreTradeEngineBuilder[StrategyOrder, StrategyReport]()
+ builder, err := openpit.NewClientPreTradeEngineBuilder[StrategyOrder, StrategyReport]()
  if err != nil {
   log.Fatal(err)
  }

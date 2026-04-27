@@ -3,7 +3,7 @@
 
 Pit has full public SDKs today:
 
-- Go [module `pit-go`](https://github.com/openpitkit/pit-go)
+- Go [module `pit-go`](https://go.openpit.dev/openpit)
 - Python [package `openpit`](https://pypi.org/project/openpit/)
 - Rust [crate `openpit`](https://crates.io/crates/openpit)
 
@@ -24,7 +24,7 @@ SDKs follow the same operational flow:
 ### Go
 
 ```bash
-go get github.com/openpitkit/pit-go
+go get go.openpit.dev/openpit
 ```
 
 ### Python
@@ -51,10 +51,10 @@ import (
  "fmt"
  "log"
 
- pit "github.com/openpitkit/pit-go"
- "github.com/openpitkit/pit-go/model"
- "github.com/openpitkit/pit-go/param"
- "github.com/openpitkit/pit-go/pretrade/policies"
+ "go.openpit.dev/openpit"
+ "go.openpit.dev/openpit/model"
+ "go.openpit.dev/openpit/param"
+ "go.openpit.dev/openpit/pretrade/policies"
 )
 
 func main() {
@@ -98,7 +98,7 @@ func main() {
  defer sizePolicy.Close()
 
  // 2. Build the engine (one time at the platform initialization).
- builder, err := pit.NewEngineBuilder()
+ builder, err := openpit.NewEngineBuilder()
  if err != nil {
   log.Fatal(err)
  }
