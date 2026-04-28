@@ -51,6 +51,9 @@ available:
   string→u64 mapping (e.g. a registry or a database sequence) and pass the
   resulting integer to `from_u64`.
 
+  Empty and whitespace-only strings are rejected; all constructors return an
+  error in that case.
+
 ## Sign Conventions
 
 | Type | Positive | Negative |
@@ -138,15 +141,18 @@ The Python wrappers do not expose the Rust arithmetic error enum directly.
 Go:
 
 ```go
-asset, _ := param.NewAsset("AAPL")
-quantity, _ := param.NewQuantity("10.5")
-price, _ := param.NewPrice("185")
-pnl, _ := param.NewPnl("-12.5")
+asset, err := param.NewAsset("AAPL")
+if err != nil {
+    panic(err)
+}
+quantity, _ := param.NewQuantityFromString("10.5")
+price, _ := param.NewPriceFromString("185")
+pnl, _ := param.NewPnlFromString("-12.5")
 
-assert(asset == "AAPL")
-assert(string(quantity) == "10.500000000000000000")
-assert(string(price) == "185.000000000000000000")
-assert(string(pnl) == "-12.500000000000000000")
+assert(asset.String() == "AAPL")
+assert(quantity.String() == "10.5")
+assert(price.String() == "185")
+assert(pnl.String() == "-12.5")
 ```
 
 Python:
@@ -156,7 +162,7 @@ import openpit
 from decimal import Decimal
 
 # Build validated value objects at the integration boundary.
-asset = "AAPL"
+asset = openpit.param.Asset("AAPL")
 quantity = openpit.param.Quantity("10.5")
 price = openpit.param.Price(185)
 pnl = openpit.param.Pnl(-12.5)

@@ -39,8 +39,8 @@ on the same engine instance.
 
 Go SDK keeps policy integration idiomatic and thin:
 
-- standard start-stage interface: `pretrade.CheckPreTradeStartPolicy`
-- standard main-stage interface: `pretrade.PreTradePolicy`
+- standard start-stage interface: `pretrade.CheckStartPolicy`
+- standard main-stage interface: `pretrade.Policy`
 - for custom order/report types:
   - `pretrade.ClientCheckPreTradeStartPolicy[Order, Report]`
   - `pretrade.ClientPreTradePolicy[Order, Report]`
@@ -56,8 +56,8 @@ Go SDK keeps policy integration idiomatic and thin:
 Python exposes matching high-level interfaces over record-style
 `openpit.Order` and `openpit.ExecutionReport`:
 
-- start-stage class: `openpit.pretrade.CheckPreTradeStartPolicy`
-- main-stage class: `openpit.pretrade.PreTradePolicy`
+- start-stage class: `openpit.pretrade.CheckStartPolicy`
+- main-stage class: `openpit.pretrade.Policy`
 
 Business outcomes are returned, not raised:
 
@@ -115,7 +115,7 @@ func (p *NotionalCapPolicy) PerformPreTradeCheck(
  _ pretrade.Context,
  order model.Order,
  _ tx.Mutations,
-) reject.List {
+) []reject.Reject {
  operation, ok := order.Operation().Get()
  if !ok {
   return reject.NewSingleItemList(
@@ -427,7 +427,7 @@ func (p *ReserveThenValidatePolicy) PerformPreTradeCheck(
  _ pretrade.Context,
  _ model.Order,
  mutations tx.Mutations,
-) reject.List {
+) []reject.Reject {
  // Pretend that this request needs a temporary reservation of 100.
  // We apply it eagerly because downstream logic wants to observe the
  // tentative state immediately.
@@ -659,7 +659,7 @@ func (p *StrategyTagPolicy) Name() string { return "StrategyTagPolicy" }
 func (p *StrategyTagPolicy) CheckPreTradeStart(
  _ pretrade.Context,
  order StrategyOrder,
-) reject.List {
+) []reject.Reject {
  if order.StrategyTag == "blocked" {
   return reject.NewSingleItemList(
    reject.CodeComplianceRestriction,
@@ -758,7 +758,7 @@ class StrategyReport(openpit.ExecutionReport):
         self.venue_exec_id = venue_exec_id
 
 
-class StrategyTagPolicy(openpit.pretrade.CheckPreTradeStartPolicy):
+class StrategyTagPolicy(openpit.pretrade.CheckStartPolicy):
     @property
     def name(self) -> str:
         return "StrategyTagPolicy"
@@ -840,3 +840,4 @@ implementations, and wrapper composition patterns.
 - [Pre-trade Pipeline](Pre-trade-Pipeline): request and reservation semantics
 - [Account Adjustments](Account-Adjustments): batch rollback semantics
 - [Custom Rust Types](Custom-Rust-Types): Rust model composition patterns
+- [Custom Go Types](Custom-Go-Types): Go ClientEngine and typed model composition

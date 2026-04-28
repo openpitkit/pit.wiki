@@ -66,5 +66,7 @@ evolution during the pre‑stable phase.
   and leverage range
 - [Custom Rust Types](Custom-Rust-Types): Manual capability traits and
   derive-based wrapper composition
+- [Custom Go Types](Custom-Go-Types): Go ClientEngine and typed model
+  composition
 - [Architecture](Architecture): Public integration model and current SDK
   surfaces

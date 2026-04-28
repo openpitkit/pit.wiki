@@ -58,7 +58,10 @@ import (
 )
 
 func main() {
- usd := param.NewAsset("USD")
+ usd, err := param.NewAsset("USD")
+ if err != nil {
+  log.Fatal(err)
+ }
 
  barrier, err := param.NewPnlFromString("1000")
  if err != nil {
@@ -117,7 +120,11 @@ func main() {
  // 3. Check an order.
  order := model.NewOrder()
  op := order.EnsureOperationView()
- op.SetInstrument(param.NewInstrument(param.NewAsset("AAPL"), usd))
+ aapl, err := param.NewAsset("AAPL")
+ if err != nil {
+  log.Fatal(err)
+ }
+ op.SetInstrument(param.NewInstrument(aapl, usd))
  op.SetAccountID(param.NewAccountIDFromInt(99224416))
  op.SetSide(param.SideBuy)
  price, _ := param.NewPriceFromString("185")
@@ -165,7 +172,7 @@ func main() {
  // 7. The order goes to the venue and returns with an execution report.
  report := model.NewExecutionReport()
  reportOp := model.NewExecutionReportOperation()
- reportOp.SetInstrument(param.NewInstrument(param.NewAsset("AAPL"), usd))
+ reportOp.SetInstrument(param.NewInstrument(aapl, usd))
  reportOp.SetAccountID(param.NewAccountIDFromInt(99224416))
  reportOp.SetSide(param.SideBuy)
  report.SetOperation(reportOp)

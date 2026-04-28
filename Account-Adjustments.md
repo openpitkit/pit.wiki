@@ -50,8 +50,14 @@ Go:
 ```go
 accountID := param.NewAccountIDFromU64(99224416)
 
-usd, _ := param.NewAsset("USD")
-spx, _ := param.NewAsset("SPX")
+usd, err := param.NewAsset("USD")
+if err != nil {
+  panic(err)
+}
+spx, err := param.NewAsset("SPX")
+if err != nil {
+  panic(err)
+}
 entryPrice, _ := param.NewPrice("95000")
 totalCash, _ := param.NewPositionSize("10000")
 totalPosition, _ := param.NewPositionSize("-3")
