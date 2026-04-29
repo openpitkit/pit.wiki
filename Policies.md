@@ -42,16 +42,29 @@ Rejects:
   Code: `InvalidFieldValue`
   Reason: `order volume must be non-zero`
 
-### PnlKillSwitchPolicy
+### PnlBoundsKillSwitchPolicy
 
 Current behavior:
 
-- Tracks realized P&L by settlement asset
-- Triggers when realized P&L reaches or crosses the configured loss barrier
-- Stays triggered until `reset_pnl` is called
-- Requires a positive barrier
-- Rejects orders immediately when the settlement asset has no configured
-  barrier
+- Tracks accumulated P&L by settlement asset
+- Uses per-settlement barrier config:
+  `PnlBoundsBarrier { settlement_asset, lower_bound, upper_bound, initial_pnl }`
+- Requires at least one bound (`lower_bound` or `upper_bound`) for each barrier
+- Rejects orders when accumulated P&L is outside configured bounds
+- Rejects orders immediately when the settlement asset has no configured barrier
+
+Contract rules:
+
+- `lower_bound` is typically negative; it represents the loss limit
+- `upper_bound` is typically positive; it represents the profit-taking limit
+- Constructor does not validate bound signs
+- Constructor does not validate `lower_bound <= upper_bound`
+- Constructor does not validate `initial_pnl` is inside bounds
+- If `initial_pnl` is outside bounds at construction time, the very first
+  `start_pre_trade` rejects with `PnlKillSwitchTriggered`
+- If `lower_bound > upper_bound`, every `start_pre_trade` rejects until
+  `apply_execution_report` moves accumulated P&L into bounds or the engine is
+  rebuilt
 
 Post-trade behavior:
 
@@ -77,7 +90,7 @@ Rejects:
 
 - Missing barrier for the settlement asset
   Code: `RiskConfigurationMissing`
-  Reason: `pnl barrier missing`
+  Reason: `pnl bounds barrier missing`
 - Active kill switch
   Code: `PnlKillSwitchTriggered`
   Scope: `account`

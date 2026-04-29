@@ -59,7 +59,7 @@ the human-readable context for the specific case.
 | Code | Meaning |
 | --- | --- |
 | `RateLimitExceeded` | Too many requests were submitted inside the configured window |
-| `PnlKillSwitchTriggered` | The configured P&L kill switch is active |
+| `PnlKillSwitchTriggered` | The configured `PnlBoundsKillSwitchPolicy` detected that accumulated P&L is outside configured bounds |
 | `AccountBlocked` | The account is blocked from new requests |
 | `AccountNotAuthorized` | The account is not authorized for the requested action |
 

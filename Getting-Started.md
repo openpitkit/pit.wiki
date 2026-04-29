@@ -54,6 +54,7 @@ import (
  "go.openpit.dev/openpit"
  "go.openpit.dev/openpit/model"
  "go.openpit.dev/openpit/param"
+ "go.openpit.dev/openpit/pkg/optional"
  "go.openpit.dev/openpit/pretrade/policies"
 )
 
@@ -63,7 +64,7 @@ func main() {
   log.Fatal(err)
  }
 
- barrier, err := param.NewPnlFromString("1000")
+ lowerBound, err := param.NewPnlFromString("-1000")
  if err != nil {
   log.Fatal(err)
  }
@@ -77,10 +78,11 @@ func main() {
  }
 
  // 1. Configure policies.
- pnlPolicy, err := policies.NewPnlKillSwitchPolicy(
-  policies.PnlKillSwitchBarrier{
+ pnlPolicy, err := policies.NewPnlBoundsKillSwitchPolicy(
+  policies.PnlBoundsBarrier{
    SettlementAsset: usd,
-   Barrier:         barrier,
+   LowerBound:      optional.Some(lowerBound),
+   InitialPnl:      param.PnlZero,
   },
  )
  if err != nil {
@@ -207,9 +209,10 @@ func main() {
 import openpit
 
 # 1. Configure policies.
-pnl_policy = openpit.pretrade.policies.PnlKillSwitchPolicy(
+pnl_policy = openpit.pretrade.policies.PnlBoundsKillSwitchPolicy(
     settlement_asset="USD",
-    barrier=openpit.param.Pnl("1000"),
+    lower_bound=openpit.param.Pnl("-1000"),
+    initial_pnl=openpit.param.Pnl("0"),
 )
 
 rate_limit_policy = openpit.pretrade.policies.RateLimitPolicy(
@@ -328,7 +331,7 @@ use openpit::param::{
 };
 use openpit::pretrade::policies::{OrderSizeLimit, OrderSizeLimitPolicy};
 use openpit::pretrade::policies::OrderValidationPolicy;
-use openpit::pretrade::policies::PnlKillSwitchPolicy;
+use openpit::pretrade::policies::{PnlBoundsBarrier, PnlBoundsKillSwitchPolicy};
 use openpit::pretrade::policies::RateLimitPolicy;
 use openpit::{Engine, Instrument};
 
@@ -336,8 +339,13 @@ use openpit::{Engine, Instrument};
 let usd = Asset::new("USD")?;
 
 # 1. Configure policies.
-let pnl_policy = PnlKillSwitchPolicy::new(
-    (usd.clone(), Pnl::from_str("1000")?),
+let pnl_policy = PnlBoundsKillSwitchPolicy::new(
+    PnlBoundsBarrier {
+        settlement_asset: usd.clone(),
+        lower_bound: Some(Pnl::from_str("-1000")?),
+        upper_bound: None,
+        initial_pnl: Pnl::ZERO,
+    },
     [],
 )?;
 
