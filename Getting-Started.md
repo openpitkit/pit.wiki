@@ -107,7 +107,7 @@ func main() {
  if err != nil {
   log.Fatal(err)
  }
- builder.CheckPreTradeStartPolicy(
+ builder.BuiltinCheckPreTradeStartPolicy(
   policies.NewOrderValidation(),
   pnlPolicy,
   policies.NewRateLimitPolicy(100, 1),

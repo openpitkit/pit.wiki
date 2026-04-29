@@ -50,14 +50,16 @@ Go SDK keeps policy integration idiomatic and thin:
 - adapters without validation (for SDK-controlled paths):
   `pretrade.NewUnsafeFastClientCheckPreTradeStartPolicy`
   `pretrade.NewUnsafeFastClientPreTradePolicy`
+- built-in native policies satisfy `pretrade.BuiltinPolicy` and are registered
+  via the `Builtin*` builder methods (for example `BuiltinCheckPreTradeStartPolicy`)
 
 ### Python Interface
 
 Python exposes matching high-level interfaces over record-style
 `openpit.Order` and `openpit.ExecutionReport`:
 
-- start-stage class: `openpit.pretrade.CheckStartPolicy`
-- main-stage class: `openpit.pretrade.Policy`
+- start-stage class: `openpit.pretrade.CheckPreTradeStartPolicy`
+- main-stage class: `openpit.pretrade.PreTradePolicy`
 
 Business outcomes are returned, not raised:
 
@@ -758,7 +760,7 @@ class StrategyReport(openpit.ExecutionReport):
         self.venue_exec_id = venue_exec_id
 
 
-class StrategyTagPolicy(openpit.pretrade.CheckStartPolicy):
+class StrategyTagPolicy(openpit.pretrade.CheckPreTradeStartPolicy):
     @property
     def name(self) -> str:
         return "StrategyTagPolicy"
