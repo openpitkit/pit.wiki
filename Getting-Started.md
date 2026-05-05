@@ -3,7 +3,7 @@
 
 Pit has full public SDKs today:
 
-- Go [module `pit-go`](https://go.openpit.dev/openpit)
+- Go [module `go.openpit.dev/openpit`](https://go.openpit.dev/openpit)
 - Python [package `openpit`](https://pypi.org/project/openpit/)
 - Rust [crate `openpit`](https://crates.io/crates/openpit)
 
@@ -50,6 +50,7 @@ package main
 import (
  "fmt"
  "log"
+ "time"
 
  "go.openpit.dev/openpit"
  "go.openpit.dev/openpit/model"
@@ -77,43 +78,51 @@ func main() {
   log.Fatal(err)
  }
 
- // 1. Configure policies.
- pnlPolicy, err := policies.NewPnlBoundsKillSwitchPolicy(
-  policies.PnlBoundsBarrier{
-   SettlementAsset: usd,
-   LowerBound:      optional.Some(lowerBound),
-   InitialPnl:      param.PnlZero,
-  },
- )
- if err != nil {
-  log.Fatal(err)
- }
- defer pnlPolicy.Close()
-
- sizePolicy, err := policies.NewOrderSizeLimitPolicy(
-  policies.OrderSizeLimit{
-   SettlementAsset: usd,
-   MaxQuantity:     maxQty,
-   MaxNotional:     maxNotional,
-  },
- )
- if err != nil {
-  log.Fatal(err)
- }
- defer sizePolicy.Close()
-
- // 2. Build the engine (one time at the platform initialization).
- builder, err := openpit.NewEngineBuilder()
- if err != nil {
-  log.Fatal(err)
- }
- builder.BuiltinCheckPreTradeStartPolicy(
-  policies.NewOrderValidation(),
-  pnlPolicy,
-  policies.NewRateLimitPolicy(100, 1),
-  sizePolicy,
- )
- engine, err := builder.Build()
+ // 1. Build the engine (one time at the platform initialization).
+ engine, err := openpit.NewEngineBuilder().
+  WithFullSync().
+  Builtin(policies.BuildOrderValidation()).
+  Builtin(
+   policies.BuildPnlBoundsKillswitch().
+    BrokerBarriers(
+     policies.PnlBoundsBrokerBarrier{
+      SettlementAsset: usd,
+      LowerBound:      optional.Some(lowerBound),
+     },
+    ),
+  ).
+  Builtin(
+   policies.BuildRateLimit().
+    BrokerBarrier(
+     policies.RateLimitBrokerBarrier{
+      Limit: policies.RateLimit{
+       MaxOrders: 100,
+       Window:    time.Second,
+      },
+     },
+    ),
+  ).
+  Builtin(
+   policies.BuildOrderSizeLimit().
+    AssetBarriers(
+     policies.OrderSizeAssetBarrier{
+      SettlementAsset: usd,
+      Limit: policies.OrderSizeLimit{
+       MaxQuantity: maxQty,
+       MaxNotional: maxNotional,
+      },
+     },
+    ).
+    BrokerBarrier(
+     policies.OrderSizeBrokerBarrier{
+      Limit: policies.OrderSizeLimit{
+       MaxQuantity: maxQty,
+       MaxNotional: maxNotional,
+      },
+     },
+    ),
+  ).
+  Build()
  if err != nil {
   log.Fatal(err)
  }
@@ -206,37 +215,55 @@ func main() {
 <summary>Python</summary>
 
 ```python
+import datetime
 import openpit
+import openpit.pretrade.policies
 
-# 1. Configure policies.
-pnl_policy = openpit.pretrade.policies.PnlBoundsKillSwitchPolicy(
-    settlement_asset="USD",
-    lower_bound=openpit.param.Pnl("-1000"),
-    initial_pnl=openpit.param.Pnl("0"),
-)
-
-rate_limit_policy = openpit.pretrade.policies.RateLimitPolicy(
-    max_orders=100,
-    window_seconds=1,
-)
-
-order_size_policy = openpit.pretrade.policies.OrderSizeLimitPolicy(
-    limit=openpit.pretrade.policies.OrderSizeLimit(
-        settlement_asset="USD",
-        max_quantity=openpit.param.Quantity("500"),
-        max_notional=openpit.param.Volume("100000"),
-    )
-)
-
-# 2. Build the engine (one time at the platform initialization).
+# 1. Build the engine (one time at the platform initialization).
 engine = (
     openpit.Engine.builder()
-    .check_pre_trade_start_policy(
-        policy=openpit.pretrade.policies.OrderValidationPolicy(),
+    .with_local_sync()
+    .builtin(openpit.pretrade.policies.build_order_validation())
+    .builtin(
+        openpit.pretrade.policies.build_pnl_bounds_killswitch()
+        .broker_barriers(
+            openpit.pretrade.policies.PnlBoundsBrokerBarrier(
+                settlement_asset="USD",
+                lower_bound=openpit.param.Pnl("-1000"),
+            ),
+        )
     )
-    .check_pre_trade_start_policy(policy=pnl_policy)
-    .check_pre_trade_start_policy(policy=rate_limit_policy)
-    .check_pre_trade_start_policy(policy=order_size_policy)
+    .builtin(
+        openpit.pretrade.policies.build_rate_limit()
+        .broker_barrier(
+            openpit.pretrade.policies.RateLimitBrokerBarrier(
+                limit=openpit.pretrade.policies.RateLimit(
+                    max_orders=100,
+                    window=datetime.timedelta(seconds=1),
+                ),
+            ),
+        )
+    )
+    .builtin(
+        openpit.pretrade.policies.build_order_size_limit()
+        .asset_barriers(
+            openpit.pretrade.policies.OrderSizeAssetBarrier(
+                limit=openpit.pretrade.policies.OrderSizeLimit(
+                    max_quantity=openpit.param.Quantity("500"),
+                    max_notional=openpit.param.Volume("100000"),
+                ),
+                settlement_asset="USD",
+            ),
+        )
+        .broker_barrier(
+            openpit.pretrade.policies.OrderSizeBrokerBarrier(
+                limit=openpit.pretrade.policies.OrderSizeLimit(
+                    max_quantity=openpit.param.Quantity("10000"),
+                    max_notional=openpit.param.Volume("5000000"),
+                ),
+            ),
+        )
+    )
     .build()
 )
 
@@ -320,6 +347,7 @@ assert result.kill_switch_triggered is False
 <summary>Rust</summary>
 
 ```rust
+use std::str::FromStr;
 use std::time::Duration;
 
 use openpit::{
@@ -329,43 +357,65 @@ use openpit::{
 use openpit::param::{
     AccountId, Asset, Fee, Pnl, Price, Quantity, Side, TradeAmount, Volume,
 };
-use openpit::pretrade::policies::{OrderSizeLimit, OrderSizeLimitPolicy};
-use openpit::pretrade::policies::OrderValidationPolicy;
-use openpit::pretrade::policies::{PnlBoundsBarrier, PnlBoundsKillSwitchPolicy};
-use openpit::pretrade::policies::RateLimitPolicy;
+use openpit::pretrade::policies::{
+    OrderSizeAssetBarrier, OrderSizeBrokerBarrier, OrderSizeLimit, OrderSizeLimitPolicy,
+    OrderValidationPolicy,
+    PnlBoundsBrokerBarrier, PnlBoundsKillSwitchPolicy,
+    RateLimit, RateLimitBrokerBarrier, RateLimitPolicy,
+};
 use openpit::{Engine, Instrument};
 
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 let usd = Asset::new("USD")?;
 
-# 1. Configure policies.
-let pnl_policy = PnlBoundsKillSwitchPolicy::new(
-    PnlBoundsBarrier {
+# 1. Build the engine (one time at the platform initialization).
+let builder = Engine::builder().with_local_sync();
+
+let pnl_bounds = PnlBoundsKillSwitchPolicy::new(
+    [PnlBoundsBrokerBarrier {
         settlement_asset: usd.clone(),
         lower_bound: Some(Pnl::from_str("-1000")?),
         upper_bound: None,
-        initial_pnl: Pnl::ZERO,
-    },
+    }],
     [],
+    builder.storage_builder(),
 )?;
 
-let rate_limit_policy = RateLimitPolicy::new(100, Duration::from_secs(1));
-
-let size_policy = OrderSizeLimitPolicy::new(
-    OrderSizeLimit {
-        settlement_asset: usd.clone(),
-        max_quantity: Quantity::from_str("500")?,
-        max_notional: Volume::from_str("100000")?,
-    },
+let rate_limit = RateLimitPolicy::new(
+    Some(RateLimitBrokerBarrier {
+        limit: RateLimit {
+            max_orders: 100,
+            window: Duration::from_secs(1),
+        },
+    }),
     [],
-);
+    [],
+    [],
+    builder.storage_builder(),
+)?;
 
-# 2. Build the engine (one time at the platform initialization).
-let engine = Engine::builder()
+let engine = builder
     .check_pre_trade_start_policy(OrderValidationPolicy::new())
-    .check_pre_trade_start_policy(pnl_policy)
-    .check_pre_trade_start_policy(rate_limit_policy)
-    .check_pre_trade_start_policy(size_policy)
+    .check_pre_trade_start_policy(pnl_bounds)
+    .check_pre_trade_start_policy(rate_limit)
+    .check_pre_trade_start_policy(
+        OrderSizeLimitPolicy::new(
+            Some(OrderSizeBrokerBarrier {
+                limit: OrderSizeLimit {
+                    max_quantity: Quantity::from_str("10000")?,
+                    max_notional: Volume::from_str("5000000")?,
+                },
+            }),
+            [OrderSizeAssetBarrier {
+                limit: OrderSizeLimit {
+                    max_quantity: Quantity::from_str("500")?,
+                    max_notional: Volume::from_str("100000")?,
+                },
+                settlement_asset: usd.clone(),
+            }],
+            [],
+        )?,
+    )
     .build()?;
 
 # 3. Check an order.
@@ -659,10 +709,16 @@ if result.kill_switch_triggered {
 - Pit does not route orders or talk to venues.
 - Pit does not calculate realized P&L from raw fills for you. The caller sends
   realized outcomes through execution reports.
-- One shared engine instance does not coordinate concurrent access for you.
-- Do not read or mutate custom-policy state in parallel with engine calls on
-  the same engine instance. Either synchronize access manually, or feed
-  state corrections through `apply account adjustments` only.
+- A shared engine instance behaves according to the chosen sync mode: with full
+  sync, the engine handle is safe for concurrent invocation from multiple
+  threads; with local sync, the handle stays on one OS thread; with account
+  sync, the handle supports sequential cross-thread access where the caller
+  pins each account to one processing chain. See
+  [Threading Contract](Threading-Contract).
+- Treat custom-policy state according to the same sync mode. Under full sync,
+  shared state must be thread-safe; under local or account sync, do not access
+  it concurrently with engine calls. Prefer feeding state corrections through
+  `apply account adjustments`.
 
 ## Related Pages
 

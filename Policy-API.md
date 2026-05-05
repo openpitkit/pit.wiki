@@ -271,7 +271,7 @@ class NotionalCapPolicy(openpit.pretrade.PreTradePolicy):
 
 ```rust
 use openpit::param::{TradeAmount, Volume};
-use openpit::pretrade::{PreTradeContext, PreTradePolicy, Reject, RejectCode, RejectScope};
+use openpit::pretrade::{PreTradeContext, PreTradePolicy, Reject, RejectCode, RejectScope, Rejects};
 use openpit::Mutations;
 use openpit::{HasOrderPrice, HasTradeAmount};
 
@@ -293,34 +293,31 @@ where
         _ctx: &PreTradeContext,
         order: &O,
         _mutations: &mut Mutations,
-        rejects: &mut Vec<Reject>,
-    ) {
+    ) -> Result<(), Rejects> {
         // Translate the public order surface into one number that this policy
         // can reason about: requested notional.
         let trade_amount = match order.trade_amount() {
             Ok(trade_amount) => trade_amount,
             Err(error) => {
-                rejects.push(Reject::new(
+                return Err(Rejects::from(Reject::new(
                     <Self as PreTradePolicy<O, R>>::name(self),
                     RejectScope::Order,
                     RejectCode::MissingRequiredField,
                     "required order field missing",
                     error.to_string(),
-                ));
-                return;
+                )));
             }
         };
         let price = match order.price() {
             Ok(price) => price,
             Err(error) => {
-                rejects.push(Reject::new(
+                return Err(Rejects::from(Reject::new(
                     <Self as PreTradePolicy<O, R>>::name(self),
                     RejectScope::Order,
                     RejectCode::MissingRequiredField,
                     "required order field missing",
                     error.to_string(),
-                ));
-                return;
+                )));
             }
         };
         let requested_notional = match (trade_amount, price) {
@@ -329,42 +326,39 @@ where
                 match price.calculate_volume(quantity) {
                     Ok(v) => v,
                     Err(_) => {
-                        rejects.push(Reject::new(
+                        return Err(Rejects::from(Reject::new(
                             <Self as PreTradePolicy<O, R>>::name(self),
                             RejectScope::Order,
                             RejectCode::OrderValueCalculationFailed,
                             "order value calculation failed",
                             "price and quantity could not be used to evaluate notional",
-                        ));
-                        return;
+                        )));
                     }
                 }
             }
             (TradeAmount::Quantity(_), None) => {
-                rejects.push(Reject::new(
+                return Err(Rejects::from(Reject::new(
                     <Self as PreTradePolicy<O, R>>::name(self),
                     RejectScope::Order,
                     RejectCode::OrderValueCalculationFailed,
                     "order value calculation failed",
                     "price not provided for evaluating cash flow/notional/volume",
-                ));
-                return;
+                )));
             }
             _ => {
-                rejects.push(Reject::new(
+                return Err(Rejects::from(Reject::new(
                     <Self as PreTradePolicy<O, R>>::name(self),
                     RejectScope::Order,
                     RejectCode::UnsupportedOrderType,
                     "unsupported order type",
                     "custom trade amount variant is not supported by this policy",
-                ));
-                return;
+                )));
             }
         };
 
         if requested_notional > self.max_abs_notional {
             // Business validation failures should become explicit rejects.
-            rejects.push(Reject::new(
+            return Err(Rejects::from(Reject::new(
                 <Self as PreTradePolicy<O, R>>::name(self),
                 RejectScope::Order,
                 RejectCode::RiskLimitExceeded,
@@ -373,8 +367,9 @@ where
                     "requested notional {}, max allowed: {}",
                     requested_notional, self.max_abs_notional
                 ),
-            ));
+            )));
         }
+        Ok(())
     }
 
     fn apply_execution_report(&self, _report: &R) -> bool {
@@ -543,20 +538,59 @@ class ReserveThenValidatePolicy(openpit.pretrade.PreTradePolicy):
 <summary>Rust</summary>
 
 ```rust
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::Arc;
 
-use openpit::param::Volume;
-use openpit::pretrade::{PreTradeContext, PreTradePolicy, Reject, RejectCode, RejectScope};
-use openpit::{Mutation, Mutations};
+use openpit::param::{AccountId, Volume};
+use openpit::pretrade::{
+    PreTradeContext, PreTradePolicy, Reject, RejectCode, RejectScope, Rejects,
+};
+use openpit::storage::{
+    CreateStorageFor, LockingPolicyFactory, Storage, StorageBuilder,
+};
+use openpit::{HasAccountId, Mutation, Mutations};
 
-struct ReserveThenValidatePolicy {
-    reserved: Rc<RefCell<Volume>>,
+struct ReserveThenValidatePolicy<StorageLockingPolicyFactory>
+where
+    StorageLockingPolicyFactory: LockingPolicyFactory,
+{
+    reserved: Arc<
+        Storage<
+            AccountId,
+            Volume,
+            StorageLockingPolicyFactory::Policy,
+        >,
+    >,
     next: Volume,
     limit: Volume,
 }
 
-impl<O, R> PreTradePolicy<O, R> for ReserveThenValidatePolicy {
+impl<StorageLockingPolicyFactory>
+    ReserveThenValidatePolicy<StorageLockingPolicyFactory>
+where
+    StorageLockingPolicyFactory: LockingPolicyFactory
+        + CreateStorageFor<AccountId>,
+{
+    fn new(
+        storage_builder: &StorageBuilder<StorageLockingPolicyFactory>,
+        next: Volume,
+        limit: Volume,
+    ) -> Self {
+        Self {
+            reserved: Arc::new(storage_builder.create()),
+            next,
+            limit,
+        }
+    }
+}
+
+impl<O, R, StorageLockingPolicyFactory> PreTradePolicy<O, R>
+    for ReserveThenValidatePolicy<StorageLockingPolicyFactory>
+where
+    O: HasAccountId,
+    StorageLockingPolicyFactory: LockingPolicyFactory
+        + CreateStorageFor<AccountId>,
+    StorageLockingPolicyFactory::Policy: 'static,
+{
     fn name(&self) -> &str {
         "ReserveThenValidatePolicy"
     }
@@ -564,38 +598,61 @@ impl<O, R> PreTradePolicy<O, R> for ReserveThenValidatePolicy {
     fn perform_pre_trade_check(
         &self,
         _ctx: &PreTradeContext,
-        _order: &O,
+        order: &O,
         mutations: &mut Mutations,
-        rejects: &mut Vec<Reject>,
-    ) {
+    ) -> Result<(), Rejects> {
+        let account_id = order.account_id().map_err(|error| {
+            Rejects::from(Reject::new(
+                <Self as PreTradePolicy<O, R>>::name(self),
+                RejectScope::Order,
+                RejectCode::MissingRequiredField,
+                "missing account id",
+                error.to_string(),
+            ))
+        })?;
+
         // Pretend that this request needs a temporary reservation of 100.
         // We apply it eagerly because downstream logic wants to observe the
         // tentative state immediately.
-        let prev = *self.reserved.borrow();
-        let rollback_reserved = Rc::clone(&self.reserved);
-        let next = self.next;
-        *self.reserved.borrow_mut() = next;
+        let (prev, next) = self.reserved.with_mut(
+            account_id,
+            || Volume::ZERO,
+            |reserved, _is_new| {
+                let prev = *reserved;
+                let next = self.next;
+                *reserved = next;
+                (prev, next)
+            },
+        );
+        let rollback_reserved = Arc::clone(&self.reserved);
 
         mutations.push(Mutation::new(
             || {
                 // Commit is empty: state was applied eagerly.
             },
             move || {
-                *rollback_reserved.borrow_mut() = prev;
+                rollback_reserved.with_mut(
+                    account_id,
+                    || Volume::ZERO,
+                    |reserved, _is_new| {
+                        *reserved = prev;
+                    },
+                );
             },
         ));
 
         if next > self.limit {
             // Return the reject after the rollback mutation is registered.
             // The engine will restore the previous state automatically.
-            rejects.push(Reject::new(
+            return Err(Rejects::from(Reject::new(
                 <Self as PreTradePolicy<O, R>>::name(self),
                 RejectScope::Order,
                 RejectCode::RiskLimitExceeded,
                 "temporary reservation exceeds limit",
                 format!("reserved {}, limit: {}", next, self.limit),
-            ));
+            )));
         }
+        Ok(())
     }
 
     fn apply_execution_report(&self, _report: &R) -> bool {

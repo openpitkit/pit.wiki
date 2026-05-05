@@ -1,4 +1,4 @@
-<!-- markdownlint-disable MD033 -->
+<!-- markdownlint-disable MD010 MD033 -->
 # Policies
 
 Pit exposes two policy stages:
@@ -11,150 +11,619 @@ Pit exposes two policy stages:
 Exact interface names differ by SDK and are listed in the language-specific
 sections below.
 
+## Configuration Model
+
+Built-in policies use an axis-based configuration model. Each policy has one or
+more axes - dimensions along which a limit or barrier is applied. An axis is
+active only when a barrier is explicitly configured for it.
+
+Common axes across built-in policies:
+
+- **Broker axis**: applies to all orders regardless of account or asset.
+- **Asset axis**: applies to all orders with a given settlement asset.
+- **Account axis**: applies to all orders from a given account.
+- **Account+Asset axis**: applies to orders from a specific account and
+  settlement asset pair.
+
+If no axis is configured for a given order (e.g. no asset barrier matches the
+order's settlement asset), that axis does not reject the order.
+
+At least one axis must be configured; constructors return an error if all axes
+are empty.
+
+## Synchronization
+
+The sync policy is chosen on the engine builder. It controls how stateful
+built-in policies synchronize their internal storage and defines the engine
+handle's threading capability.
+
+- **Full sync** is the thread-safe handle mode: concurrent invocation on the
+  same handle is safe, and sequential cross-thread access is safe too.
+- **Local sync** keeps the handle single-threaded.
+- **Account sync** is for sequential cross-thread access with one processing
+  chain per account; concurrent invocation is not supported.
+
+<!-- markdownlint-disable MD013 MD060 -->
+| Mode         | Behavior                                                                       | Use case                                                                                  |
+|--------------|--------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------|
+| Full sync    | Thread-safe handle; concurrent invocation on the same handle is safe.          | Engine is shared across threads, or migration patterns make sequential pinning impractical. |
+| Local sync   | Single-threaded handle; calls must stay on the OS thread that created the engine. | Single-threaded embedding; zero synchronization overhead. |
+| Account sync | Sequential cross-thread access; caller pins each account to one processing chain. | Account-sharded workloads where one worker / queue owns each account. |
+<!-- markdownlint-enable MD013 MD060 -->
+
+Storage owned by a built-in or custom policy is **always account-keyed** when
+used through binding-facing storage contracts, regardless of the chosen sync
+mode: the top-level key carries an `AccountId`, and the per-account value can be
+any internal structure the policy needs. This matches how production clients
+shard their per-account state.
+
+The engine handle's threading capability matches the table the same way in
+every language. See [Threading Contract](Threading-Contract).
+
+Method names per language:
+
+<details><summary>Rust</summary>
+
+- `Engine::builder().with_full_sync()`
+- `Engine::builder().with_local_sync()`
+- `Engine::builder().with_account_sync()`
+
+The choice depends on the embedding; the SDK does not impose a default.
+
+</details>
+
+<details><summary>Python</summary>
+
+- `openpit.Engine.builder().with_full_sync()`
+- `openpit.Engine.builder().with_local_sync()`
+- `openpit.Engine.builder().with_account_sync()`
+
+Prefer `with_local_sync()` when you do not explicitly work with multiple threads
+yourself - it has zero synchronization overhead and is the right default for
+embeddings that drive the engine from a single thread (synchronous code or one
+asyncio loop). Use `with_full_sync()` only when you actually share the engine
+across threads concurrently. Use `with_account_sync()` for sharded sequential
+workloads where each account is pinned to one processing chain.
+
+</details>
+
+<details><summary>Go</summary>
+
+- `openpit.NewEngineBuilder().WithFullSync()`
+- `openpit.NewEngineBuilder().WithLocalSync()`
+- `openpit.NewEngineBuilder().WithAccountSync()`
+
+If you are unsure, start with `WithFullSync()`: goroutines migrate between OS
+threads at any await point, so even a single goroutine calling the engine
+sequentially can wake up on a different OS thread than the one it suspended on.
+`WithFullSync()` is the safe default.
+
+`WithAccountSync()` only requires that calls for the same account are never
+concurrent - it does not require a fixed OS thread. The standard Go pattern is
+a sharded worker pool: hash the account ID to one of N channels; one goroutine
+drains each channel, so the same account always lands on the same worker.
+
+```go
+const shards = 256
+
+type task struct {
+    accountID string
+    order     model.Order
+}
+
+workers := make([]chan task, shards)
+for i := range workers {
+    ch := make(chan task, 1024)
+    workers[i] = ch
+    go func(ch <-chan task) {
+        for t := range ch {
+            req, _, _ := engine.ExecutePreTrade(t.order)
+            if req != nil {
+                req.Close()
+            }
+        }
+    }(ch)
+}
+
+func dispatch(t task) {
+    workers[fnv32(t.accountID)%shards] <- t
+}
+```
+
+Different shards run in parallel; all orders for the same account always go to
+the same shard and are processed sequentially.
+
+</details>
+
 ## Built-in Policies
 
 The current built-in policies are all start-stage policies.
 
 ### OrderValidationPolicy
 
-Current behavior:
+Validates basic order structure before more expensive checks. Does not validate
+price, side, instrument, or account.
 
-- Rejects zero quantity trade amount
-- Rejects zero volume trade amount
-- Allows missing `trade amount`
-- Allows missing price
-- Allows zero price
-- Allows negative price
+**What it controls:**
+
+- Rejects zero quantity `trade_amount`
+- Rejects zero volume `trade_amount`
 
 Required fields to populate:
 
-- `Order`:
-  `trade_amount`
-- `Execution Report`:
-  none
+- `Order`: `trade_amount`
+- `Execution Report`: none
 
 Rejects:
 
+- Missing `trade_amount`
+  Code: `MissingRequiredField`, Scope: `order`
+  Reason: `failed to access required field`
 - Zero quantity
-  Code: `InvalidFieldValue`
+  Code: `InvalidFieldValue`, Scope: `order`
   Reason: `order quantity must be non-zero`
 - Zero volume
-  Code: `InvalidFieldValue`
+  Code: `InvalidFieldValue`, Scope: `order`
   Reason: `order volume must be non-zero`
 
-### PnlBoundsKillSwitchPolicy
+<details><summary>Rust</summary>
 
-Current behavior:
+```rust
+use openpit::pretrade::policies::OrderValidationPolicy;
+use openpit::{Engine, OrderOperation};
 
-- Tracks accumulated P&L by settlement asset
-- Uses per-settlement barrier config:
-  `PnlBoundsBarrier { settlement_asset, lower_bound, upper_bound, initial_pnl }`
-- Requires at least one bound (`lower_bound` or `upper_bound`) for each barrier
-- Rejects orders when accumulated P&L is outside configured bounds
-- Rejects orders immediately when the settlement asset has no configured barrier
+let engine = Engine::<OrderOperation>::builder()
+    .with_local_sync()
+    .check_pre_trade_start_policy(OrderValidationPolicy::new())
+    .build()?;
+```
 
-Contract rules:
+</details>
 
-- `lower_bound` is typically negative; it represents the loss limit
-- `upper_bound` is typically positive; it represents the profit-taking limit
-- Constructor does not validate bound signs
-- Constructor does not validate `lower_bound <= upper_bound`
-- Constructor does not validate `initial_pnl` is inside bounds
-- If `initial_pnl` is outside bounds at construction time, the very first
-  `start_pre_trade` rejects with `PnlKillSwitchTriggered`
-- If `lower_bound > upper_bound`, every `start_pre_trade` rejects until
-  `apply_execution_report` moves accumulated P&L into bounds or the engine is
-  rebuilt
+<details><summary>Python</summary>
 
-Post-trade behavior:
+```python
+import openpit
+import openpit.pretrade.policies
 
-- Uses the report settlement asset
-- Starts from report `pnl`
-- Accepts two valid ways to pass trading result:
-  - Separate: `pnl` is net trading P&L before fees, `fee` is provided
-    separately. The engine applies `fee` as a negative P&L contribution before
-    the barrier check.
-  - Combined: `pnl` already includes fees, `fee` returns `None` or `Fee::ZERO`.
-    In that case the fee is not counted twice.
-- If the report also includes a fee, the fee is applied as a negative P&L
-  contribution before the barrier check
+engine = (
+    openpit.Engine.builder()
+    .with_local_sync()
+    .builtin(
+        openpit.pretrade.policies.build_order_validation(),
+    )
+    .build()
+)
+```
 
-Required fields to populate:
+</details>
 
-- `Order`:
-  `instrument`
-- `Execution Report`:
-  `instrument`, `pnl`, `fee`
+<details><summary>Go</summary>
 
-Rejects:
+```go
+engine, err := openpit.NewEngineBuilder().
+	WithLocalSync().
+	Builtin(
+		policies.BuildOrderValidation(),
+	).
+	Build()
+```
 
-- Missing barrier for the settlement asset
-  Code: `RiskConfigurationMissing`
-  Reason: `pnl bounds barrier missing`
-- Active kill switch
-  Code: `PnlKillSwitchTriggered`
-  Scope: `account`
-  Reason: `pnl kill switch triggered`
+</details>
 
 ### RateLimitPolicy
 
-Current behavior:
+Counts start-stage attempts inside a time window. Flood semantics: rejected
+attempts count against the limit to prevent bypass by retrying.
 
-- Counts `start stage` attempts inside a sliding time window
-- Counts rejected attempts as well as successful ones
-- Never rolls the counter back
-- Drops expired timestamps when a new request arrives
+**What it controls (by axis):**
 
-Required fields to populate:
+- **Broker axis**: global limit across all orders. Uses an approximate
+  fixed-window counter.
+- **Asset axis**: limit per settlement asset. Uses an approximate fixed-window
+  counter.
+- **Account axis**: limit per account. Uses a precise sliding-window log.
+- **Account+Asset axis**: limit per account and settlement asset pair. Uses a
+  precise sliding-window log.
 
-- `Order`:
-  none
-- `Execution Report`:
-  none
+All configured axes are incremented and checked on every call. Checks run in
+order: broker -> asset -> account -> account+asset.
 
-Reject:
+**Limit parameters** (`RateLimit`):
 
-- Code: `RateLimitExceeded`
-- Scope: `order`
-- Reason: `rate limit exceeded`
-
-### OrderSizeLimitPolicy
-
-Current behavior:
-
-- Configures limits per settlement asset
-- Requires a configured limit for the order settlement asset
-- Uses `volume` directly for notional checks when it is provided
-- Derives notional from `|price| × quantity` when only quantity is provided
-- Derives quantity from `volume / |price|` when only volume is provided
-- Rejects with `OrderValueCalculationFailed` when `price` is needed but missing
-- Returns a single combined reject when both quantity and notional exceed the
-  configured limits
+| Field        | Type       | Description                    |
+|--------------|------------|--------------------------------|
+| `max_orders` | integer    | maximum attempts in the window |
+| `window`     | duration   | length of the time window      |
 
 Required fields to populate:
 
-- `Order`:
-  `instrument`, `trade_amount`, `price`
-- `Execution Report`:
-  none
+- `Order`: `instrument` (when asset or account+asset axes are configured),
+  `account_id` (when account or account+asset axes are configured)
+- `Execution Report`: none
 
 Rejects:
 
-- Missing limit for the settlement asset
-  Code: `RiskConfigurationMissing`
-  Reason: `order size limit missing`
+- Code: `RateLimitExceeded`, Scope: `order`
+  Reason: `rate limit exceeded: broker barrier`
+- Code: `RateLimitExceeded`, Scope: `order`
+  Reason: `rate limit exceeded: asset barrier`
+- Code: `RateLimitExceeded`, Scope: `account`
+  Reason: `rate limit exceeded: account barrier`
+- Code: `RateLimitExceeded`, Scope: `account`
+  Reason: `rate limit exceeded: account+asset barrier`
+- Code: `MissingRequiredField`, Scope: `order`
+  (when a required field cannot be read)
+
+<details><summary>Rust</summary>
+
+```rust
+use std::time::Duration;
+
+use openpit::pretrade::policies::{
+    RateLimit,
+    RateLimitBrokerBarrier,
+    RateLimitPolicy,
+};
+use openpit::{Engine, OrderOperation, WithExecutionReportOperation, WithFinancialImpact};
+
+let builder = Engine::<OrderOperation, WithExecutionReportOperation<WithFinancialImpact<()>>>::builder().with_local_sync();
+let policy = RateLimitPolicy::new(
+    Some(RateLimitBrokerBarrier {
+        limit: RateLimit {
+            max_orders: 100,
+            window: Duration::from_secs(1),
+        },
+    }),
+    [],  // asset barriers
+    [],  // account barriers
+    [],  // account+asset barriers
+    builder.storage_builder(),
+)?;
+let engine = builder.check_pre_trade_start_policy(policy).build()?;
+```
+
+</details>
+
+<details><summary>Python</summary>
+
+```python
+import datetime
+import openpit
+import openpit.pretrade.policies
+
+engine = (
+    openpit.Engine.builder()
+    .with_local_sync()
+    .builtin(
+        openpit.pretrade.policies.build_rate_limit()
+        .broker_barrier(
+            openpit.pretrade.policies.RateLimitBrokerBarrier(
+                limit=openpit.pretrade.policies.RateLimit(
+                    max_orders=100,
+                    window=datetime.timedelta(seconds=1),
+                ),
+            ),
+        )
+    )
+    .build()
+)
+```
+
+</details>
+
+<details><summary>Go</summary>
+
+```go
+engine, err := openpit.NewEngineBuilder().
+	WithLocalSync().
+	Builtin(
+		policies.BuildRateLimit().
+			BrokerBarrier(
+				policies.RateLimitBrokerBarrier{
+					Limit: policies.RateLimit{
+						MaxOrders: 100,
+						Window:    time.Second,
+					},
+				},
+			),
+	).
+	Build()
+```
+
+</details>
+
+### OrderSizeLimitPolicy
+
+Limits the size of a single order by quantity and notional value. Prevents
+fat-finger errors.
+
+**What it controls (by axis):**
+
+- **Broker axis**: global hard cap applied to all orders. Additive - checked
+  in addition to other axes.
+- **Asset axis**: limit per settlement asset.
+- **Account+Asset axis**: limit per account and settlement asset pair.
+
+There is no per-account (without asset) axis.
+
+**Override rule for the asset chain:** if an account+asset barrier is configured
+for a given pair, it overrides the asset barrier for that account. If no
+account+asset barrier exists but an asset barrier does, the asset barrier
+applies. If neither is configured, the axis does not check the order. The broker
+axis is always additive regardless of the asset chain outcome.
+
+When both an asset-chain axis and the broker axis reject the same order, the
+asset-chain reject is returned first.
+
+**Limit parameters** (`OrderSizeLimit`):
+
+| Field          | Type     | Description                        |
+|----------------|----------|------------------------------------|
+| `max_quantity` | Quantity | maximum quantity per order         |
+| `max_notional` | Volume   | maximum notional value per order   |
+
+For a volume-based `trade_amount`, notional is taken directly. For a
+quantity-based `trade_amount`, notional is derived as `|price| * quantity`.
+`price` must be provided when this conversion is needed.
+
+Required fields to populate:
+
+- `Order`: `instrument`, `trade_amount`, `account_id` (when account+asset axes
+  are configured), `price` (when quantity-to-notional conversion is needed)
+- `Execution Report`: none
+
+Rejects:
+
 - Quantity exceeded
   Code: `OrderQtyExceedsLimit`
   Reason: `order quantity exceeded`
 - Notional exceeded
   Code: `OrderNotionalExceedsLimit`
   Reason: `order notional exceeded`
-- Missing `price` or failed size translation
-  Code: `OrderValueCalculationFailed`
-  Reason: `order value calculation failed`
 - Both exceeded
   Code: `OrderExceedsLimit`
   Reason: `order size exceeded`
+- Missing `price` or failed size translation
+  Code: `OrderValueCalculationFailed`
+  Reason: `order value calculation failed`
+- Missing required field
+  Code: `MissingRequiredField`
+
+<details><summary>Rust</summary>
+
+```rust
+use openpit::param::{Asset, Quantity, Volume};
+use openpit::pretrade::policies::{
+    OrderSizeAssetBarrier,
+    OrderSizeLimit,
+    OrderSizeLimitPolicy,
+};
+use openpit::{Engine, OrderOperation};
+
+let policy = OrderSizeLimitPolicy::new(
+    None,
+    [OrderSizeAssetBarrier {
+        limit: OrderSizeLimit {
+            max_quantity: Quantity::from_str("100")?,
+            max_notional: Volume::from_str("50000")?,
+        },
+        settlement_asset: Asset::new("USD")?,
+    }],
+    [],
+)?;
+
+let engine = Engine::<OrderOperation>::builder()
+    .with_local_sync()
+    .check_pre_trade_start_policy(policy)
+    .build()?;
+```
+
+</details>
+
+<details><summary>Python</summary>
+
+```python
+import openpit
+import openpit.pretrade.policies
+
+engine = (
+    openpit.Engine.builder()
+    .with_local_sync()
+    .builtin(
+        openpit.pretrade.policies.build_order_size_limit()
+        .asset_barriers(
+            openpit.pretrade.policies.OrderSizeAssetBarrier(
+                limit=openpit.pretrade.policies.OrderSizeLimit(
+                    max_quantity=openpit.param.Quantity(100),
+                    max_notional=openpit.param.Volume(50000),
+                ),
+                settlement_asset="USD",
+            ),
+        )
+        .broker_barrier(
+            openpit.pretrade.policies.OrderSizeBrokerBarrier(
+                limit=openpit.pretrade.policies.OrderSizeLimit(
+                    max_quantity=openpit.param.Quantity(10000),
+                    max_notional=openpit.param.Volume(5000000),
+                ),
+            ),
+        )
+    )
+    .build()
+)
+```
+
+</details>
+
+<details><summary>Go</summary>
+
+```go
+usd, err := param.NewAsset("USD")
+maxQty, err := param.NewQuantityFromString("100")
+maxNotional, err := param.NewVolumeFromString("50000")
+
+engine, err := openpit.NewEngineBuilder().
+	WithLocalSync().
+	Builtin(
+		policies.BuildOrderSizeLimit().
+			AssetBarriers(
+				policies.OrderSizeAssetBarrier{
+					SettlementAsset: usd,
+					Limit: policies.OrderSizeLimit{
+						MaxQuantity: maxQty,
+						MaxNotional: maxNotional,
+					},
+				},
+			).
+			BrokerBarrier(
+				policies.OrderSizeBrokerBarrier{
+					Limit: policies.OrderSizeLimit{
+						MaxQuantity: maxQty,
+						MaxNotional: maxNotional,
+					},
+				},
+			),
+	).
+	Build()
+```
+
+</details>
+
+### PnlBoundsKillSwitchPolicy
+
+Tracks accumulated realized P&L and blocks new orders when it moves outside
+configured bounds. After a kill switch triggers for an account and settlement
+asset, that account remains blocked for that asset until the engine is rebuilt.
+
+**What it controls (by axis):**
+
+- **Broker barrier**: P&L bounds applied to all accounts with a given settlement
+  asset. If no broker barrier is configured for an order's settlement asset and
+  no account barrier matches, the order passes without P&L tracking.
+- **Account+Asset barrier**: P&L bounds for a specific account and settlement
+  asset pair. Accepts an `initial_pnl` to resume tracking from a previously
+  accumulated value.
+
+Both barriers are checked on every order; the broker barrier is checked first.
+
+**Barrier parameters** (`PnlBoundsBrokerBarrier`):
+
+<!-- markdownlint-disable MD013 -->
+| Field              | Type           | Required | Description                             |
+|--------------------|----------------|----------|-----------------------------------------|
+| `settlement_asset` | Asset          | yes      | settlement asset for P&L tracking       |
+| `lower_bound`      | optional P&L   | no       | loss limit (typically negative)         |
+| `upper_bound`      | optional P&L   | no       | profit-taking limit (typically positive)|
+<!-- markdownlint-enable MD013 -->
+
+At least one bound must be set. The constructor does not validate bound signs or
+the order of `lower_bound <= upper_bound`.
+
+P&L accumulation uses the `account_id` from the execution report (not from the
+original order). Each report contributes `pnl + fee` to the accumulated total.
+P&L overflow causes a permanent block.
+
+**Post-trade behavior:**
+
+- Accepts two valid ways to pass trading result:
+  - Separate: `pnl` is net trading P&L before fees, `fee` is provided separately.
+    The engine applies `fee` as a negative P&L contribution.
+  - Combined: `pnl` already includes fees, `fee` returns `None` or zero.
+    In that case the fee is not counted twice.
+
+Required fields to populate:
+
+- `Order`: `instrument`, `account_id`
+- `Execution Report`: `instrument`, `account_id`, `pnl`, `fee`
+
+Rejects:
+
+- First detection via broker barrier
+  Code: `PnlKillSwitchTriggered`, Scope: `account`
+  Reason: `pnl kill switch triggered: broker barrier`
+- First detection via account+asset barrier
+  Code: `PnlKillSwitchTriggered`, Scope: `account`
+  Reason: `pnl kill switch triggered: account+asset barrier`
+- All subsequent checks after kill switch has triggered
+  Code: `PnlKillSwitchTriggered`, Scope: `account`
+  Reason: `pnl kill switch triggered: account blocked`
+- Missing required field
+  Code: `MissingRequiredField`
+
+<details><summary>Rust</summary>
+
+```rust
+use openpit::param::{Asset, Pnl};
+use openpit::pretrade::policies::{
+    PnlBoundsBrokerBarrier,
+    PnlBoundsKillSwitchPolicy,
+};
+use openpit::{Engine, OrderOperation, WithExecutionReportOperation, WithFinancialImpact};
+
+let builder = Engine::<OrderOperation, WithExecutionReportOperation<WithFinancialImpact<()>>>::builder().with_local_sync();
+let policy = PnlBoundsKillSwitchPolicy::new(
+    [PnlBoundsBrokerBarrier {
+        settlement_asset: Asset::new("USD")?,
+        lower_bound: Some(Pnl::from_str("-1000")?),
+        upper_bound: Some(Pnl::from_str("500")?),
+    }],
+    [],
+    builder.storage_builder(),
+)?;
+let engine = builder.check_pre_trade_start_policy(policy).build()?;
+```
+
+</details>
+
+<details><summary>Python</summary>
+
+```python
+import openpit
+import openpit.pretrade.policies
+
+engine = (
+    openpit.Engine.builder()
+    .with_local_sync()
+    .builtin(
+        openpit.pretrade.policies.build_pnl_bounds_killswitch()
+        .broker_barriers(
+            openpit.pretrade.policies.PnlBoundsBrokerBarrier(
+                settlement_asset="USD",
+                lower_bound=openpit.param.Pnl(-1000),
+                upper_bound=openpit.param.Pnl(500),
+            ),
+        )
+    )
+    .build()
+)
+```
+
+</details>
+
+<details><summary>Go</summary>
+
+```go
+usd, err := param.NewAsset("USD")
+lowerBound, err := param.NewPnlFromString("-1000")
+upperBound, err := param.NewPnlFromString("500")
+
+engine, err := openpit.NewEngineBuilder().
+	WithLocalSync().
+	Builtin(
+		policies.BuildPnlBoundsKillswitch().
+			BrokerBarriers(
+				policies.PnlBoundsBrokerBarrier{
+					SettlementAsset: usd,
+					LowerBound:      optional.Some(lowerBound),
+					UpperBound:      optional.Some(upperBound),
+				},
+			),
+	).
+	Build()
+```
+
+</details>
 
 ## Custom Policy API
 
@@ -167,3 +636,4 @@ Custom policy interfaces, callbacks, and language-specific examples: [Policy API
 - [Domain Types](Domain-Types): Value types used by built-in and custom policies
 - [Reject Codes](Reject-Codes): Standard business reject codes
 - [Architecture](Architecture): Public integration model
+- [Storage](Storage): Built-in synchronization-aware key-value storage

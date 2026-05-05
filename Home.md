@@ -62,6 +62,9 @@ evolution during the pre‑stable phase.
   meanings
 - [Threading Contract](Threading-Contract): Single-threaded-per-call execution,
   thread-portable sequential usage, and `user_data` ownership contract
+- [Storage](Storage): Built-in synchronization-aware key-value storage for
+  custom policy state — selectable no-sync, full-sync, and caller-sharded
+  policies
 - [Domain Types](Domain-Types): Public value types, meanings, sign conventions,
   and leverage range
 - [Custom Rust Types](Custom-Rust-Types): Manual capability traits and

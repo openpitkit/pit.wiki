@@ -168,8 +168,12 @@ Use this only when the submission path is fully controlled by the caller.
 
 ## Threading Addendum
 
-`ClientEngine` follows the same threading contract as `Engine`: no concurrent
-calls, single-threaded-per-call semantics, thread-portable sequential usage.
+Custom Go types follow the Pit threading contract: concurrent calls on the same
+engine handle are safe under `WithFullSync()` and forbidden under
+`WithLocalSync()` or `WithAccountSync()`. If your custom type holds state shared
+across SDK calls (e.g. atomics or a mutex-protected struct), align that state's
+thread-safety with the sync mode you pick on the engine builder. See
+[Threading Contract](Threading-Contract).
 
 Payload handles (`cgo.Handle`) are always released within the same logical call
 that created them.  No cross-goroutine ownership of payload handles occurs, and

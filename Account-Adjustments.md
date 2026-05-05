@@ -315,24 +315,44 @@ class CumulativeLimitPolicy(openpit.AccountAdjustmentPolicy):
 Rust:
 
 ```rust
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
-use openpit::{AccountAdjustmentContext, AccountAdjustmentPolicy, Mutation};
 use openpit::param::{AccountId, Volume};
-use openpit::pretrade::{Reject, RejectCode, RejectScope};
+use openpit::pretrade::{Reject, RejectCode, RejectScope, Rejects};
+use openpit::storage::{
+    CreateStorageFor, LockingPolicyFactory, Storage, StorageBuilder,
+};
+use openpit::{
+    AccountAdjustmentContext, AccountAdjustmentPolicy, Mutation, Mutations,
+};
 
-struct BalanceLimitPolicy {
+struct BalanceLimitPolicy<StorageLockingPolicyFactory>
+where
+    StorageLockingPolicyFactory: LockingPolicyFactory,
+{
     max_total: Volume,
-    totals: Rc<RefCell<HashMap<String, Volume>>>,
+    totals: Arc<
+        Storage<
+            String,
+            Volume,
+            StorageLockingPolicyFactory::Policy,
+        >,
+    >,
 }
 
-impl BalanceLimitPolicy {
-    fn new(max_total: Volume) -> Self {
+impl<StorageLockingPolicyFactory>
+    BalanceLimitPolicy<StorageLockingPolicyFactory>
+where
+    StorageLockingPolicyFactory: LockingPolicyFactory
+        + CreateStorageFor<String>,
+{
+    fn new(
+        max_total: Volume,
+        storage_builder: &StorageBuilder<StorageLockingPolicyFactory>,
+    ) -> Self {
         Self {
             max_total,
-            totals: Rc::new(RefCell::new(HashMap::new())),
+            totals: Arc::new(storage_builder.create()),
         }
     }
 }
@@ -343,7 +363,14 @@ trait HasAssetDelta {
     fn delta(&self) -> Volume;
 }
 
-impl<A: HasAssetDelta> AccountAdjustmentPolicy<A> for BalanceLimitPolicy {
+impl<A, StorageLockingPolicyFactory> AccountAdjustmentPolicy<A>
+    for BalanceLimitPolicy<StorageLockingPolicyFactory>
+where
+    A: HasAssetDelta,
+    StorageLockingPolicyFactory: LockingPolicyFactory
+        + CreateStorageFor<String>,
+    StorageLockingPolicyFactory::Policy: 'static,
+{
     fn name(&self) -> &str {
         "BalanceLimitPolicy"
     }
@@ -354,56 +381,61 @@ impl<A: HasAssetDelta> AccountAdjustmentPolicy<A> for BalanceLimitPolicy {
         _account_id: AccountId,
         adjustment: &A,
         mutations: &mut Mutations,
-    ) -> Result<(), Reject> {
+    ) -> Result<(), Rejects> {
         // Use the asset as the aggregation key for the cumulative limit.
         let asset_id = adjustment.asset_id().to_owned();
         let delta = adjustment.delta();
 
-        let prev_total = {
-            let totals = self.totals.borrow();
-            totals
-                .get(&asset_id)
-                .copied()
-                .unwrap_or(Volume::from_str("0").unwrap())
-        };
+        let prev_total = self
+            .totals
+            .with(&asset_id, |total| *total)
+            .unwrap_or(Volume::ZERO);
 
-        let new_total = prev_total; // simplified: prev_total + delta
+        let new_total = prev_total.checked_add(delta).map_err(|error| {
+            Rejects::from(Reject::new(
+                <Self as AccountAdjustmentPolicy<A>>::name(self),
+                RejectScope::Account,
+                RejectCode::RiskLimitExceeded,
+                "invalid adjustment total",
+                error.to_string(),
+            ))
+        })?;
 
         if new_total > self.max_total {
-            return Err(Reject::new(
+            return Err(Rejects::from(Reject::new(
                 <Self as AccountAdjustmentPolicy<A>>::name(self),
                 RejectScope::Account,
                 RejectCode::RiskLimitExceeded,
                 "cumulative adjustment exceeds limit",
                 format!("asset {asset_id}: {new_total} > {}", self.max_total),
-            ));
+            )));
         }
 
         // Apply immediately so later adjustments in the same batch
         // see the updated total.
         self.totals
-            .borrow_mut()
-            .insert(asset_id.clone(), new_total);
+            .with_mut(asset_id.clone(), || Volume::ZERO, |entry, _is_new| {
+                *entry = new_total;
+            });
 
         // Register rollback: restore previous absolute value.
         // Safe because account adjustment batches are fully internal.
-        let rollback_totals = Rc::clone(&self.totals);
-        let commit_totals = Rc::clone(&self.totals);
-        let rollback_asset = asset_id.clone();
-        let commit_asset = asset_id;
-        let _ = delta;
+        let rollback_totals = Arc::clone(&self.totals);
+        let rollback_asset = asset_id;
 
         mutations.push(Mutation::new(
-            move || {
+            || {
                 // Commit is empty: state was applied eagerly.
-                let _ = commit_totals;
-                let _ = commit_asset;
             },
             move || {
                 // Rollback: restore absolute value captured before modification.
-                rollback_totals
-                    .borrow_mut()
-                    .insert(rollback_asset, prev_total);
+                rollback_totals.with_mut(
+                    rollback_asset,
+                    || Volume::ZERO,
+                    |entry, _is_new| {
+                        *entry = prev_total;
+                    },
+                );
             },
         ));
 

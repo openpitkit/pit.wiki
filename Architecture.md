@@ -46,10 +46,12 @@ This page describes the current public architecture of Pit.
 
 Current engine behavior:
 
-- The builder may create an empty engine with no policies.
 - Policy names must be unique across both stages.
-- Engine instances are single-threaded. If a host application shares one
-  across threads, synchronization stays outside the SDK.
+- Engine handle threading capability follows from the chosen sync policy. Full
+  sync supports concurrent invocation on the same handle; Local sync keeps the
+  handle single-threaded; Account sync supports sequential cross-thread access
+  with caller-pinned per-account chains. See [Threading
+  Contract](Threading-Contract).
 - A deferred request or reservation depends on the engine instance that
   created it.
 - Account-adjustment batch validation is atomic: first reject aborts the whole
