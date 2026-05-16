@@ -32,8 +32,8 @@ apply execution report
 
 ## Stage Semantics
 
-- Start stage: Runs fast admission checks in registration order and stops at
-  the first reject
+- Start stage: Runs fast admission checks in registration order and aggregates
+  rejects from all registered policies
 - Main stage: Runs all registered main-stage policies, aggregates rejects, and
   rolls back collected mutations when any reject is produced
 - Reservation: Represents state that must be committed or rolled back
@@ -50,8 +50,8 @@ apply execution report
 <!-- markdownlint-disable MD013 -->
 | Step | Go | Python | Rust |
 | --- | --- | --- | --- |
-| Start stage | `(*PreTradeRequest, error)` | `StartPreTradeResult` | `Result<PreTradeRequest<_>, Reject>` |
-| Main stage | `(*PreTradeReservation, error)` | `ExecuteResult` | `Result<PreTradeReservation, Rejects>` |
+| Start stage | `(*pretrade.Request, []reject.Reject, error)` | `StartResult` | `Result<PreTradeRequest<_>, Reject>` |
+| Main stage | `(*pretrade.Reservation, []reject.Reject, error)` | `ExecuteResult` | `Result<PreTradeReservation, Rejects>` |
 | Post-trade | `PostTradeResult` | `PostTradeResult` | `PostTradeResult` |
 <!-- markdownlint-enable MD013 -->
 
@@ -70,8 +70,9 @@ misuse.
 
 ## Reservation
 
-`PreTradeReservation` is the finalizable handle returned after `execute request`
-passes.
+The reservation handle is returned after `execute request` passes. In Go this
+is `pretrade.Reservation`; in Python this is `Reservation`; in Rust this is
+`PreTradeReservation`.
 
 - `commit` keeps the reserved state.
 - `rollback` cancels it.
@@ -248,7 +249,8 @@ let request = engine.start_pre_trade(order).expect("start stage must pass");
 // Main stage consumes the deferred request and returns reservation or rejects.
 match request.execute() {
     Ok(reservation) => {
-        // Commit only after the caller knows the reservation should become durable.
+        // Commit only after the caller knows the reservation should become
+        // durable.
         reservation.commit()
     }
     Err(rejects) => {

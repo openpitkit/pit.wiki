@@ -39,52 +39,47 @@ on the same engine instance.
 
 Go SDK keeps policy integration idiomatic and thin:
 
-- standard start-stage interface: `pretrade.CheckStartPolicy`
-- standard main-stage interface: `pretrade.Policy`
+- unified interface: `pretrade.Policy` — all stage hooks and account-adjustment
+  callback in one interface
 - for custom order/report types:
-  - `pretrade.ClientCheckPreTradeStartPolicy[Order, Report]`
-  - `pretrade.ClientPreTradePolicy[Order, Report]`
-- adapters with payload validation:
-  `pretrade.NewSafeClientCheckPreTradeStartPolicy`
-  `pretrade.NewSafeClientPreTradePolicy`
+  - `pretrade.ClientPreTradePolicy[Order, Report]` — all four callbacks receive
+    the typed project struct; account-adjustment uses `model.AccountAdjustment`
+    regardless of client type
+- adapters with payload validation: `pretrade.NewSafeClientPreTradePolicy`
 - adapters without validation (for SDK-controlled paths):
-  `pretrade.NewUnsafeFastClientCheckPreTradeStartPolicy`
   `pretrade.NewUnsafeFastClientPreTradePolicy`
-- built-in native policies satisfy `pretrade.BuiltinPolicy` and are registered
-  via the `Builtin*` builder methods (for example `BuiltinCheckPreTradeStartPolicy`)
+- built-in native policies are registered via the `Builtin` builder method
 
 ### Python Interface
 
-Python exposes matching high-level interfaces over record-style
-`openpit.Order` and `openpit.ExecutionReport`:
+Python exposes a unified policy class over record-style `openpit.Order` and
+`openpit.ExecutionReport`:
 
-- start-stage class: `openpit.pretrade.CheckPreTradeStartPolicy`
-- main-stage class: `openpit.pretrade.PreTradePolicy`
+- unified class: `openpit.pretrade.Policy` — all stage hooks and
+  account-adjustment callback with default no-op implementations
 
 Business outcomes are returned, not raised:
 
-- start stage returns `PolicyReject | None`
+- start stage returns `Iterable[PolicyReject]`
 - main stage returns `PolicyDecision`
+- account adjustment returns `PolicyDecision | Iterable[PolicyReject] | tuple[Mutation, ...] | None`
 
-Main-stage Python policies can register:
+Policies can register:
 
 - `Mutation(commit=callable, rollback=callable)`
 
 ### Rust Interface
 
-Rust exposes first-class traits for custom policies and caller-defined order
+Rust exposes a unified trait for custom policies and caller-defined order
 contracts:
 
-- start-stage trait: `CheckPreTradeStartPolicy<O, R>`
-- main-stage trait: `PreTradePolicy<O, R>`
-- start-stage callback receives:
-  - `&PreTradeContext`
-  - `&O`
-- main-stage callback receives:
-  - `&PreTradeContext`
-  - `&O`
-  - `Mutations`
-  - `Vec<Reject>`
+- unified trait: `PreTradePolicy<Order, ExecutionReport, AccountAdjustment = ()>`
+  — all stage hooks and account-adjustment callback with default no-op
+  implementations (only `name` is required)
+- start-stage callback receives: `&PreTradeContext`, `&Order`
+- main-stage callback receives: `&PreTradeContext`, `&Order`, `&mut Mutations`
+- account-adjustment callback receives: `&AccountAdjustmentContext`,
+  `AccountId`, `&A`, `&mut Mutations`
 
 ### Example: Custom Main-Stage Policy
 
@@ -97,6 +92,7 @@ package main
 import (
  "fmt"
 
+ "go.openpit.dev/openpit/accountadjustment"
  "go.openpit.dev/openpit/model"
  "go.openpit.dev/openpit/param"
  "go.openpit.dev/openpit/pretrade"
@@ -112,6 +108,13 @@ type NotionalCapPolicy struct {
 func (p *NotionalCapPolicy) Close() {}
 
 func (p *NotionalCapPolicy) Name() string { return "NotionalCapPolicy" }
+
+func (p *NotionalCapPolicy) CheckPreTradeStart(
+ pretrade.Context,
+ model.Order,
+) []reject.Reject {
+ return nil
+}
 
 func (p *NotionalCapPolicy) PerformPreTradeCheck(
  _ pretrade.Context,
@@ -190,6 +193,15 @@ func (p *NotionalCapPolicy) PerformPreTradeCheck(
 func (p *NotionalCapPolicy) ApplyExecutionReport(model.ExecutionReport) bool {
  return false
 }
+
+func (p *NotionalCapPolicy) ApplyAccountAdjustment(
+ accountadjustment.Context,
+ param.AccountID,
+ model.AccountAdjustment,
+ tx.Mutations,
+) []reject.Reject {
+ return nil
+}
 ```
 
 </details>
@@ -203,8 +215,7 @@ import typing
 import openpit
 
 
-class NotionalCapPolicy(openpit.pretrade.PreTradePolicy):
-    @typing.override
+class NotionalCapPolicy(openpit.pretrade.Policy):
     def __init__(self, max_abs_notional: openpit.param.Volume) -> None:
         # Policy-local config: reject any order above this absolute notional.
         self._max_abs_notional = max_abs_notional
@@ -217,7 +228,7 @@ class NotionalCapPolicy(openpit.pretrade.PreTradePolicy):
     @typing.override
     def perform_pre_trade_check(
         self,
-        ctx: openpit.pretrade.PreTradeContext,
+        ctx: openpit.pretrade.Context,
         order: openpit.Order,
     ) -> openpit.pretrade.PolicyDecision:
         assert order.operation is not None
@@ -271,7 +282,9 @@ class NotionalCapPolicy(openpit.pretrade.PreTradePolicy):
 
 ```rust
 use openpit::param::{TradeAmount, Volume};
-use openpit::pretrade::{PreTradeContext, PreTradePolicy, Reject, RejectCode, RejectScope, Rejects};
+use openpit::pretrade::{
+    PreTradeContext, PreTradePolicy, Reject, RejectCode, RejectScope, Rejects,
+};
 use openpit::Mutations;
 use openpit::{HasOrderPrice, HasTradeAmount};
 
@@ -280,9 +293,10 @@ struct NotionalCapPolicy {
     max_abs_notional: Volume,
 }
 
-impl<O, R> PreTradePolicy<O, R> for NotionalCapPolicy
+impl<Order, ExecutionReport> PreTradePolicy<Order, ExecutionReport>
+    for NotionalCapPolicy
 where
-    O: HasTradeAmount + HasOrderPrice,
+    Order: HasTradeAmount + HasOrderPrice,
 {
     fn name(&self) -> &str {
         "NotionalCapPolicy"
@@ -291,7 +305,7 @@ where
     fn perform_pre_trade_check(
         &self,
         _ctx: &PreTradeContext,
-        order: &O,
+        order: &Order,
         _mutations: &mut Mutations,
     ) -> Result<(), Rejects> {
         // Translate the public order surface into one number that this policy
@@ -300,7 +314,7 @@ where
             Ok(trade_amount) => trade_amount,
             Err(error) => {
                 return Err(Rejects::from(Reject::new(
-                    <Self as PreTradePolicy<O, R>>::name(self),
+                    self.name(),
                     RejectScope::Order,
                     RejectCode::MissingRequiredField,
                     "required order field missing",
@@ -312,7 +326,7 @@ where
             Ok(price) => price,
             Err(error) => {
                 return Err(Rejects::from(Reject::new(
-                    <Self as PreTradePolicy<O, R>>::name(self),
+                    self.name(),
                     RejectScope::Order,
                     RejectCode::MissingRequiredField,
                     "required order field missing",
@@ -327,31 +341,32 @@ where
                     Ok(v) => v,
                     Err(_) => {
                         return Err(Rejects::from(Reject::new(
-                            <Self as PreTradePolicy<O, R>>::name(self),
+                            self.name(),
                             RejectScope::Order,
                             RejectCode::OrderValueCalculationFailed,
                             "order value calculation failed",
-                            "price and quantity could not be used to evaluate notional",
+                            "price and quantity could not be used \
+                             to evaluate notional",
                         )));
                     }
                 }
             }
             (TradeAmount::Quantity(_), None) => {
                 return Err(Rejects::from(Reject::new(
-                    <Self as PreTradePolicy<O, R>>::name(self),
+                    self.name(),
                     RejectScope::Order,
                     RejectCode::OrderValueCalculationFailed,
                     "order value calculation failed",
-                    "price not provided for evaluating cash flow/notional/volume",
+                    "price not provided for evaluating notional",
                 )));
             }
             _ => {
                 return Err(Rejects::from(Reject::new(
-                    <Self as PreTradePolicy<O, R>>::name(self),
+                    self.name(),
                     RejectScope::Order,
                     RejectCode::UnsupportedOrderType,
                     "unsupported order type",
-                    "custom trade amount variant is not supported by this policy",
+                    "custom trade amount variant is not supported",
                 )));
             }
         };
@@ -359,7 +374,7 @@ where
         if requested_notional > self.max_abs_notional {
             // Business validation failures should become explicit rejects.
             return Err(Rejects::from(Reject::new(
-                <Self as PreTradePolicy<O, R>>::name(self),
+                self.name(),
                 RejectScope::Order,
                 RejectCode::RiskLimitExceeded,
                 "strategy cap exceeded",
@@ -372,7 +387,7 @@ where
         Ok(())
     }
 
-    fn apply_execution_report(&self, _report: &R) -> bool {
+    fn apply_execution_report(&self, _report: &ExecutionReport) -> bool {
         false
     }
 }
@@ -404,6 +419,7 @@ package main
 import (
  "fmt"
 
+ "go.openpit.dev/openpit/accountadjustment"
  "go.openpit.dev/openpit/model"
  "go.openpit.dev/openpit/param"
  "go.openpit.dev/openpit/pretrade"
@@ -418,7 +434,16 @@ type ReserveThenValidatePolicy struct {
 
 func (p *ReserveThenValidatePolicy) Close() {}
 
-func (p *ReserveThenValidatePolicy) Name() string { return "ReserveThenValidatePolicy" }
+func (p *ReserveThenValidatePolicy) Name() string {
+ return "ReserveThenValidatePolicy"
+}
+
+func (p *ReserveThenValidatePolicy) CheckPreTradeStart(
+ pretrade.Context,
+ model.Order,
+) []reject.Reject {
+ return nil
+}
 
 func (p *ReserveThenValidatePolicy) PerformPreTradeCheck(
  _ pretrade.Context,
@@ -456,8 +481,19 @@ func (p *ReserveThenValidatePolicy) PerformPreTradeCheck(
  return nil
 }
 
-func (p *ReserveThenValidatePolicy) ApplyExecutionReport(model.ExecutionReport) bool {
+func (p *ReserveThenValidatePolicy) ApplyExecutionReport(
+ model.ExecutionReport,
+) bool {
  return false
+}
+
+func (p *ReserveThenValidatePolicy) ApplyAccountAdjustment(
+ accountadjustment.Context,
+ param.AccountID,
+ model.AccountAdjustment,
+ tx.Mutations,
+) []reject.Reject {
+ return nil
 }
 ```
 
@@ -472,8 +508,7 @@ import typing
 import openpit
 
 
-class ReserveThenValidatePolicy(openpit.pretrade.PreTradePolicy):
-    @typing.override
+class ReserveThenValidatePolicy(openpit.pretrade.Policy):
     def __init__(self) -> None:
         self._reserved = openpit.param.Volume(0.0)
         self._limit = openpit.param.Volume(50.0)
@@ -486,7 +521,7 @@ class ReserveThenValidatePolicy(openpit.pretrade.PreTradePolicy):
     @typing.override
     def perform_pre_trade_check(
         self,
-        ctx: openpit.pretrade.PreTradeContext,
+        ctx: openpit.pretrade.Context,
         order: openpit.Order,
     ) -> openpit.pretrade.PolicyDecision:
         assert order.operation is not None
@@ -583,10 +618,11 @@ where
     }
 }
 
-impl<O, R, StorageLockingPolicyFactory> PreTradePolicy<O, R>
+impl<Order, ExecutionReport, StorageLockingPolicyFactory>
+    PreTradePolicy<Order, ExecutionReport>
     for ReserveThenValidatePolicy<StorageLockingPolicyFactory>
 where
-    O: HasAccountId,
+    Order: HasAccountId,
     StorageLockingPolicyFactory: LockingPolicyFactory
         + CreateStorageFor<AccountId>,
     StorageLockingPolicyFactory::Policy: 'static,
@@ -598,12 +634,12 @@ where
     fn perform_pre_trade_check(
         &self,
         _ctx: &PreTradeContext,
-        order: &O,
+        order: &Order,
         mutations: &mut Mutations,
     ) -> Result<(), Rejects> {
         let account_id = order.account_id().map_err(|error| {
             Rejects::from(Reject::new(
-                <Self as PreTradePolicy<O, R>>::name(self),
+                self.name(),
                 RejectScope::Order,
                 RejectCode::MissingRequiredField,
                 "missing account id",
@@ -645,7 +681,7 @@ where
             // Return the reject after the rollback mutation is registered.
             // The engine will restore the previous state automatically.
             return Err(Rejects::from(Reject::new(
-                <Self as PreTradePolicy<O, R>>::name(self),
+                self.name(),
                 RejectScope::Order,
                 RejectCode::RiskLimitExceeded,
                 "temporary reservation exceeds limit",
@@ -655,7 +691,7 @@ where
         Ok(())
     }
 
-    fn apply_execution_report(&self, _report: &R) -> bool {
+    fn apply_execution_report(&self, _report: &ExecutionReport) -> bool {
         false
     }
 }
@@ -673,9 +709,9 @@ order and report types:
 - Embed `model.Order` into a custom struct to add project-specific fields.
 - Embed `model.ExecutionReport` into a custom struct to add project-specific
   fields.
-- Implement `pretrade.ClientCheckPreTradeStartPolicy[Order, Report]` or
-  `pretrade.ClientPreTradePolicy[Order, Report]` — callbacks receive the typed
-  project struct, not the generic `model.Order`.
+- Implement `pretrade.ClientPreTradePolicy[Order, Report]` — all four callbacks
+  receive the typed project struct, not the generic `model.Order`; account
+  adjustment uses `model.AccountAdjustment` regardless of client type.
 - Build the engine with `NewClientPreTradeEngineBuilder[Order, Report]()`, which
   returns a `*ClientEngine[Order, Report, ...]`. The client engine wraps each
   submitted value in a cgo handle and routes it to the typed policy callbacks.
@@ -691,9 +727,12 @@ import (
  "log"
 
  "go.openpit.dev/openpit"
+ "go.openpit.dev/openpit/accountadjustment"
  "go.openpit.dev/openpit/model"
+ "go.openpit.dev/openpit/param"
  "go.openpit.dev/openpit/pretrade"
  "go.openpit.dev/openpit/reject"
+ "go.openpit.dev/openpit/tx"
 )
 
 // StrategyOrder carries project-specific metadata alongside the standard order.
@@ -702,7 +741,8 @@ type StrategyOrder struct {
  StrategyTag string
 }
 
-// StrategyReport carries project-specific metadata alongside the standard report.
+// StrategyReport carries project-specific metadata alongside
+// the standard report.
 type StrategyReport struct {
  model.ExecutionReport
  VenueExecID string
@@ -731,17 +771,34 @@ func (p *StrategyTagPolicy) CheckPreTradeStart(
  return nil
 }
 
+func (p *StrategyTagPolicy) PerformPreTradeCheck(
+ pretrade.Context,
+ StrategyOrder,
+ tx.Mutations,
+) []reject.Reject {
+ return nil
+}
+
 func (p *StrategyTagPolicy) ApplyExecutionReport(StrategyReport) bool {
  return false
 }
 
+func (p *StrategyTagPolicy) ApplyAccountAdjustment(
+ accountadjustment.Context,
+ param.AccountID,
+ model.AccountAdjustment,
+ tx.Mutations,
+) []reject.Reject {
+ return nil
+}
+
 func main() {
- builder, err := openpit.NewClientPreTradeEngineBuilder[StrategyOrder, StrategyReport]()
- if err != nil {
-  log.Fatal(err)
- }
- builder.CheckPreTradeStartPolicy(&StrategyTagPolicy{})
- engine, err := builder.Build()
+ engine, err := openpit.NewClientPreTradeEngineBuilder[
+  StrategyOrder, StrategyReport,
+ ]().
+  FullSync().
+  PreTrade(&StrategyTagPolicy{}).
+  Build()
  if err != nil {
   log.Fatal(err)
  }
@@ -813,18 +870,18 @@ class StrategyReport(openpit.ExecutionReport):
         venue_exec_id: str,
     ) -> None:
         super().__init__(operation=operation, financial_impact=financial_impact)
-        # Project-specific metadata carried alongside the standard report fields.
+        # Project-specific metadata alongside the standard report fields.
         self.venue_exec_id = venue_exec_id
 
 
-class StrategyTagPolicy(openpit.pretrade.CheckPreTradeStartPolicy):
+class StrategyTagPolicy(openpit.pretrade.Policy):
     @property
     def name(self) -> str:
         return "StrategyTagPolicy"
 
     def check_pre_trade_start(
         self,
-        ctx: openpit.pretrade.PreTradeContext,
+        ctx: openpit.pretrade.Context,
         order: openpit.Order,
     ) -> typing.Iterable[openpit.pretrade.PolicyReject]:
         # The original subclass instance reaches the callback unchanged.
@@ -835,21 +892,20 @@ class StrategyTagPolicy(openpit.pretrade.CheckPreTradeStartPolicy):
                     code=openpit.pretrade.RejectCode.COMPLIANCE_RESTRICTION,
                     reason="strategy blocked",
                     details=(
-                        f"strategy tag {strategy_order.strategy_tag!r} is not allowed"
+                        "strategy tag "
+                        f"{strategy_order.strategy_tag!r}"
+                        " is not allowed"
                     ),
                     scope=openpit.pretrade.RejectScope.ORDER,
                 )
             ]
         return []
 
-    def apply_execution_report(self, report: openpit.ExecutionReport) -> bool:
-        _ = report
-        return False
-
 
 engine = (
     openpit.Engine.builder()
-    .check_pre_trade_start_policy(policy=StrategyTagPolicy())
+    .no_sync()
+    .pre_trade(StrategyTagPolicy())
     .build()
 )
 

@@ -64,9 +64,9 @@ Method names per language:
 
 <details><summary>Rust</summary>
 
-- `Engine::builder().with_full_sync()`
-- `Engine::builder().with_local_sync()`
-- `Engine::builder().with_account_sync()`
+- `Engine::builder().full_sync()`
+- `Engine::builder().no_sync()`
+- `Engine::builder().account_sync()`
 
 The choice depends on the embedding; the SDK does not impose a default.
 
@@ -74,31 +74,31 @@ The choice depends on the embedding; the SDK does not impose a default.
 
 <details><summary>Python</summary>
 
-- `openpit.Engine.builder().with_full_sync()`
-- `openpit.Engine.builder().with_local_sync()`
-- `openpit.Engine.builder().with_account_sync()`
+- `openpit.Engine.builder().full_sync()`
+- `openpit.Engine.builder().no_sync()`
+- `openpit.Engine.builder().account_sync()`
 
-Prefer `with_local_sync()` when you do not explicitly work with multiple threads
+Prefer `no_sync()` when you do not explicitly work with multiple threads
 yourself - it has zero synchronization overhead and is the right default for
 embeddings that drive the engine from a single thread (synchronous code or one
-asyncio loop). Use `with_full_sync()` only when you actually share the engine
-across threads concurrently. Use `with_account_sync()` for sharded sequential
+asyncio loop). Use `full_sync()` only when you actually share the engine
+across threads concurrently. Use `account_sync()` for sharded sequential
 workloads where each account is pinned to one processing chain.
 
 </details>
 
 <details><summary>Go</summary>
 
-- `openpit.NewEngineBuilder().WithFullSync()`
-- `openpit.NewEngineBuilder().WithLocalSync()`
-- `openpit.NewEngineBuilder().WithAccountSync()`
+- `openpit.NewEngineBuilder().FullSync()`
+- `openpit.NewEngineBuilder().NoSync()`
+- `openpit.NewEngineBuilder().AccountSync()`
 
-If you are unsure, start with `WithFullSync()`: goroutines migrate between OS
+If you are unsure, start with `FullSync()`: goroutines migrate between OS
 threads at any await point, so even a single goroutine calling the engine
 sequentially can wake up on a different OS thread than the one it suspended on.
-`WithFullSync()` is the safe default.
+`FullSync()` is the safe default.
 
-`WithAccountSync()` only requires that calls for the same account are never
+`AccountSync()` only requires that calls for the same account are never
 concurrent - it does not require a fixed OS thread. The standard Go pattern is
 a sharded worker pool: hash the account ID to one of N channels; one goroutine
 drains each channel, so the same account always lands on the same worker.
@@ -173,8 +173,8 @@ use openpit::pretrade::policies::OrderValidationPolicy;
 use openpit::{Engine, OrderOperation};
 
 let engine = Engine::<OrderOperation>::builder()
-    .with_local_sync()
-    .check_pre_trade_start_policy(OrderValidationPolicy::new())
+    .no_sync()
+    .pre_trade(OrderValidationPolicy::new())
     .build()?;
 ```
 
@@ -188,7 +188,7 @@ import openpit.pretrade.policies
 
 engine = (
     openpit.Engine.builder()
-    .with_local_sync()
+    .no_sync()
     .builtin(
         openpit.pretrade.policies.build_order_validation(),
     )
@@ -202,7 +202,7 @@ engine = (
 
 ```go
 engine, err := openpit.NewEngineBuilder().
-	WithLocalSync().
+	NoSync().
 	Builtin(
 		policies.BuildOrderValidation(),
 	).
@@ -265,9 +265,12 @@ use openpit::pretrade::policies::{
     RateLimitBrokerBarrier,
     RateLimitPolicy,
 };
-use openpit::{Engine, OrderOperation, WithExecutionReportOperation, WithFinancialImpact};
+use openpit::{
+    Engine, OrderOperation, WithExecutionReportOperation, WithFinancialImpact,
+};
 
-let builder = Engine::<OrderOperation, WithExecutionReportOperation<WithFinancialImpact<()>>>::builder().with_local_sync();
+type Report = WithExecutionReportOperation<WithFinancialImpact<()>>;
+let builder = Engine::<OrderOperation, Report>::builder().no_sync();
 let policy = RateLimitPolicy::new(
     Some(RateLimitBrokerBarrier {
         limit: RateLimit {
@@ -280,7 +283,7 @@ let policy = RateLimitPolicy::new(
     [],  // account+asset barriers
     builder.storage_builder(),
 )?;
-let engine = builder.check_pre_trade_start_policy(policy).build()?;
+let engine = builder.pre_trade(policy).build()?;
 ```
 
 </details>
@@ -294,7 +297,7 @@ import openpit.pretrade.policies
 
 engine = (
     openpit.Engine.builder()
-    .with_local_sync()
+    .no_sync()
     .builtin(
         openpit.pretrade.policies.build_rate_limit()
         .broker_barrier(
@@ -316,7 +319,7 @@ engine = (
 
 ```go
 engine, err := openpit.NewEngineBuilder().
-	WithLocalSync().
+	NoSync().
 	Builtin(
 		policies.BuildRateLimit().
 			BrokerBarrier(
@@ -414,8 +417,8 @@ let policy = OrderSizeLimitPolicy::new(
 )?;
 
 let engine = Engine::<OrderOperation>::builder()
-    .with_local_sync()
-    .check_pre_trade_start_policy(policy)
+    .no_sync()
+    .pre_trade(policy)
     .build()?;
 ```
 
@@ -429,7 +432,7 @@ import openpit.pretrade.policies
 
 engine = (
     openpit.Engine.builder()
-    .with_local_sync()
+    .no_sync()
     .builtin(
         openpit.pretrade.policies.build_order_size_limit()
         .asset_barriers(
@@ -464,7 +467,7 @@ maxQty, err := param.NewQuantityFromString("100")
 maxNotional, err := param.NewVolumeFromString("50000")
 
 engine, err := openpit.NewEngineBuilder().
-	WithLocalSync().
+	NoSync().
 	Builtin(
 		policies.BuildOrderSizeLimit().
 			AssetBarriers(
@@ -559,9 +562,12 @@ use openpit::pretrade::policies::{
     PnlBoundsBrokerBarrier,
     PnlBoundsKillSwitchPolicy,
 };
-use openpit::{Engine, OrderOperation, WithExecutionReportOperation, WithFinancialImpact};
+use openpit::{
+    Engine, OrderOperation, WithExecutionReportOperation, WithFinancialImpact,
+};
 
-let builder = Engine::<OrderOperation, WithExecutionReportOperation<WithFinancialImpact<()>>>::builder().with_local_sync();
+type Report = WithExecutionReportOperation<WithFinancialImpact<()>>;
+let builder = Engine::<OrderOperation, Report>::builder().no_sync();
 let policy = PnlBoundsKillSwitchPolicy::new(
     [PnlBoundsBrokerBarrier {
         settlement_asset: Asset::new("USD")?,
@@ -571,7 +577,7 @@ let policy = PnlBoundsKillSwitchPolicy::new(
     [],
     builder.storage_builder(),
 )?;
-let engine = builder.check_pre_trade_start_policy(policy).build()?;
+let engine = builder.pre_trade(policy).build()?;
 ```
 
 </details>
@@ -584,7 +590,7 @@ import openpit.pretrade.policies
 
 engine = (
     openpit.Engine.builder()
-    .with_local_sync()
+    .no_sync()
     .builtin(
         openpit.pretrade.policies.build_pnl_bounds_killswitch()
         .broker_barriers(
@@ -609,7 +615,7 @@ lowerBound, err := param.NewPnlFromString("-1000")
 upperBound, err := param.NewPnlFromString("500")
 
 engine, err := openpit.NewEngineBuilder().
-	WithLocalSync().
+	NoSync().
 	Builtin(
 		policies.BuildPnlBoundsKillswitch().
 			BrokerBarriers(

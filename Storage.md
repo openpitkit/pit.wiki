@@ -194,7 +194,7 @@ an explicit owner type or borrow `&Storage<...>`.
 ```rust
 use openpit::Engine;
 
-let builder = Engine::<(), ()>::builder().with_full_sync();
+let builder = Engine::<(), ()>::builder().full_sync();
 let counters = builder.storage_builder().create::<&'static str, u64>();
 
 counters.with_mut("ticks", || 0, |value, _is_new| {

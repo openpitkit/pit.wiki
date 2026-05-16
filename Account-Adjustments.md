@@ -1,4 +1,4 @@
-<!-- markdownlint-disable MD033 -->
+<!-- markdownlint-disable MD013 MD033 -->
 # Account Adjustments
 
 `Account adjustment` models non-trade operations (NTO): direct state corrections
@@ -132,7 +132,10 @@ adjustments = [
 
 # The engine validates the whole batch atomically.
 engine = openpit.Engine.builder().build()
-result = engine.apply_account_adjustment(account_id=account_id, adjustments=adjustments)
+result = engine.apply_account_adjustment(
+    account_id=account_id,
+    adjustments=adjustments,
+)
 assert result.ok
 ```
 
@@ -240,15 +243,40 @@ type CumulativeLimitPolicy struct {
   totals        map[string]param.Volume
 }
 
+func (v *CumulativeLimitPolicy) Close() {}
+
 func (v *CumulativeLimitPolicy) Name() string { return "CumulativeLimitPolicy" }
 
+func (v *CumulativeLimitPolicy) CheckPreTradeStart(
+  pretrade.Context,
+  model.Order,
+) []reject.Reject {
+  return nil
+}
+
+func (v *CumulativeLimitPolicy) PerformPreTradeCheck(
+  pretrade.Context,
+  model.Order,
+  tx.Mutations,
+) []reject.Reject {
+  return nil
+}
+
+func (v *CumulativeLimitPolicy) ApplyExecutionReport(
+  model.ExecutionReport,
+) bool {
+  return false
+}
+
 func (v *CumulativeLimitPolicy) ApplyAccountAdjustment(
+  _ accountadjustment.Context,
   accountID param.AccountID,
-  adjustment openpit.AccountAdjustment,
-) (*pretrade.Reject, func(), func()) {
+  adjustment model.AccountAdjustment,
+  mutations tx.Mutations,
+) []reject.Reject {
   _ = accountID
   _ = adjustment
-  return nil, func() {}, func() {}
+  return nil
 }
 ```
 
@@ -258,7 +286,7 @@ Python:
 import openpit
 
 
-class CumulativeLimitPolicy(openpit.AccountAdjustmentPolicy):
+class CumulativeLimitPolicy(openpit.pretrade.Policy):
     """Tracks cumulative totals per asset, rejects batch on limit breach."""
 
     def __init__(self, max_cumulative: openpit.param.Volume) -> None:
@@ -275,7 +303,7 @@ class CumulativeLimitPolicy(openpit.AccountAdjustmentPolicy):
         account_id: openpit.param.AccountId,
         adjustment: openpit.AccountAdjustment,
     ) -> (
-        openpit.pretrade.PolicyReject
+        list[openpit.pretrade.PolicyReject]
         | tuple[openpit.Mutation, ...]
         | None
     ):
@@ -289,12 +317,14 @@ class CumulativeLimitPolicy(openpit.AccountAdjustmentPolicy):
 
         # Reject if limit breached.
         if new_total > self._max:
-            return openpit.pretrade.PolicyReject(
-                code=openpit.pretrade.RejectCode.RISK_LIMIT_EXCEEDED,
-                reason="cumulative limit exceeded",
-                details=f"{asset_id}: {new_total} > {self._max}",
-                scope=openpit.pretrade.RejectScope.ACCOUNT,
-            )
+            return [
+                openpit.pretrade.PolicyReject(
+                    code=openpit.pretrade.RejectCode.RISK_LIMIT_EXCEEDED,
+                    reason="cumulative limit exceeded",
+                    details=f"{asset_id}: {new_total} > {self._max}",
+                    scope=openpit.pretrade.RejectScope.ACCOUNT,
+                )
+            ]
 
         # Apply immediately so later adjustments in the same batch
         # see the updated total.
@@ -304,10 +334,13 @@ class CumulativeLimitPolicy(openpit.AccountAdjustmentPolicy):
         # because no external system sees intermediate batch state.
         prev_value = prev
         asset_key = asset_id
+        def _rollback() -> None:
+            self._totals[asset_key] = prev_value
+
         return (
             openpit.Mutation(
-                commit=lambda: None,  # Commit is empty: state was applied eagerly.
-                rollback=lambda: self._totals.__setitem__(asset_key, prev_value),
+                commit=lambda: None,  # state was applied eagerly
+                rollback=_rollback,
             ),
         )
 ```
@@ -322,9 +355,8 @@ use openpit::pretrade::{Reject, RejectCode, RejectScope, Rejects};
 use openpit::storage::{
     CreateStorageFor, LockingPolicyFactory, Storage, StorageBuilder,
 };
-use openpit::{
-    AccountAdjustmentContext, AccountAdjustmentPolicy, Mutation, Mutations,
-};
+use openpit::pretrade::PreTradePolicy;
+use openpit::{AccountAdjustmentContext, Mutation, Mutations};
 
 struct BalanceLimitPolicy<StorageLockingPolicyFactory>
 where
@@ -363,10 +395,11 @@ trait HasAssetDelta {
     fn delta(&self) -> Volume;
 }
 
-impl<A, StorageLockingPolicyFactory> AccountAdjustmentPolicy<A>
+impl<Order, ExecutionReport, AccountAdjustment, StorageLockingPolicyFactory>
+    PreTradePolicy<Order, ExecutionReport, AccountAdjustment>
     for BalanceLimitPolicy<StorageLockingPolicyFactory>
 where
-    A: HasAssetDelta,
+    AccountAdjustment: HasAssetDelta,
     StorageLockingPolicyFactory: LockingPolicyFactory
         + CreateStorageFor<String>,
     StorageLockingPolicyFactory::Policy: 'static,
@@ -379,7 +412,7 @@ where
         &self,
         _ctx: &AccountAdjustmentContext,
         _account_id: AccountId,
-        adjustment: &A,
+        adjustment: &AccountAdjustment,
         mutations: &mut Mutations,
     ) -> Result<(), Rejects> {
         // Use the asset as the aggregation key for the cumulative limit.
@@ -393,7 +426,7 @@ where
 
         let new_total = prev_total.checked_add(delta).map_err(|error| {
             Rejects::from(Reject::new(
-                <Self as AccountAdjustmentPolicy<A>>::name(self),
+                self.name(),
                 RejectScope::Account,
                 RejectCode::RiskLimitExceeded,
                 "invalid adjustment total",
@@ -403,7 +436,7 @@ where
 
         if new_total > self.max_total {
             return Err(Rejects::from(Reject::new(
-                <Self as AccountAdjustmentPolicy<A>>::name(self),
+                self.name(),
                 RejectScope::Account,
                 RejectCode::RiskLimitExceeded,
                 "cumulative adjustment exceeds limit",

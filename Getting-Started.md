@@ -80,7 +80,7 @@ func main() {
 
  // 1. Build the engine (one time at the platform initialization).
  engine, err := openpit.NewEngineBuilder().
-  WithFullSync().
+  FullSync().
   Builtin(policies.BuildOrderValidation()).
   Builtin(
    policies.BuildPnlBoundsKillswitch().
@@ -149,7 +149,10 @@ func main() {
  }
  if rejects != nil {
   for _, r := range rejects {
-   fmt.Printf("rejected by %s [%d]: %s (%s)\n", r.Policy, r.Code, r.Reason, r.Details)
+   fmt.Printf(
+    "rejected by %s [%d]: %s (%s)\n",
+    r.Policy, r.Code, r.Reason, r.Details,
+   )
   }
   return
  }
@@ -167,7 +170,10 @@ func main() {
  }
  if rejects != nil {
   for _, r := range rejects {
-   fmt.Printf("rejected by %s [%d]: %s (%s)\n", r.Policy, r.Code, r.Reason, r.Details)
+   fmt.Printf(
+    "rejected by %s [%d]: %s (%s)\n",
+    r.Policy, r.Code, r.Reason, r.Details,
+   )
   }
   return
  }
@@ -222,7 +228,7 @@ import openpit.pretrade.policies
 # 1. Build the engine (one time at the platform initialization).
 engine = (
     openpit.Engine.builder()
-    .with_local_sync()
+    .no_sync()
     .builtin(openpit.pretrade.policies.build_order_validation())
     .builtin(
         openpit.pretrade.policies.build_pnl_bounds_killswitch()
@@ -358,7 +364,8 @@ use openpit::param::{
     AccountId, Asset, Fee, Pnl, Price, Quantity, Side, TradeAmount, Volume,
 };
 use openpit::pretrade::policies::{
-    OrderSizeAssetBarrier, OrderSizeBrokerBarrier, OrderSizeLimit, OrderSizeLimitPolicy,
+    OrderSizeAssetBarrier, OrderSizeBrokerBarrier,
+    OrderSizeLimit, OrderSizeLimitPolicy,
     OrderValidationPolicy,
     PnlBoundsBrokerBarrier, PnlBoundsKillSwitchPolicy,
     RateLimit, RateLimitBrokerBarrier, RateLimitPolicy,
@@ -369,7 +376,7 @@ use openpit::{Engine, Instrument};
 let usd = Asset::new("USD")?;
 
 # 1. Build the engine (one time at the platform initialization).
-let builder = Engine::builder().with_local_sync();
+let builder = Engine::builder().no_sync();
 
 let pnl_bounds = PnlBoundsKillSwitchPolicy::new(
     [PnlBoundsBrokerBarrier {
@@ -395,10 +402,10 @@ let rate_limit = RateLimitPolicy::new(
 )?;
 
 let engine = builder
-    .check_pre_trade_start_policy(OrderValidationPolicy::new())
-    .check_pre_trade_start_policy(pnl_bounds)
-    .check_pre_trade_start_policy(rate_limit)
-    .check_pre_trade_start_policy(
+    .pre_trade(OrderValidationPolicy::new())
+    .pre_trade(pnl_bounds)
+    .pre_trade(rate_limit)
+    .pre_trade(
         OrderSizeLimitPolicy::new(
             Some(OrderSizeBrokerBarrier {
                 limit: OrderSizeLimit {

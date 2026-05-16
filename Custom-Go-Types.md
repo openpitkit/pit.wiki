@@ -42,10 +42,11 @@ receive the typed value directly.
 <!-- markdownlint-disable MD013 -->
 | Interface | Typed callbacks |
 | --- | --- |
-| `pretrade.ClientCheckPreTradeStartPolicy[Order, Report]` | `CheckPreTradeStart(Context, Order)`, `ApplyExecutionReport(Report)` |
-| `pretrade.ClientPreTradePolicy[Order, Report]` | `PerformPreTradeCheck(Context, Order, tx.Mutations)`, `ApplyExecutionReport(Report)` |
-| `accountadjustment.ClientPolicy[Adjustment]` | `ApplyAccountAdjustment(Context, param.AccountID, Adjustment, tx.Mutations)` |
+| `pretrade.ClientPreTradePolicy[Order, Report]` | `CheckPreTradeStart(Context, Order)`, `PerformPreTradeCheck(Context, Order, tx.Mutations)`, `ApplyExecutionReport(Report)`, `ApplyAccountAdjustment(accountadjustment.Context, param.AccountID, model.AccountAdjustment, tx.Mutations)` |
 <!-- markdownlint-enable MD013 -->
+
+Account-adjustment uses `model.AccountAdjustment` regardless of the client type
+ because the adjustment payload is not routed through the client typing system.
 
 ### Engine builders
 
@@ -86,10 +87,6 @@ type StrategyTagPolicy struct{}
 func (StrategyTagPolicy) Close() {}
 func (StrategyTagPolicy) Name() string { return "StrategyTagPolicy" }
 
-func (StrategyTagPolicy) ApplyExecutionReport(StrategyReport) bool {
-    return false
-}
-
 func (p StrategyTagPolicy) CheckPreTradeStart(
     _ pretrade.Context,
     order StrategyOrder,
@@ -105,17 +102,36 @@ func (p StrategyTagPolicy) CheckPreTradeStart(
     }
     return nil
 }
+
+func (StrategyTagPolicy) PerformPreTradeCheck(
+    pretrade.Context,
+    StrategyOrder,
+    tx.Mutations,
+) []reject.Reject {
+    return nil
+}
+
+func (StrategyTagPolicy) ApplyExecutionReport(StrategyReport) bool {
+    return false
+}
+
+func (StrategyTagPolicy) ApplyAccountAdjustment(
+    accountadjustment.Context,
+    param.AccountID,
+    model.AccountAdjustment,
+    tx.Mutations,
+) []reject.Reject {
+    return nil
+}
 ```
 
 ### Step 3 — build and use the engine
 
 ```go
-builder, err := NewClientPreTradeEngineBuilder[StrategyOrder, StrategyReport]()
-if err != nil {
-    return err
-}
-builder.CheckPreTradeStartPolicy(&StrategyTagPolicy{})
-engine, err := builder.Build()
+engine, err := NewClientPreTradeEngineBuilder[StrategyOrder, StrategyReport]().
+    FullSync().
+    PreTrade(&StrategyTagPolicy{}).
+    Build()
 if err != nil {
     return err
 }
@@ -169,11 +185,10 @@ Use this only when the submission path is fully controlled by the caller.
 ## Threading Addendum
 
 Custom Go types follow the OpenPit threading contract: concurrent calls on the same
-engine handle are safe under `WithFullSync()` and forbidden under
-`WithLocalSync()` or `WithAccountSync()`. If your custom type holds state shared
-across SDK calls (e.g. atomics or a mutex-protected struct), align that state's
-thread-safety with the sync mode you pick on the engine builder. See
-[Threading Contract](Threading-Contract).
+engine handle are safe under `FullSync()` and forbidden under `NoSync()` or
+`AccountSync()`. If your custom type holds state shared across SDK calls (e.g.
+atomics or a mutex-protected struct), align that state's thread-safety with the
+sync mode you pick on the engine builder. See [Threading Contract](Threading-Contract).
 
 Payload handles (`cgo.Handle`) are always released within the same logical call
 that created them.  No cross-goroutine ownership of payload handles occurs, and
