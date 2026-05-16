@@ -1,6 +1,6 @@
-# Pit
+# OpenPit
 
-Pit is an embeddable pre-trade risk toolkit for trading systems.
+OpenPit is an embeddable pre-trade risk toolkit for trading systems.
 
 It evaluates orders before they leave the host application, lets the caller
 commit or roll back reserved state explicitly, and accepts post-trade feedback
@@ -8,7 +8,7 @@ so cumulative controls can update themselves from realized outcomes.
 
 ## Versioning Policy (Pre‑1.0)
 
-Until Pit reaches a stable `1.0` release, the project follows a relaxed
+Until OpenPit reaches a stable `1.0` release, the project follows a relaxed
 interpretation of Semantic Versioning.
 
 During this phase:
@@ -38,7 +38,7 @@ evolution during the pre‑stable phase.
 4. If the main stage passes, `finalize reservation`.
 5. Feed realized outcomes back through `execution report`.
 
-## What Pit Does Not Own
+## What OpenPit Does Not Own
 
 - Order routing and venue connectivity
 - Persistence of balances, positions, or reservations

@@ -1,7 +1,7 @@
 <!-- markdownlint-disable MD033 -->
 # Getting Started
 
-Pit has full public SDKs today:
+OpenPit has full public SDKs today:
 
 - Go [module `go.openpit.dev/openpit`](https://go.openpit.dev/openpit)
 - Python [package `openpit`](https://pypi.org/project/openpit/)
@@ -705,9 +705,9 @@ if result.kill_switch_triggered {
 
 ## Operational Notes
 
-- Pit is in-memory. Persistence belongs to the host system.
-- Pit does not route orders or talk to venues.
-- Pit does not calculate realized P&L from raw fills for you. The caller sends
+- OpenPit is in-memory. Persistence belongs to the host system.
+- OpenPit does not route orders or talk to venues.
+- OpenPit does not calculate realized P&L from raw fills for you. The caller sends
   realized outcomes through execution reports.
 - A shared engine instance behaves according to the chosen sync mode: with full
   sync, the engine handle is safe for concurrent invocation from multiple

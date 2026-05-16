@@ -1,7 +1,7 @@
 <!-- markdownlint-disable MD033 MD013 -->
 # Domain Types
 
-Pit uses domain-specific value types so that quantities, prices, fees, P&L,
+OpenPit uses domain-specific value types so that quantities, prices, fees, P&L,
 cash flow, and identifiers are not mixed accidentally.
 
 ## Public Types

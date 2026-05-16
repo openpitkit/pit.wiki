@@ -1,7 +1,7 @@
 <!-- markdownlint-disable MD013 -->
 # Reject Codes
 
-Pit uses stable reject codes for standard business reject conditions.
+OpenPit uses stable reject codes for standard business reject conditions.
 
 Each code names a class of failure. The `reason` and `details` fields provide
 the human-readable context for the specific case.

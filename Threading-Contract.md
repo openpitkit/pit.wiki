@@ -1,6 +1,6 @@
 # Threading Contract
 
-This page is the canonical threading contract for Pit SDK handles across
+This page is the canonical threading contract for OpenPit SDK handles across
 language bindings.
 
 The SDK never spawns OS threads. Every public method executes on the OS thread

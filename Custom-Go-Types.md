@@ -168,7 +168,7 @@ Use this only when the submission path is fully controlled by the caller.
 
 ## Threading Addendum
 
-Custom Go types follow the Pit threading contract: concurrent calls on the same
+Custom Go types follow the OpenPit threading contract: concurrent calls on the same
 engine handle are safe under `WithFullSync()` and forbidden under
 `WithLocalSync()` or `WithAccountSync()`. If your custom type holds state shared
 across SDK calls (e.g. atomics or a mutex-protected struct), align that state's

@@ -1,6 +1,6 @@
 # Custom Rust Types
 
-Pit's Rust SDK can work with caller-defined order and execution-report types.
+OpenPit's Rust SDK can work with caller-defined order and execution-report types.
 Policies depend on capability traits such as `HasInstrument`, `HasTradeAmount`,
 `HasOrderPrice`, `HasPnl`, and `HasFee`, so any type that provides the required
 traits can be used with `Engine<O, R>`.
@@ -10,9 +10,9 @@ This page documents the two supported authoring styles for custom Rust types:
 - manual `Has*` implementations,
 - derive-based wrapper composition through `RequestFields`.
 
-## Why Pit Uses Capability Traits Instead of One Giant Record
+## Why OpenPit Uses Capability Traits Instead of One Giant Record
 
-Pit targets latency-sensitive and resource-conscious systems. The SDK is meant
+OpenPit targets latency-sensitive and resource-conscious systems. The SDK is meant
 to fit into highly optimized trading code, not force every integration through
 one giant order or report structure with every possible field.
 

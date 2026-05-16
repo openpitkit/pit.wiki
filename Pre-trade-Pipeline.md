@@ -1,7 +1,7 @@
 <!-- markdownlint-disable MD033 -->
 # Pre-trade Pipeline
 
-Pit models pre-trade admission as two explicit stages plus a post-trade update
+OpenPit models pre-trade admission as two explicit stages plus a post-trade update
 step.
 
 This page uses the conceptual step names `start stage`, `execute request`,

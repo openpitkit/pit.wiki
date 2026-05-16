@@ -1,7 +1,7 @@
 <!-- markdownlint-disable MD013 MD033 -->
 # Policy API
 
-Pit exposes custom policy hooks for two stages:
+OpenPit exposes custom policy hooks for two stages:
 
 - `Start stage`: cheap checks that must run for every request
 - `Main stage`: deeper checks that can emit one or more rejects and register

@@ -1,7 +1,7 @@
 <!-- markdownlint-disable MD033 -->
 # Storage
 
-Pit policies often need internal state — accumulated P&L, rate-limit
+OpenPit policies often need internal state — accumulated P&L, rate-limit
 timestamps, reserved margin, position counters. The `Storage` abstraction
 lets that state work transparently in any synchronization environment the
 SDK supports, with zero overhead when none is needed and full
@@ -12,7 +12,7 @@ policies, and how to consume it from each SDK.
 
 ## Why a dedicated abstraction
 
-Pit supports embeddings where policy state stays on one thread, moves between
+OpenPit supports embeddings where policy state stays on one thread, moves between
 threads sequentially, or is accessed concurrently. A custom policy storing
 state in a plain map handles only the single-thread case; the moment calls
 cross threads - even sequentially - the policy needs a mechanism that

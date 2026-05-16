@@ -1,7 +1,7 @@
 <!-- markdownlint-disable MD010 MD033 -->
 # Policies
 
-Pit exposes two policy stages:
+OpenPit exposes two policy stages:
 
 - `Start stage`: cheap checks that must see every request and do not need
   rollback support

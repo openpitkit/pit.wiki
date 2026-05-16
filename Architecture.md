@@ -1,6 +1,6 @@
 # Architecture
 
-This page describes the current public architecture of Pit.
+This page describes the current public architecture of OpenPit.
 
 ## Design Goals
 
@@ -59,7 +59,7 @@ Current engine behavior:
 
 ## Order, Execution Report and Account Adjustment Contracts
 
-Pit currently exposes public integration models for orders, execution reports,
+OpenPit currently exposes public integration models for orders, execution reports,
 and non-trading account adjustments:
 
 - Rust can evaluate caller-defined order and execution-report types directly
@@ -79,7 +79,7 @@ wrapper composition is documented in [Custom Rust Types](Custom-Rust-Types).
 
 ## Two-Stage Pipeline
 
-Pit separates early admission checks from main-stage checks that may reserve
+OpenPit separates early admission checks from main-stage checks that may reserve
 state.
 
 ```text
@@ -142,7 +142,7 @@ Current public mutation kinds are:
 
 ## Current Boundaries
 
-Pit is intentionally narrow in scope:
+OpenPit is intentionally narrow in scope:
 
 - It is a pre-trade engine, not an OMS or EMS.
 - It does not provide persistence or external data sources.
