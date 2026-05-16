@@ -22,6 +22,11 @@ Consumers of the library should take this into account when declaring
 dependencies and consider using version constraints that tolerate API
 evolution during the pre‑stable phase.
 
+## Examples
+
+[Runnable examples](examples/) end-to-end scenarios you can copy into your own
+application.
+
 ## Current SDKs
 
 - Project website [openpit.dev](https://openpit.dev/)
