@@ -1,8 +1,8 @@
 <!-- markdownlint-disable MD033 MD013 -->
 # Domain Types
 
-OpenPit uses domain-specific value types so that quantities, prices, fees, P&L,
-cash flow, and identifiers are not mixed accidentally.
+OpenPit uses domain-specific value types so that quantities, prices, fees,
+P&L, cash flow, and identifiers cannot be mixed accidentally.
 
 ## Public Types
 
@@ -28,14 +28,13 @@ cash flow, and identifiers are not mixed accidentally.
 
 ## Account Identifiers
 
-`AccountId` is designed optimized for speed and costs. Two constructors are
+`AccountId` is optimized for speed and low overhead. Two constructors are
 available:
 
-- `from_u64`: zero cost, zero collision risk; preferred whenever the broker or
-  venue assigns numeric account IDs.
+- `from_u64`: zero cost, zero collision risk. Preferred whenever the broker
+  or venue assigns numeric account IDs.
 - `from_str`: hashes the string with FNV-1a 64-bit; collisions are
-  theoretically possible. Collision probability for `n` distinct account
-  strings:
+  theoretically possible. Probability for `n` distinct account strings:
 
   | Accounts  | P(at least one collision) |
   | --------- | ------------------------- |
@@ -47,12 +46,12 @@ available:
   See <http://www.isthe.com/chongo/tech/comp/fnv/> for the algorithm
   specification.
 
-  If collision risk is unacceptable, maintain your own collision-free
-  string→u64 mapping (e.g. a registry or a database sequence) and pass the
+  If collision risk is unacceptable, maintain a collision-free
+  string-to-u64 mapping (registry or database sequence) and pass the
   resulting integer to `from_u64`.
 
-  Empty and whitespace-only strings are rejected; all constructors return an
-  error in that case.
+Empty or whitespace-only strings are rejected; all constructors return an
+error in that case.
 
 ## Sign Conventions
 
@@ -63,29 +62,26 @@ available:
 | `CashFlow` | Inflow | Outflow |
 | `PositionSize` | Long | Short |
 
-`Quantity`, `Volume`, and `Notional` can never be negative.
+`Quantity`, `Volume`, and `Notional` are non-negative.
 
-Orders use a single `trade amount` field with context defined by its type
-where the target technology supports that shape. Otherwise, integrations may
-expose two separate fields/arguments (`quantity` and `volume`) with equivalent
-semantics.
+## Order Trade Amount and Price
 
-- `trade amount` as `Quantity`: run the order by instrument amount
-- `trade amount` as `Volume`: run the order by settlement notional
-- `Price` present: treat it as the worst execution price allowed
-- `Price` absent: treat the order as market-price execution
+Orders carry a single `trade amount` field whose variant defines the meaning:
 
-This means:
+- `trade amount` as `Quantity`: order is sized by instrument amount.
+- `trade amount` as `Volume`: order is sized by settlement notional.
 
-- If a `Price` is provided, the engine must evaluate risk using that price as
-  the worst possible price for the order.
-- It does not matter whether the order is expressed as quantity-based or
-  volume-based `trade_amount` — wherever a price is required for risk
-  evaluation, the provided price must be treated as the worst-case price.
-- If `Price` is not provided, the engine must obtain the current market price to
-  evaluate the risk.
-- If a market price cannot be obtained, the risk check must fail with an error
-  indicating insufficient data to evaluate risk.
+(When the target technology does not support a tagged-union shape, the
+integration exposes two equivalent fields, `quantity` and `volume`.)
+
+`Price` semantics are independent of the trade-amount variant:
+
+- `Price` present: treated as the worst execution price allowed for the order
+  and used as the worst-case input to every risk evaluation that needs a
+  price.
+- `Price` absent: the engine must obtain the current market price for the
+  risk evaluation. If a market price cannot be obtained, the risk check must
+  fail with an error indicating insufficient data.
 
 ## Leverage
 
@@ -112,14 +108,14 @@ Rust behavior:
 
 Python behavior:
 
-- All decimal-based param types behave like ``decimal.Decimal`` with
-  domain-type safety: arithmetic works only between operands of the same type.
-- Constructor accepts ``Decimal``, ``str``, ``int``, or ``float``.
-- The ``.decimal`` property returns the underlying ``decimal.Decimal`` for
+- Decimal-based `param` types behave like `decimal.Decimal` with domain-type
+  safety: arithmetic works only between operands of the same type.
+- Constructors accept `Decimal`, `str`, `int`, or `float`.
+- The `.decimal` property returns the underlying `decimal.Decimal` for
   cross-type computations or standard-library interop.
-- ``str(value)`` produces the canonical decimal string.
-- Invalid inputs raise ``ValueError``.
-- ``ParamKind`` and ``RoundingStrategy`` are exposed as stable string constants.
+- `str(value)` produces the canonical decimal string.
+- Invalid inputs raise `ValueError`.
+- `ParamKind` and `RoundingStrategy` are exposed as stable string constants.
 
 ## Public Constants and Errors
 
@@ -138,8 +134,10 @@ The Python wrappers do not expose the Rust arithmetic error enum directly.
 
 ### Example: Create Validated Values
 
-Go:
+<details>
+<summary>Go</summary>
 
+<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
 ```go
 asset, err := param.NewAsset("AAPL")
 if err != nil {
@@ -155,8 +153,12 @@ assert(price.String() == "185")
 assert(pnl.String() == "-12.5")
 ```
 
-Python:
+</details>
 
+<details>
+<summary>Python</summary>
+
+<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 import openpit
 from decimal import Decimal
@@ -178,8 +180,12 @@ assert quantity.decimal == Decimal("10.5")
 assert isinstance(price.decimal, Decimal)
 ```
 
-Rust:
+</details>
 
+<details>
+<summary>Rust</summary>
+
+<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use openpit::param::{Asset, Pnl, Price, Quantity};
 
@@ -196,10 +202,14 @@ assert_eq!(price.to_string(), "185");
 assert_eq!(pnl.to_string(), "-12.5");
 ```
 
+</details>
+
 ### Example: Work With Directional Types
 
-Go:
+<details>
+<summary>Go</summary>
 
+<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
 ```go
 var side param.Side = param.SideBuy
 var positionSide param.PositionSide = param.PositionSideLong
@@ -208,8 +218,12 @@ assert(side == param.SideBuy)
 assert(positionSide == param.PositionSideLong)
 ```
 
-Python:
+</details>
 
+<details>
+<summary>Python</summary>
+
+<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 import openpit
 
@@ -222,8 +236,12 @@ assert side.sign() == 1
 assert position_side.opposite().value == "short"
 ```
 
-Rust:
+</details>
 
+<details>
+<summary>Rust</summary>
+
+<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use openpit::param::{PositionSide, Side};
 
@@ -233,10 +251,14 @@ assert_eq!(Side::Sell.sign(), -1);
 assert_eq!(PositionSide::Long.opposite(), PositionSide::Short);
 ```
 
+</details>
+
 ### Example: Create Leverage
 
-Go:
+<details>
+<summary>Go</summary>
 
+<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
 ```go
 fromMultiplier, _ := param.NewLeverage("100")
 fromFloat, _ := param.NewLeverage("100.5")
@@ -245,8 +267,12 @@ assert(string(fromMultiplier) == "100.000000000000000000")
 assert(string(fromFloat) == "100.500000000000000000")
 ```
 
-Python:
+</details>
 
+<details>
+<summary>Python</summary>
+
+<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 import openpit
 
@@ -259,8 +285,12 @@ assert from_multiplier.value == 100.0
 assert from_float.value == 100.5
 ```
 
-Rust:
+</details>
 
+<details>
+<summary>Rust</summary>
+
+<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use openpit::param::Leverage;
 
@@ -272,6 +302,8 @@ let from_float = Leverage::from_f64(100.5).expect("valid leverage");
 assert_eq!(from_multiplier.value(), 100.0);
 assert_eq!(from_float.value(), 100.5);
 ```
+
+</details>
 
 ## Related Pages
 

@@ -1,23 +1,22 @@
 <!-- markdownlint-disable MD033 -->
 # Getting Started
 
-OpenPit has full public SDKs today:
+OpenPit ships public SDKs for:
 
 - Go [module `go.openpit.dev/openpit`](https://go.openpit.dev/openpit)
 - Python [package `openpit`](https://pypi.org/project/openpit/)
 - Rust [crate `openpit`](https://crates.io/crates/openpit)
 
-This page uses the conceptual step names `start stage`, `execute request`,
-`finalize reservation`, and `apply execution report` in prose. Exact API names
-stay inside the code blocks.
-
-SDKs follow the same operational flow:
+All SDKs follow the same operational flow:
 
 1. Build an engine once during application startup.
 2. Run the `start stage` for each order.
 3. `Execute request` if the start stage passes.
 4. `Finalize reservation` explicitly.
 5. `Apply execution report` after realized outcomes are known.
+
+Prose uses the conceptual step names; exact API names stay inside the code
+blocks.
 
 ## Install
 
@@ -44,6 +43,7 @@ cargo add openpit
 <details>
 <summary>Go</summary>
 
+<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
 ```go
 package main
 
@@ -74,6 +74,14 @@ func main() {
   log.Fatal(err)
  }
  maxNotional, err := param.NewVolumeFromString("100000")
+ if err != nil {
+  log.Fatal(err)
+ }
+ maxBrokerQty, err := param.NewQuantityFromString("10000")
+ if err != nil {
+  log.Fatal(err)
+ }
+ maxBrokerNotional, err := param.NewVolumeFromString("5000000")
  if err != nil {
   log.Fatal(err)
  }
@@ -116,8 +124,8 @@ func main() {
     BrokerBarrier(
      policies.OrderSizeBrokerBarrier{
       Limit: policies.OrderSizeLimit{
-       MaxQuantity: maxQty,
-       MaxNotional: maxNotional,
+       MaxQuantity: maxBrokerQty,
+       MaxNotional: maxBrokerNotional,
       },
      },
     ),
@@ -209,7 +217,7 @@ func main() {
  // 8. After each execution report is applied, the system may report that it
  // has been determined in advance that all subsequent requests will be
  // rejected if the account status does not change.
- if result.KillSwitchTriggered {
+ if len(result.AccountBlocks) > 0 {
   fmt.Println("halt new orders until the blocked state is cleared")
  }
 }
@@ -220,6 +228,7 @@ func main() {
 <details>
 <summary>Python</summary>
 
+<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 import datetime
 import openpit
@@ -344,7 +353,7 @@ result = engine.apply_execution_report(report=report)
 # 8. After each execution report is applied, the system may report that it has
 # been determined in advance that all subsequent requests will be rejected if
 # the account status does not change.
-assert result.kill_switch_triggered is False
+assert not result.account_blocks
 ```
 
 </details>
@@ -352,6 +361,7 @@ assert result.kill_switch_triggered is False
 <details>
 <summary>Rust</summary>
 
+<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use std::str::FromStr;
 use std::time::Duration;
@@ -483,7 +493,7 @@ let result = engine.apply_execution_report(&report);
 # 6. After each execution report is applied, the system may report that it has
 # been determined in advance that all subsequent requests will be rejected if
 # the account status does not change.
-assert!(!result.kill_switch_triggered);
+assert!(result.account_blocks.is_empty());
 # Ok(())
 # }
 ```
@@ -495,6 +505,7 @@ assert!(!result.kill_switch_triggered);
 <details>
 <summary>Go</summary>
 
+<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
 ```go
 reservation, rejects, err := engine.ExecutePreTrade(order)
 if err != nil {
@@ -521,6 +532,7 @@ reservation.Commit()
 <details>
 <summary>Python</summary>
 
+<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 execute_result = engine.execute_pre_trade(order=order)
 if not execute_result:
@@ -538,6 +550,7 @@ execute_result.reservation.commit()
 <details>
 <summary>Rust</summary>
 
+<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 let reservation = match engine.execute_pre_trade(order) {
     Ok(reservation) => reservation,
@@ -565,6 +578,7 @@ reservation.commit();
 <details>
 <summary>Go</summary>
 
+<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
 ```go
 request, rejects, err := engine.StartPreTrade(order)
 if err != nil {
@@ -609,6 +623,7 @@ reservation.Commit()
 <details>
 <summary>Python</summary>
 
+<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 start_result = engine.start_pre_trade(order=order)
 if not start_result:
@@ -634,17 +649,20 @@ execute_result.reservation.commit()
 <details>
 <summary>Rust</summary>
 
+<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 let request = match engine.start_pre_trade(order) {
     Ok(request) => request,
-    Err(reject) => {
-        eprintln!(
-            "rejected by {} [{}]: {} ({})",
-            reject.policy,
-            reject.code,
-            reject.reason,
-            reject.details
-        );
+    Err(rejects) => {
+        for reject in rejects.iter() {
+            eprintln!(
+                "rejected by {} [{}]: {} ({})",
+                reject.policy,
+                reject.code,
+                reject.reason,
+                reject.details
+            );
+        }
         return;
     }
 };
@@ -675,13 +693,14 @@ reservation.commit();
 <details>
 <summary>Go</summary>
 
+<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
 ```go
 // Execution reports feed realized outcomes back into cumulative policy state.
 result, err := engine.ApplyExecutionReport(report)
 if err != nil {
  log.Fatal(err)
 }
-if result.KillSwitchTriggered {
+if len(result.AccountBlocks) > 0 {
  log.Print("halt new orders until the blocked state is cleared")
 }
 ```
@@ -691,9 +710,10 @@ if result.KillSwitchTriggered {
 <details>
 <summary>Python</summary>
 
+<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 result = engine.apply_execution_report(report=report)
-if result.kill_switch_triggered:
+if result.account_blocks:
     print("halt new orders until the blocked state is cleared")
 ```
 
@@ -702,9 +722,10 @@ if result.kill_switch_triggered:
 <details>
 <summary>Rust</summary>
 
+<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 let result = engine.apply_execution_report(&report);
-if result.kill_switch_triggered {
+if !result.account_blocks.is_empty() {
     eprintln!("halt new orders until the blocked state is cleared");
 }
 ```
@@ -715,18 +736,15 @@ if result.kill_switch_triggered {
 
 - OpenPit is in-memory. Persistence belongs to the host system.
 - OpenPit does not route orders or talk to venues.
-- OpenPit does not calculate realized P&L from raw fills for you. The caller sends
+- OpenPit does not calculate realized P&L from raw fills. The caller sends
   realized outcomes through execution reports.
-- A shared engine instance behaves according to the chosen sync mode: with full
-  sync, the engine handle is safe for concurrent invocation from multiple
-  threads; with local sync, the handle stays on one OS thread; with account
-  sync, the handle supports sequential cross-thread access where the caller
-  pins each account to one processing chain. See
-  [Threading Contract](Threading-Contract).
-- Treat custom-policy state according to the same sync mode. Under full sync,
-  shared state must be thread-safe; under local or account sync, do not access
-  it concurrently with engine calls. Prefer feeding state corrections through
-  `apply account adjustments`.
+- A shared engine instance behaves according to the chosen sync mode (full,
+  local, or account). See [Threading Contract](Threading-Contract) for the
+  per-mode contract.
+- Treat custom-policy state according to the same sync mode. Under full
+  sync, shared state must be thread-safe; under local or account sync, do
+  not access it concurrently with engine calls. Prefer feeding state
+  corrections through `apply account adjustments`.
 
 ## Related Pages
 

@@ -3,59 +3,59 @@
 
 OpenPit exposes custom policy hooks for two stages:
 
-- `Start stage`: cheap checks that must run for every request
+- `Start stage`: cheap checks that must run for every request.
 - `Main stage`: deeper checks that can emit one or more rejects and register
-  reversible mutations
+  reversible mutations.
 
-This page describes behavior first, then shows language-specific examples for
-the SDKs that expose the relevant custom-policy surface directly.
+Behavioral contract first, then language-specific examples.
 
 ## Stage Contracts
 
 - Start stage returns one reject outcome or pass-through.
 - Main stage can collect multiple rejects and register reversible mutations.
 - Main-stage context provides read-only access to request data.
-- Main-stage mutations are committed only when the full `execute request` step
-  succeeds.
+- Main-stage mutations are committed only when the full `execute request`
+  step succeeds.
 
 For account-adjustment batch policy hooks, see
 [Account Adjustments](Account-Adjustments).
 
 ## Concurrency and Policy State
 
-Custom policy state must not be read or mutated in parallel with engine calls
-on the same engine instance.
+Custom policy state must not be read or mutated in parallel with engine
+calls on the same engine instance.
 
-- Unsafe pattern: one thread executes `start stage` or `execute request` while
-  another thread reads or mutates fields that the same policy callbacks use.
-- If shared access is unavoidable, synchronization is fully owned by the host
-  application (locks, serialized access, actor loop, etc.).
-- Preferred pattern: keep policy state mutations inside engine calls and feed
-  external corrections through `apply account adjustments` only.
+- Unsafe pattern: one thread executes `start stage` or `execute request`
+  while another thread reads or mutates fields used by the same policy
+  callbacks.
+- If shared access is unavoidable, synchronization is fully owned by the
+  host application (locks, serialized access, actor loop, etc.).
+- Preferred pattern: keep policy state mutations inside engine calls and
+  feed external corrections through `apply account adjustments`.
 
 ## Language Interfaces
 
 ### Go Interface
 
-Go SDK keeps policy integration idiomatic and thin:
+The Go SDK exposes:
 
-- unified interface: `pretrade.Policy` — all stage hooks and account-adjustment
-  callback in one interface
-- for custom order/report types:
-  - `pretrade.ClientPreTradePolicy[Order, Report]` — all four callbacks receive
-    the typed project struct; account-adjustment uses `model.AccountAdjustment`
-    regardless of client type
-- adapters with payload validation: `pretrade.NewSafeClientPreTradePolicy`
-- adapters without validation (for SDK-controlled paths):
-  `pretrade.NewUnsafeFastClientPreTradePolicy`
-- built-in native policies are registered via the `Builtin` builder method
+- unified interface `pretrade.Policy` - all stage hooks and the
+  account-adjustment callback in one interface;
+- for custom order/report types,
+  `pretrade.ClientPreTradePolicy[Order, Report]` - the same four callbacks,
+  but order and report arrive as the typed project struct (account-adjustment
+  still uses `model.AccountAdjustment`);
+- adapters with payload validation: `pretrade.NewSafeClientPreTradePolicy`;
+- adapters without validation, for SDK-controlled paths:
+  `pretrade.NewUnsafeFastClientPreTradePolicy`;
+- built-in native policies are registered via the `Builtin` builder method.
 
 ### Python Interface
 
 Python exposes a unified policy class over record-style `openpit.Order` and
 `openpit.ExecutionReport`:
 
-- unified class: `openpit.pretrade.Policy` — all stage hooks and
+- unified class: `openpit.pretrade.Policy` - all stage hooks and
   account-adjustment callback with default no-op implementations
 
 Business outcomes are returned, not raised:
@@ -74,7 +74,7 @@ Rust exposes a unified trait for custom policies and caller-defined order
 contracts:
 
 - unified trait: `PreTradePolicy<Order, ExecutionReport, AccountAdjustment = ()>`
-  — all stage hooks and account-adjustment callback with default no-op
+  - all stage hooks and account-adjustment callback with default no-op
   implementations (only `name` is required)
 - start-stage callback receives: `&PreTradeContext`, `&Order`
 - main-stage callback receives: `&PreTradeContext`, `&Order`, `&mut Mutations`
@@ -86,6 +86,7 @@ contracts:
 <details>
 <summary>Go</summary>
 
+<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
 ```go
 package main
 
@@ -190,8 +191,10 @@ func (p *NotionalCapPolicy) PerformPreTradeCheck(
  return nil
 }
 
-func (p *NotionalCapPolicy) ApplyExecutionReport(model.ExecutionReport) bool {
- return false
+func (p *NotionalCapPolicy) ApplyExecutionReport(
+  model.ExecutionReport,
+) []reject.AccountBlock {
+ return nil
 }
 
 func (p *NotionalCapPolicy) ApplyAccountAdjustment(
@@ -209,6 +212,7 @@ func (p *NotionalCapPolicy) ApplyAccountAdjustment(
 <details>
 <summary>Python</summary>
 
+<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 import typing
 
@@ -280,6 +284,7 @@ class NotionalCapPolicy(openpit.pretrade.Policy):
 <details>
 <summary>Rust</summary>
 
+<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use openpit::param::{TradeAmount, Volume};
 use openpit::pretrade::{
@@ -413,6 +418,7 @@ the same policy decides that the request must be rejected.
 <details>
 <summary>Go</summary>
 
+<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
 ```go
 package main
 
@@ -483,8 +489,8 @@ func (p *ReserveThenValidatePolicy) PerformPreTradeCheck(
 
 func (p *ReserveThenValidatePolicy) ApplyExecutionReport(
  model.ExecutionReport,
-) bool {
- return false
+) []reject.AccountBlock {
+ return nil
 }
 
 func (p *ReserveThenValidatePolicy) ApplyAccountAdjustment(
@@ -502,6 +508,7 @@ func (p *ReserveThenValidatePolicy) ApplyAccountAdjustment(
 <details>
 <summary>Python</summary>
 
+<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 import typing
 
@@ -572,6 +579,7 @@ class ReserveThenValidatePolicy(openpit.pretrade.Policy):
 <details>
 <summary>Rust</summary>
 
+<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use std::sync::Arc;
 
@@ -709,9 +717,10 @@ order and report types:
 - Embed `model.Order` into a custom struct to add project-specific fields.
 - Embed `model.ExecutionReport` into a custom struct to add project-specific
   fields.
-- Implement `pretrade.ClientPreTradePolicy[Order, Report]` — all four callbacks
-  receive the typed project struct, not the generic `model.Order`; account
-  adjustment uses `model.AccountAdjustment` regardless of client type.
+- Implement `pretrade.ClientPreTradePolicy[Order, Report]` - all four
+  callbacks receive the typed project struct, not the generic `model.Order`;
+  account adjustment uses `model.AccountAdjustment` regardless of client
+  type.
 - Build the engine with `NewClientPreTradeEngineBuilder[Order, Report]()`, which
   returns a `*ClientEngine[Order, Report, ...]`. The client engine wraps each
   submitted value in a cgo handle and routes it to the typed policy callbacks.
@@ -719,6 +728,7 @@ order and report types:
 <details>
 <summary>Go</summary>
 
+<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
 ```go
 package main
 
@@ -779,8 +789,10 @@ func (p *StrategyTagPolicy) PerformPreTradeCheck(
  return nil
 }
 
-func (p *StrategyTagPolicy) ApplyExecutionReport(StrategyReport) bool {
- return false
+func (p *StrategyTagPolicy) ApplyExecutionReport(
+ StrategyReport,
+) []reject.AccountBlock {
+ return nil
 }
 
 func (p *StrategyTagPolicy) ApplyAccountAdjustment(
@@ -843,6 +855,7 @@ access project-specific attributes by casting the received base type.
 <details>
 <summary>Python</summary>
 
+<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 import typing
 

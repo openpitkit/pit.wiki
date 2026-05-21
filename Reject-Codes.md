@@ -2,8 +2,7 @@
 # Reject Codes
 
 OpenPit uses stable reject codes for standard business reject conditions.
-
-Each code names a class of failure. The `reason` and `details` fields provide
+Each code names a class of failure; the `reason` and `details` fields carry
 the human-readable context for the specific case.
 
 ## Validation and Shape
@@ -74,11 +73,11 @@ the human-readable context for the specific case.
 | `SelfMatchPrevention` | The request would self-match |
 | `ShortSaleRestriction` | The request violates a short-sale restriction |
 
-## Custom policy
+## Custom Policy
 
 | Code | Meaning |
 | --- | --- |
-| `Custom` | Custom reject code, depends on policy implementation. `user data` reject field could be used for extended information. |
+| `Custom` | Reject code defined by a custom policy. Use the `user data` reject field for an extended payload. |
 
 ## System Fallback
 

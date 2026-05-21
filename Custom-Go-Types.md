@@ -1,30 +1,31 @@
 # Custom Go Types
 
-Go's `ClientEngine` accepts any order, execution-report, and account-adjustment
-type that satisfies a small set of interfaces.  Policies receive the original
-typed value in every callback, so project-specific fields are always available
-without a separate side-channel or a cast from `interface{}`.
+Go's `ClientEngine` accepts any order, execution-report, and
+account-adjustment type that satisfies a small set of interfaces. Policy
+callbacks receive the original typed value, so project-specific fields are
+always available without a side-channel or a cast from `interface{}`.
 
 ## When to Use
 
 Use `ClientEngine` and its generic builder when:
 
-- your order type carries fields the engine does not own (strategy tag, exchange
-  annotation, client metadata),
-- you want those fields delivered to policy callbacks without manual bookkeeping,
+- the order type carries fields the engine does not own (strategy tag,
+  exchange annotation, client metadata);
+- you want those fields delivered to policy callbacks without manual
+  bookkeeping;
 - you prefer typed callbacks over casting raw payload handles.
 
-When you only use `model.Order` and `model.ExecutionReport` directly, the plain
-`Engine` and `EngineBuilder` are simpler and have lower overhead.
+If `model.Order` and `model.ExecutionReport` cover the integration, the
+plain `Engine` and `EngineBuilder` are simpler and have lower overhead.
 
 ## Building Blocks
 
 ### Payload interfaces
 
-Each payload interface requires a single method that returns the standard engine
-view.  `model.Order`, `model.ExecutionReport`, and `model.AccountAdjustment`
-each implement their own interface and can be embedded in a project struct to
-satisfy it automatically.
+Each payload interface requires a single method that returns the standard
+engine view. `model.Order`, `model.ExecutionReport`, and
+`model.AccountAdjustment` each implement their own interface and can be
+embedded in a project struct to satisfy it automatically.
 
 <!-- markdownlint-disable MD013 -->
 | Interface | Required method | Package |
@@ -45,8 +46,9 @@ receive the typed value directly.
 | `pretrade.ClientPreTradePolicy[Order, Report]` | `CheckPreTradeStart(Context, Order)`, `PerformPreTradeCheck(Context, Order, tx.Mutations)`, `ApplyExecutionReport(Report)`, `ApplyAccountAdjustment(accountadjustment.Context, param.AccountID, model.AccountAdjustment, tx.Mutations)` |
 <!-- markdownlint-enable MD013 -->
 
-Account-adjustment uses `model.AccountAdjustment` regardless of the client type
- because the adjustment payload is not routed through the client typing system.
+Account adjustments always use `model.AccountAdjustment`, regardless of the
+client type - the adjustment payload is not routed through the client typing
+system.
 
 ### Engine builders
 
@@ -60,10 +62,11 @@ Account-adjustment uses `model.AccountAdjustment` regardless of the client type
 
 ## Example
 
-### Step 1 — define the custom types
+### Step 1 - define the custom types
 
 Embed the SDK model type to inherit its payload interface automatically:
 
+<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
 ```go
 type StrategyOrder struct {
     model.Order           // EngineOrder() is promoted automatically
@@ -76,11 +79,12 @@ type StrategyReport struct {
 }
 ```
 
-### Step 2 — write the start-stage policy
+### Step 2 - write the start-stage policy
 
-The policy is parameterized over both custom types.  Callbacks receive the
-typed value directly — no cast required:
+The policy is parameterized over both custom types. Callbacks receive the
+typed value directly - no cast required:
 
+<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
 ```go
 type StrategyTagPolicy struct{}
 
@@ -111,8 +115,10 @@ func (StrategyTagPolicy) PerformPreTradeCheck(
     return nil
 }
 
-func (StrategyTagPolicy) ApplyExecutionReport(StrategyReport) bool {
-    return false
+func (StrategyTagPolicy) ApplyExecutionReport(
+    StrategyReport,
+) []reject.AccountBlock {
+    return nil
 }
 
 func (StrategyTagPolicy) ApplyAccountAdjustment(
@@ -125,8 +131,9 @@ func (StrategyTagPolicy) ApplyAccountAdjustment(
 }
 ```
 
-### Step 3 — build and use the engine
+### Step 3 - build and use the engine
 
+<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
 ```go
 engine, err := NewClientPreTradeEngineBuilder[StrategyOrder, StrategyReport]().
     FullSync().
@@ -156,43 +163,49 @@ reservation.CommitAndClose()
 The SDK allocates a `cgo.Handle` wrapping the client value at call entry and
 releases it synchronously:
 
-- `StartPreTrade` — handle is released when `Execute` or `Close` is called on
-  the returned `*ClientRequest`, not when `StartPreTrade` returns.  This means
-  policy callbacks during the main stage still have access to the original
-  payload.
-- `ExecutePreTrade` — handle is released before `ExecutePreTrade` returns.
-- `ApplyExecutionReport` — handle is released before `ApplyExecutionReport`
+- `StartPreTrade` - the handle is released when `Execute` or `Close` is
+  called on the returned `*ClientRequest`, not when `StartPreTrade` itself
+  returns. Policy callbacks during the main stage still have access to the
+  original payload.
+- `ExecutePreTrade` - the handle is released before `ExecutePreTrade`
   returns.
+- `ApplyExecutionReport` - the handle is released before
+  `ApplyExecutionReport` returns.
 
-All policy callbacks are invoked synchronously within the same call, so
-policies can read the typed payload freely without extending its lifetime.
+All policy callbacks run synchronously within the same call, so policies
+can read the typed payload freely without extending its lifetime.
 
 ### UnsafeFastClientPayloadCallbacks
 
-By default each callback adapter validates that the arriving payload type
-matches the builder's declared types.  When only one payload type flows through
-the engine you can skip this validation:
+By default, each callback adapter validates that the arriving payload type
+matches the builder's declared types. When only one payload type flows
+through the engine, this validation can be skipped:
 
+<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
 ```go
 builder, err := NewClientPreTradeEngineBuilder[StrategyOrder, StrategyReport](
     UnsafeFastClientPayloadCallbacks(),
 )
 ```
 
-A missing or mismatched payload then panics instead of returning a reject.
+A missing or mismatched payload then panics instead of producing a reject.
 Use this only when the submission path is fully controlled by the caller.
 
 ## Threading Addendum
 
-Custom Go types follow the OpenPit threading contract: concurrent calls on the same
-engine handle are safe under `FullSync()` and forbidden under `NoSync()` or
-`AccountSync()`. If your custom type holds state shared across SDK calls (e.g.
-atomics or a mutex-protected struct), align that state's thread-safety with the
-sync mode you pick on the engine builder. See [Threading Contract](Threading-Contract).
+Custom Go types follow the OpenPit threading contract: concurrent calls
+on the same engine handle are safe under `FullSync()`, forbidden under
+`NoSync()`, and under `AccountSync()` safe only when the caller
+guarantees that calls for the same account are never concurrent. If the
+custom type holds state shared across SDK calls (atomics, a
+mutex-protected struct, etc.), align that state's thread-safety with the
+sync mode chosen on the engine builder. See
+[Threading Contract](Threading-Contract).
 
-Payload handles (`cgo.Handle`) are always released within the same logical call
-that created them.  No cross-goroutine ownership of payload handles occurs, and
-callers never need to extend payload lifetime beyond the submitting call.
+Payload handles (`cgo.Handle`) are always released within the same logical
+call that created them. No cross-goroutine ownership of payload handles
+occurs, and callers never need to extend payload lifetime beyond the
+submitting call.
 
 ## Related Pages
 

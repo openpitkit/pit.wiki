@@ -1,38 +1,35 @@
 # Custom Rust Types
 
-OpenPit's Rust SDK can work with caller-defined order and execution-report types.
+The Rust SDK works with caller-defined order and execution-report types.
 Policies depend on capability traits such as `HasInstrument`, `HasTradeAmount`,
-`HasOrderPrice`, `HasPnl`, and `HasFee`, so any type that provides the required
-traits can be used with `Engine<O, R>`.
+`HasOrderPrice`, `HasPnl`, and `HasFee`, so any type that provides the
+required traits can be passed as the `Order` or `ExecutionReport` type
+parameter to `Engine::builder::<Order, ExecutionReport, AccountAdjustment>()`.
 
-This page documents the two supported authoring styles for custom Rust types:
+Two authoring styles are supported:
 
-- manual `Has*` implementations,
+- manual `Has*` implementations;
 - derive-based wrapper composition through `RequestFields`.
 
-## Why OpenPit Uses Capability Traits Instead of One Giant Record
+## Why Capability Traits Instead of One Giant Record
 
-OpenPit targets latency-sensitive and resource-conscious systems. The SDK is meant
-to fit into highly optimized trading code, not force every integration through
-one giant order or report structure with every possible field.
+OpenPit is aimed at latency-sensitive trading code, not one universal
+order or report structure that carries every conceivable field. The
+capability-trait approach exists so that:
 
-The capability-trait approach exists so that:
-
-- policies declare only the fields they actually need,
-- host applications can carry only the data their own code path uses,
-- custom project fields can live next to SDK fields without bloating the core
-  model,
-- wrapper composition stays cheap and explicit,
-- the SDK can remain modular instead of centralizing every extension into one
+- policies declare only the fields they actually need;
+- host applications carry only the data their code path uses;
+- custom project fields live next to SDK fields without bloating the core
+  model;
+- wrapper composition stays cheap and explicit;
+- the SDK remains modular instead of centralizing every extension into one
   ever-growing public record type.
 
 In practice this means a policy that only needs `HasTradeAmount` and
 `HasOrderPrice` does not force the caller to provide `HasPnl`, `HasFee`,
-position fields, or execution-report data just to satisfy a monolithic model.
-
-That trade-off is the reason for the extra machinery around `Has*` traits and
-`RequestFields`: more explicit composition in exchange for tighter contracts,
-less unnecessary data, and better fit for optimized systems.
+position fields, or execution-report data just to satisfy a monolithic
+model. That is the trade-off: more explicit composition in exchange for
+tighter contracts and less unnecessary data.
 
 ## Supported Derive Setup
 
@@ -58,6 +55,7 @@ Manual implementations are the most explicit option. They are appropriate when:
 
 Example:
 
+<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use openpit::{HasInstrument, Instrument, RequestFieldAccessError};
 
@@ -87,6 +85,7 @@ composition style.
 
 Typical shape:
 
+<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use openpit::param::{AccountId, Price, TradeAmount};
 use openpit::{
@@ -112,10 +111,11 @@ struct WithMyOperation<T> {
 Account-adjustment wrappers follow the same composition style as order/report
 wrappers. Example:
 
+<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use openpit::param::{AdjustmentAmount, Asset, PositionSize};
 use openpit::{
-    HasAccountAdjustmentPending, HasAccountAdjustmentReserved, HasAccountAdjustmentTotal,
+    HasAccountAdjustmentBalance, HasAccountAdjustmentHeld, HasAccountAdjustmentIncoming,
     HasBalanceAsset, RequestFieldAccessError, RequestFields,
 };
 
@@ -136,14 +136,14 @@ struct WithAccountAdjustmentAmount<T> {
     inner: T,
     // Expose the standard account-adjustment amount fields through capability traits.
     #[openpit(
-        HasAccountAdjustmentTotal(
-            total -> Result<Option<AdjustmentAmount>, RequestFieldAccessError>
+        HasAccountAdjustmentBalance(
+            balance -> Result<Option<AdjustmentAmount>, RequestFieldAccessError>
         ),
-        HasAccountAdjustmentReserved(
-            reserved -> Result<Option<AdjustmentAmount>, RequestFieldAccessError>
+        HasAccountAdjustmentHeld(
+            held -> Result<Option<AdjustmentAmount>, RequestFieldAccessError>
         ),
-        HasAccountAdjustmentPending(
-            pending -> Result<Option<AdjustmentAmount>, RequestFieldAccessError>
+        HasAccountAdjustmentIncoming(
+            incoming -> Result<Option<AdjustmentAmount>, RequestFieldAccessError>
         )
     )]
     amount: openpit::AccountAdjustmentAmount,
@@ -154,9 +154,9 @@ let wrapper = WithAccountAdjustmentAmount {
         asset: Asset::new("USD")?,
     },
     amount: openpit::AccountAdjustmentAmount {
-        total: Some(AdjustmentAmount::Absolute(PositionSize::from_str("100")?)),
-        reserved: Some(AdjustmentAmount::Delta(PositionSize::from_str("-20")?)),
-        pending: Some(AdjustmentAmount::Delta(PositionSize::from_str("5")?)),
+        balance: Some(AdjustmentAmount::Absolute(PositionSize::from_str("100")?)),
+        held: Some(AdjustmentAmount::Delta(PositionSize::from_str("-20")?)),
+        incoming: Some(AdjustmentAmount::Delta(PositionSize::from_str("5")?)),
     },
 };
 ```
@@ -182,6 +182,7 @@ marked with `#[openpit(inner, ...)]`.
 If your wrapper uses a different field name, mark it explicitly and list the
 traits that should delegate to that field:
 
+<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use openpit::{
     HasInstrument, Instrument, RequestFieldAccessError, RequestFields,
@@ -203,6 +204,7 @@ generated.
 
 `RequestFields` accepts only namespaced attributes:
 
+<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 #[openpit(
     HasInstrument(instrument -> Result<&Instrument, RequestFieldAccessError>),
@@ -212,12 +214,14 @@ generated.
 
 and:
 
+<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 #[openpit(inner, HasInstrument(-> Result<&Instrument, RequestFieldAccessError>))]
 ```
 
 Legacy syntax:
 
+<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 #[request_fields(...)]
 ```

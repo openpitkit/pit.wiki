@@ -1,31 +1,25 @@
 # OpenPit
 
-OpenPit is an embeddable pre-trade risk toolkit for trading systems.
-
-It evaluates orders before they leave the host application, lets the caller
-commit or roll back reserved state explicitly, and accepts post-trade feedback
-so cumulative controls can update themselves from realized outcomes.
+OpenPit is an embeddable pre-trade risk toolkit for trading systems. It
+evaluates orders before they leave the host application, lets the caller
+commit or roll back reserved state explicitly, and feeds realized outcomes
+back into cumulative controls.
 
 ## Versioning Policy (Pre‑1.0)
 
-Until OpenPit reaches a stable `1.0` release, the project follows a relaxed
-interpretation of Semantic Versioning.
+Before the `1.0` release OpenPit follows a relaxed Semantic Versioning:
 
-During this phase:
+- `PATCH` releases carry bug fixes and small internal corrections.
+- `MINOR` releases may introduce new features **and may also change the
+  public interface**.
 
-- `PATCH` releases are used for bug fixes and small internal corrections.
-- `MINOR` releases may introduce new features **and may also change the public
-  interface**.
-
-This means that breaking API changes can appear in minor releases before `1.0`.
-Consumers of the library should take this into account when declaring
-dependencies and consider using version constraints that tolerate API
-evolution during the pre‑stable phase.
+Breaking API changes can appear in minor releases before `1.0`. Pick version
+constraints that tolerate API evolution during the pre-stable phase.
 
 ## Examples
 
-[Runnable examples](examples/) end-to-end scenarios you can copy into your own
-application.
+End-to-end runnable scenarios live in the [examples](https://github.com/openpitkit/pit/tree/main/examples/)
+directory of the main repository.
 
 ## Current SDKs
 
@@ -37,10 +31,10 @@ application.
 
 ## Core Flow
 
-1. Build an `Engine`.
-2. Run the `start stage`.
-3. If the order passes, `execute request`.
-4. If the main stage passes, `finalize reservation`.
+1. Build an `engine` once during application startup.
+2. Run the `start stage` for each order.
+3. If the start stage passes, `execute request`.
+4. If the main stage passes, `finalize reservation` (commit or rollback).
 5. Feed realized outcomes back through `execution report`.
 
 ## What OpenPit Does Not Own
@@ -53,8 +47,8 @@ application.
 
 ## Wiki Map
 
-- [Getting Started](Getting-Started): Install the SDK and run a first
-  end-to-end flow
+- [Getting Started](Getting-Started): Install the SDK and run a first end-to-end
+  flow
 - [Pre-trade Pipeline](Pre-trade-Pipeline): Lifecycle, result handling, and
   finalization rules
 - [Account Adjustments](Account-Adjustments): Non-trade (NTO) adjustment model,
@@ -66,15 +60,13 @@ application.
 - [Reject Codes](Reject-Codes): Standard business reject codes and their
   meanings
 - [Threading Contract](Threading-Contract): Single-threaded-per-call execution,
-  thread-portable sequential usage, and `user_data` ownership contract
+  thread-portable sequential usage, and `user data` ownership contract
 - [Storage](Storage): Built-in synchronization-aware key-value storage for
-  custom policy state — selectable no-sync, full-sync, and caller-sharded
+  custom policy state - selectable no-sync, full-sync, and caller-sharded
   policies
 - [Domain Types](Domain-Types): Public value types, meanings, sign conventions,
   and leverage range
 - [Custom Rust Types](Custom-Rust-Types): Manual capability traits and
   derive-based wrapper composition
-- [Custom Go Types](Custom-Go-Types): Go ClientEngine and typed model
-  composition
-- [Architecture](Architecture): Public integration model and current SDK
-  surfaces
+- [Custom Go Types](Custom-Go-Types): Go ClientEngine and typed model composition
+- [Architecture](Architecture): Public integration model and current SDK surfaces

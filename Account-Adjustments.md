@@ -1,52 +1,55 @@
 <!-- markdownlint-disable MD013 MD033 -->
 # Account Adjustments
 
-`Account adjustment` models non-trade operations (NTO): direct state corrections
-that do not originate from order execution.
+`Account adjustment` models non-trade operations (NTO): direct state
+corrections that do not originate from order execution.
 
 Typical examples:
 
-- Initial account load
-- Balance top-up or withdrawal
-- Position correction after corporate action
-- Settlement/funding transfer represented as an explicit adjustment batch
+- initial account load;
+- balance top-up or withdrawal;
+- position correction after a corporate action;
+- settlement or funding transfer represented as an explicit adjustment
+  batch.
 
 ## Balance vs Position Operations
 
-- `Account adjustment balance operation`: physical asset balance correction for
-  one `asset`
+- `Account adjustment balance operation`: physical asset balance correction
+  for one `asset`.
 - `Account adjustment position operation`: derivatives-like position
-  correction for one `instrument + collateral_asset`
+  correction for one `instrument` + `collateral asset`.
 
 Both forms may include optional amount and bounds groups:
 
-- `Account adjustment amount`: `total`, `reserved`, `pending`
-- `Account adjustment bounds`: inclusive lower/upper constraints for each amount
-  field
+- `Account adjustment amount`: `balance`, `held`, `incoming`.
+- `Account adjustment bounds`: inclusive lower/upper constraints for each
+  amount field.
 
 ## Batch Semantics
 
-`Apply account adjustments` validates the input as an
-atomic batch:
+`Apply account adjustments` validates the input as an atomic batch:
 
-- Evaluation order is deterministic:
-  per-adjustment slice order and per-policy registration order
-- Validation stops on first reject
-- Outcome is all-or-nothing: a reject means the full batch is rejected
-- On reject, caller receives `failed index` and the policy reject payload
+- evaluation order is deterministic: per-adjustment slice order, then
+  per-policy registration order;
+- validation stops at the first reject;
+- outcome is all-or-nothing - a reject means the full batch is rejected;
+- on reject, the caller receives the `failed index` together with the policy
+  reject payload.
 
 Operational guidance:
 
-- If external logic needs to correct policy-related state while the engine is
-  active, prefer `apply account adjustments` over direct parallel mutation of
-  custom-policy fields.
+- If external logic needs to correct policy-related state while the engine
+  is active, prefer `apply account adjustments` over direct parallel
+  mutation of custom-policy fields.
 - Direct parallel access to custom-policy state still requires host-side
   synchronization.
 
 ## Examples
 
-Go:
+<details>
+<summary>Go</summary>
 
+<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
 ```go
 accountID := param.NewAccountIDFromU64(99224416)
 
@@ -70,7 +73,7 @@ adjustments := []openpit.AccountAdjustment{
       },
     },
     Amount: &openpit.AccountAdjustmentAmount{
-      Total: &openpit.AdjustmentAmount{
+      Balance: &openpit.AdjustmentAmount{
         Kind:  openpit.AdjustmentAmountKindAbsolute,
         Value: totalCash,
       },
@@ -89,7 +92,7 @@ adjustments := []openpit.AccountAdjustment{
       },
     },
     Amount: &openpit.AccountAdjustmentAmount{
-      Total: &openpit.AdjustmentAmount{
+      Balance: &openpit.AdjustmentAmount{
         Kind:  openpit.AdjustmentAmountKindAbsolute,
         Value: totalPosition,
       },
@@ -100,8 +103,12 @@ adjustments := []openpit.AccountAdjustment{
 _ = engine.ApplyAccountAdjustment(accountID, adjustments)
 ```
 
-Python:
+</details>
 
+<details>
+<summary>Python</summary>
+
+<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 # Build one batch that mixes balance and position adjustments.
 account_id = openpit.param.AccountId.from_u64(99224416)
@@ -110,7 +117,7 @@ adjustments = [
     openpit.AccountAdjustment(
         operation=openpit.AccountAdjustmentBalanceOperation(asset="USD"),
         amount=openpit.AccountAdjustmentAmount(
-            total=openpit.param.AdjustmentAmount.absolute(
+            balance=openpit.param.AdjustmentAmount.absolute(
                 openpit.param.PositionSize(10000)
             )
         ),
@@ -123,7 +130,7 @@ adjustments = [
             mode=openpit.param.PositionMode.HEDGED,
         ),
         amount=openpit.AccountAdjustmentAmount(
-            total=openpit.param.AdjustmentAmount.absolute(
+            balance=openpit.param.AdjustmentAmount.absolute(
                 openpit.param.PositionSize(-3)
             )
         ),
@@ -139,8 +146,12 @@ result = engine.apply_account_adjustment(
 assert result.ok
 ```
 
-Rust:
+</details>
 
+<details>
+<summary>Rust</summary>
+
+<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use openpit::param::{
     AccountId, AdjustmentAmount, Asset, PositionMode, PositionSize, Price,
@@ -174,11 +185,11 @@ let adjustments = vec![
             },
         ),
         amount: AccountAdjustmentAmount {
-            total: Some(AdjustmentAmount::Absolute(
+            balance: Some(AdjustmentAmount::Absolute(
                 PositionSize::from_f64(10000.0)?,
             )),
-            reserved: None,
-            pending: None,
+            held: None,
+            incoming: None,
         },
     },
     AccountAdjustment {
@@ -195,11 +206,11 @@ let adjustments = vec![
             },
         ),
         amount: AccountAdjustmentAmount {
-            total: Some(AdjustmentAmount::Absolute(
+            balance: Some(AdjustmentAmount::Absolute(
                 PositionSize::from_f64(-3.0)?,
             )),
-            reserved: None,
-            pending: None,
+            held: None,
+            incoming: None,
         },
     },
 ];
@@ -233,24 +244,26 @@ let result = engine.apply_account_adjustment(account_id, &adjustments);
 assert!(result.is_ok());
 ```
 
+</details>
+
 ## Writing an Account Adjustment Policy with Rollback
 
 Account adjustment policies can register rollback actions that undo
 intermediate state if a later element in the batch is rejected. The engine
-applies rollback actions in reverse registration order (last registered = first
-rolled back).
+applies rollback actions in reverse registration order (last registered =
+first rolled back).
 
 ### Rollback Safety
 
-Account adjustment batches run within a single engine call. No external system
-(venue, risk aggregator) observes intermediate state between elements. This
-means **rollback by absolute value is safe**: a policy can capture the current
-value before modification and restore it on rollback without risking
-inconsistency.
+Account adjustment batches run within a single engine call. No external
+system (venue, risk aggregator) observes intermediate state between
+elements, so **rollback by absolute value is safe**: a policy can capture
+the current value before modification and restore it on rollback without
+risking inconsistency.
 
-This is different from the pre-trade pipeline, where a reservation may be
-observed by external systems between creation and finalization. Pre-trade
-policies should prefer delta-based rollback.
+The pre-trade pipeline is different: a reservation may be observed by
+external systems between creation and finalization, so pre-trade policies
+should prefer delta-based rollback.
 
 ### Example: Balance Limit Policy
 
@@ -258,8 +271,10 @@ The policy below tracks cumulative adjustment totals per asset and rejects the
 batch if any asset exceeds a configured limit. On rejection, all previously
 accumulated totals are rolled back to their state before the batch started.
 
-Go:
+<details>
+<summary>Go</summary>
 
+<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
 ```go
 type CumulativeLimitPolicy struct {
   maxCumulative param.Volume
@@ -287,8 +302,8 @@ func (v *CumulativeLimitPolicy) PerformPreTradeCheck(
 
 func (v *CumulativeLimitPolicy) ApplyExecutionReport(
   model.ExecutionReport,
-) bool {
-  return false
+) []reject.AccountBlock {
+  return nil
 }
 
 func (v *CumulativeLimitPolicy) ApplyAccountAdjustment(
@@ -303,8 +318,12 @@ func (v *CumulativeLimitPolicy) ApplyAccountAdjustment(
 }
 ```
 
-Python:
+</details>
 
+<details>
+<summary>Python</summary>
+
+<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 import openpit
 
@@ -368,8 +387,12 @@ class CumulativeLimitPolicy(openpit.pretrade.Policy):
         )
 ```
 
-Rust:
+</details>
 
+<details>
+<summary>Rust</summary>
+
+<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use std::sync::Arc;
 
@@ -499,3 +522,5 @@ where
     }
 }
 ```
+
+</details>

@@ -1,6 +1,6 @@
 # Architecture
 
-This page describes the current public architecture of OpenPit.
+Public architecture of OpenPit and its integration model.
 
 ## Design Goals
 
@@ -10,12 +10,6 @@ This page describes the current public architecture of OpenPit.
 - `Fail-safe by default`: unfinalized reservations roll back automatically
 - `Financially precise`: domain values use exact decimal semantics through
   `param` types
-
-## Current SDKs
-
-- Go [module `go.openpit.dev/openpit`](https://go.openpit.dev/openpit)
-- Python [package `openpit`](https://pypi.org/project/openpit/)
-- Rust [crate `openpit`](https://crates.io/crates/openpit)
 
 ## Public API Areas
 
@@ -47,15 +41,12 @@ This page describes the current public architecture of OpenPit.
 Current engine behavior:
 
 - Policy names must be unique across both stages.
-- Engine handle threading capability follows from the chosen sync policy. Full
-  sync supports concurrent invocation on the same handle; Local sync keeps the
-  handle single-threaded; Account sync supports sequential cross-thread access
-  with caller-pinned per-account chains. See [Threading
-  Contract](Threading-Contract).
+- Threading capability of the engine handle follows from the chosen sync
+  policy. See [Threading Contract](Threading-Contract).
 - A deferred request or reservation depends on the engine instance that
   created it.
-- Account-adjustment batch validation is atomic: first reject aborts the whole
-  batch.
+- Account-adjustment batch validation is atomic: the first reject aborts the
+  whole batch.
 
 ## Order, Execution Report and Account Adjustment Contracts
 
@@ -79,56 +70,22 @@ wrapper composition is documented in [Custom Rust Types](Custom-Rust-Types).
 
 ## Two-Stage Pipeline
 
-OpenPit separates early admission checks from main-stage checks that may reserve
-state.
+OpenPit separates early admission checks from main-stage checks that may
+reserve state. The start stage stops at the first reject; the main stage
+evaluates every registered policy, aggregates rejects, and rolls back collected
+mutations if any reject is produced.
 
-```text
-Order
-  │
-  ▼
-Start stage
-  │
-  ├─ Reject
-  ▼
-Pre-trade request
-  │
-  ▼
-Execute request
-  │
-  ├─ Reject list
-  ▼
-Pre-trade reservation
-  │
-  ├─ Commit
-  └─ Rollback
-```
-
-Stage semantics:
-
-- `Start stage` stops at the first reject.
-- `Main stage` evaluates all configured policies.
-- If any main-stage policy rejects, accumulated mutations roll back before the
-  reject list is returned.
+See [Pre-trade Pipeline](Pre-trade-Pipeline) for the full lifecycle, return
+types, and code examples.
 
 ## Account Adjustment Pipeline
 
-`Account adjustment` is validated through a dedicated atomic batch flow:
+`Account adjustment` validation runs as an atomic batch: deterministic
+traversal by batch and policy registration order, first reject aborts,
+all-or-nothing outcome.
 
-```text
-Account adjustment batch
-  │
-  ▼
-Batch validation
-  │
-  ├─ Accepted batch
-  └─ Rejected batch { failed index, reject reason }
-```
-
-Semantics:
-
-- Deterministic traversal by batch order and policy registration order
-- First reject stops evaluation
-- All-or-nothing batch outcome
+See [Account Adjustments](Account-Adjustments) for the data model and
+rollback rules.
 
 ## State Changes
 
@@ -142,7 +99,7 @@ Current public mutation kinds are:
 
 ## Current Boundaries
 
-OpenPit is intentionally narrow in scope:
+OpenPit is intentionally narrow:
 
 - It is a pre-trade engine, not an OMS or EMS.
 - It does not provide persistence or external data sources.
