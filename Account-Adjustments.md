@@ -204,8 +204,31 @@ let adjustments = vec![
     },
 ];
 
+struct AcceptAllAdjustments;
+
+impl openpit::pretrade::PreTradePolicy<(), (), AccountAdjustment>
+    for AcceptAllAdjustments
+{
+    fn name(&self) -> &'static str {
+        "AcceptAllAdjustments"
+    }
+
+    fn apply_account_adjustment(
+        &self,
+        _ctx: &openpit::AccountAdjustmentContext,
+        _account_id: openpit::param::AccountId,
+        _adjustment: &AccountAdjustment,
+        _mutations: &mut openpit::Mutations,
+    ) -> Result<(), openpit::pretrade::Rejects> {
+        Ok(())
+    }
+}
+
 // The engine validates the whole batch atomically.
-let engine = Engine::<(), (), AccountAdjustment>::builder().build()?;
+let engine = Engine::builder::<(), (), AccountAdjustment>()
+    .no_sync()
+    .pre_trade(AcceptAllAdjustments)
+    .build()?;
 let result = engine.apply_account_adjustment(account_id, &adjustments);
 assert!(result.is_ok());
 ```

@@ -387,8 +387,8 @@ where
         Ok(())
     }
 
-    fn apply_execution_report(&self, _report: &ExecutionReport) -> bool {
-        false
+    fn apply_execution_report(&self, _report: &ExecutionReport) -> Vec<AccountBlock> {
+        vec![]
     }
 }
 ```
@@ -691,8 +691,8 @@ where
         Ok(())
     }
 
-    fn apply_execution_report(&self, _report: &ExecutionReport) -> bool {
-        false
+    fn apply_execution_report(&self, _report: &ExecutionReport) -> Vec<AccountBlock> {
+        vec![]
     }
 }
 ```

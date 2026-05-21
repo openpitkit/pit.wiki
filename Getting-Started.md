@@ -376,7 +376,8 @@ use openpit::{Engine, Instrument};
 let usd = Asset::new("USD")?;
 
 # 1. Build the engine (one time at the platform initialization).
-let builder = Engine::builder().no_sync();
+type Report = WithExecutionReportOperation<WithFinancialImpact<()>>;
+let builder = Engine::builder::<OrderOperation, Report, ()>().no_sync();
 
 let pnl_bounds = PnlBoundsKillSwitchPolicy::new(
     [PnlBoundsBrokerBarrier {

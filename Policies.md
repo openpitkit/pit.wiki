@@ -64,9 +64,9 @@ Method names per language:
 
 <details><summary>Rust</summary>
 
-- `Engine::builder().full_sync()`
-- `Engine::builder().no_sync()`
-- `Engine::builder().account_sync()`
+- `Engine::builder::<OrderOperation, (), ()>().full_sync()`
+- `Engine::builder::<OrderOperation, (), ()>().no_sync()`
+- `Engine::builder::<OrderOperation, (), ()>().account_sync()`
 
 The choice depends on the embedding; the SDK does not impose a default.
 
@@ -135,6 +135,66 @@ the same shard and are processed sequentially.
 
 </details>
 
+## Account Blocking by Engine
+
+The engine maintains an internal blocked-accounts registry that lives next to
+the policy chain. When a policy emits a reject with `scope = account`, or
+signals a kill switch from `apply execution report`, the engine records the
+affected account and short-circuits every subsequent pre-trade request for
+that account before any policy runs.
+
+The block is owned by the engine, not by the policy. A policy must not keep
+its own "this account is blocked" flag and must not re-check it on every
+order: returning the reject once is the entire contract. Once a block is
+recorded, the engine guarantees the policy is not invoked again for that
+account until the block is cleared.
+
+### When the engine records a block
+
+- A `start stage` callback returns rejects that include `scope = account`.
+- A `main stage` callback returns rejects that include `scope = account`.
+- `apply execution report` returns a non-empty list of `AccountBlock` values
+  (a kill switch).
+
+**Caution:** returning a `Reject` with `scope = account` from any pre-trade
+stage triggers an irreversible account block, cleared only by rebuilding the
+engine. A policy that intends to reject only the current order, for example
+for a transient condition that may resolve on its own, must use
+`scope = order` instead.
+
+Only the first `AccountBlock` recorded for an account is kept. Later
+recordings for the same account are no-ops - first cause wins. When
+`apply execution report` is dispatched across policies, the engine records
+only the first `AccountBlock` from the first policy that returned a non-empty
+list. Remaining blocks, whether from the same policy or from later policies,
+are still returned to the caller in `PostTradeResult.account_blocks` but do
+not affect the registry.
+
+### What gets blocked
+
+- If the offending order or report exposes an `account_id`, only that account
+  is blocked, across every settlement asset and instrument.
+- If the order or report cannot produce an `account_id`, the engine activates
+  a global block and rejects every subsequent pre-trade request, regardless of
+  account.
+
+### What the caller observes
+
+- For blocks triggered by start-stage or main-stage rejects, future rejects on
+  that account carry `code = AccountBlocked` and replay the `policy`, `reason`,
+  and `details` from the original reject.
+- For blocks triggered by `apply execution report`, future rejects replay the
+  `code`, `reason`, and `details` from the `AccountBlock` the policy emitted
+  (for example `PnlKillSwitchTriggered`).
+- While any block is active and an order arrives without an `account_id`, the
+  engine rejects it with `MissingRequiredField` and the order scope.
+
+### When a block is cleared
+
+A blocked account stays blocked until the engine is rebuilt. There is no
+implicit unblock: rerunning the original check, replaying the order, retrying
+the request, or letting time pass does not lift the block.
+
 ## Built-in Policies
 
 The current built-in policies are all start-stage policies.
@@ -172,7 +232,7 @@ Rejects:
 use openpit::pretrade::policies::OrderValidationPolicy;
 use openpit::{Engine, OrderOperation};
 
-let engine = Engine::<OrderOperation>::builder()
+let engine = Engine::builder::<OrderOperation, (), ()>()
     .no_sync()
     .pre_trade(OrderValidationPolicy::new())
     .build()?;
@@ -226,6 +286,14 @@ attempts count against the limit to prevent bypass by retrying.
 - **Account+Asset axis**: limit per account and settlement asset pair. Uses a
   precise sliding-window log.
 
+**Caution:** `RateLimitAccountBarrier` and `RateLimitAccountAssetBarrier`
+reject with `scope = account` on breach. The engine records the affected
+account in its blocked-accounts registry on the first breach, which turns
+what would otherwise be a window-bound rate limit into a permanent account
+block cleared only by rebuilding the engine. Choose these axes only when that
+escalation is intended; use the broker or asset axes (both reject with
+`scope = order`) when a transient cap is enough.
+
 All configured axes are incremented and checked on every call. Checks run in
 order: broker -> asset -> account -> account+asset.
 
@@ -270,7 +338,7 @@ use openpit::{
 };
 
 type Report = WithExecutionReportOperation<WithFinancialImpact<()>>;
-let builder = Engine::<OrderOperation, Report>::builder().no_sync();
+let builder = Engine::builder::<OrderOperation, Report, ()>().no_sync();
 let policy = RateLimitPolicy::new(
     Some(RateLimitBrokerBarrier {
         limit: RateLimit {
@@ -416,7 +484,7 @@ let policy = OrderSizeLimitPolicy::new(
     [],
 )?;
 
-let engine = Engine::<OrderOperation>::builder()
+let engine = Engine::builder::<OrderOperation, (), ()>()
     .no_sync()
     .pre_trade(policy)
     .build()?;
@@ -496,8 +564,10 @@ engine, err := openpit.NewEngineBuilder().
 ### PnlBoundsKillSwitchPolicy
 
 Tracks accumulated realized P&L and blocks new orders when it moves outside
-configured bounds. After a kill switch triggers for an account and settlement
-asset, that account remains blocked for that asset until the engine is rebuilt.
+configured bounds. After a kill switch triggers, the engine blocks the
+affected `account id` from every subsequent pre-trade request across all
+settlement assets - see [Account Blocking by Engine](#account-blocking-by-engine)
+for how the block is recorded and cleared.
 
 **What it controls (by axis):**
 
@@ -567,7 +637,7 @@ use openpit::{
 };
 
 type Report = WithExecutionReportOperation<WithFinancialImpact<()>>;
-let builder = Engine::<OrderOperation, Report>::builder().no_sync();
+let builder = Engine::builder::<OrderOperation, Report, ()>().no_sync();
 let policy = PnlBoundsKillSwitchPolicy::new(
     [PnlBoundsBrokerBarrier {
         settlement_asset: Asset::new("USD")?,
