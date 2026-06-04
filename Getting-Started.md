@@ -77,14 +77,6 @@ func main() {
  if err != nil {
   log.Fatal(err)
  }
- maxBrokerQty, err := param.NewQuantityFromString("10000")
- if err != nil {
-  log.Fatal(err)
- }
- maxBrokerNotional, err := param.NewVolumeFromString("5000000")
- if err != nil {
-  log.Fatal(err)
- }
 
  // 1. Build the engine (one time at the platform initialization).
  engine, err := openpit.NewEngineBuilder().
@@ -124,8 +116,8 @@ func main() {
     BrokerBarrier(
      policies.OrderSizeBrokerBarrier{
       Limit: policies.OrderSizeLimit{
-       MaxQuantity: maxBrokerQty,
-       MaxNotional: maxBrokerNotional,
+       MaxQuantity: maxQty,
+       MaxNotional: maxNotional,
       },
      },
     ),
@@ -144,7 +136,7 @@ func main() {
   log.Fatal(err)
  }
  op.SetInstrument(param.NewInstrument(aapl, usd))
- op.SetAccountID(param.NewAccountIDFromInt(99224416))
+ op.SetAccountID(param.NewAccountIDFromUint64(99224416))
  op.SetSide(param.SideBuy)
  price, _ := param.NewPriceFromString("185")
  qty, _ := param.NewQuantityFromString("100")
@@ -198,7 +190,7 @@ func main() {
  report := model.NewExecutionReport()
  reportOp := model.NewExecutionReportOperation()
  reportOp.SetInstrument(param.NewInstrument(aapl, usd))
- reportOp.SetAccountID(param.NewAccountIDFromInt(99224416))
+ reportOp.SetAccountID(param.NewAccountIDFromUint64(99224416))
  reportOp.SetSide(param.SideBuy)
  report.SetOperation(reportOp)
 
@@ -228,13 +220,15 @@ func main() {
 <details>
 <summary>Python</summary>
 
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_readme.py -->
 ```python
 import datetime
 import openpit
 import openpit.pretrade.policies
 
 # 1. Build the engine (one time at the platform initialization).
+max_qty = openpit.param.Quantity("500")
+max_notional = openpit.param.Volume("100000")
 engine = (
     openpit.Engine.builder()
     .no_sync()
@@ -261,21 +255,21 @@ engine = (
     )
     .builtin(
         openpit.pretrade.policies.build_order_size_limit()
-        .asset_barriers(
-            openpit.pretrade.policies.OrderSizeAssetBarrier(
-                limit=openpit.pretrade.policies.OrderSizeLimit(
-                    max_quantity=openpit.param.Quantity("500"),
-                    max_notional=openpit.param.Volume("100000"),
-                ),
-                settlement_asset="USD",
-            ),
-        )
         .broker_barrier(
             openpit.pretrade.policies.OrderSizeBrokerBarrier(
                 limit=openpit.pretrade.policies.OrderSizeLimit(
-                    max_quantity=openpit.param.Quantity("10000"),
-                    max_notional=openpit.param.Volume("5000000"),
+                    max_quantity=max_qty,
+                    max_notional=max_notional,
                 ),
+            )
+        )
+        .asset_barriers(
+            openpit.pretrade.policies.OrderSizeAssetBarrier(
+                limit=openpit.pretrade.policies.OrderSizeLimit(
+                    max_quantity=max_qty,
+                    max_notional=max_notional,
+                ),
+                settlement_asset="USD",
             ),
         )
     )
@@ -286,7 +280,7 @@ engine = (
 order = openpit.Order(
     operation=openpit.OrderOperation(
         instrument=openpit.Instrument("AAPL", "USD"),
-        account_id=openpit.param.AccountId.from_u64(99224416),
+        account_id=openpit.param.AccountId.from_int(99224416),
         side=openpit.param.Side.BUY,
         trade_amount=openpit.param.TradeAmount.quantity(100.0),
         price=openpit.param.Price(185.0),
@@ -339,7 +333,7 @@ reservation.commit()
 report = openpit.ExecutionReport(
     operation=openpit.ExecutionReportOperation(
         instrument=openpit.Instrument("AAPL", "USD"),
-        account_id=openpit.param.AccountId.from_u64(99224416),
+        account_id=openpit.param.AccountId.from_int(99224416),
         side=openpit.param.Side.BUY,
     ),
     financial_impact=openpit.FinancialImpact(
@@ -361,9 +355,8 @@ assert not result.account_blocks
 <details>
 <summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+<!-- Test mirror: pit/crates/openpit/tests/examples_readme.rs -->
 ```rust
-use std::str::FromStr;
 use std::time::Duration;
 
 use openpit::{
@@ -374,8 +367,7 @@ use openpit::param::{
     AccountId, Asset, Fee, Pnl, Price, Quantity, Side, TradeAmount, Volume,
 };
 use openpit::pretrade::policies::{
-    OrderSizeAssetBarrier, OrderSizeBrokerBarrier,
-    OrderSizeLimit, OrderSizeLimitPolicy,
+    OrderSizeAssetBarrier, OrderSizeBrokerBarrier, OrderSizeLimit, OrderSizeLimitPolicy,
     OrderValidationPolicy,
     PnlBoundsBrokerBarrier, PnlBoundsKillSwitchPolicy,
     RateLimit, RateLimitBrokerBarrier, RateLimitPolicy,
@@ -385,11 +377,12 @@ use openpit::{Engine, Instrument};
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 let usd = Asset::new("USD")?;
 
-# 1. Build the engine (one time at the platform initialization).
+// 1. Build the engine builder.
 type Report = WithExecutionReportOperation<WithFinancialImpact<()>>;
 let builder = Engine::builder::<OrderOperation, Report, ()>().no_sync();
 
-let pnl_bounds = PnlBoundsKillSwitchPolicy::new(
+// 2. Configure policies.
+let pnl_policy = PnlBoundsKillSwitchPolicy::new(
     [PnlBoundsBrokerBarrier {
         settlement_asset: usd.clone(),
         lower_bound: Some(Pnl::from_str("-1000")?),
@@ -399,7 +392,7 @@ let pnl_bounds = PnlBoundsKillSwitchPolicy::new(
     builder.storage_builder(),
 )?;
 
-let rate_limit = RateLimitPolicy::new(
+let rate_limit_policy = RateLimitPolicy::new(
     Some(RateLimitBrokerBarrier {
         limit: RateLimit {
             max_orders: 100,
@@ -412,31 +405,32 @@ let rate_limit = RateLimitPolicy::new(
     builder.storage_builder(),
 )?;
 
+let size_policy = OrderSizeLimitPolicy::new(
+    Some(OrderSizeBrokerBarrier {
+        limit: OrderSizeLimit {
+            max_quantity: Quantity::from_str("500")?,
+            max_notional: Volume::from_str("100000")?,
+        },
+    }),
+    [OrderSizeAssetBarrier {
+        limit: OrderSizeLimit {
+            max_quantity: Quantity::from_str("500")?,
+            max_notional: Volume::from_str("100000")?,
+        },
+        settlement_asset: usd.clone(),
+    }],
+    [],
+)?;
+
+// 3. Build the engine (one time at the platform initialization).
 let engine = builder
     .pre_trade(OrderValidationPolicy::new())
-    .pre_trade(pnl_bounds)
-    .pre_trade(rate_limit)
-    .pre_trade(
-        OrderSizeLimitPolicy::new(
-            Some(OrderSizeBrokerBarrier {
-                limit: OrderSizeLimit {
-                    max_quantity: Quantity::from_str("10000")?,
-                    max_notional: Volume::from_str("5000000")?,
-                },
-            }),
-            [OrderSizeAssetBarrier {
-                limit: OrderSizeLimit {
-                    max_quantity: Quantity::from_str("500")?,
-                    max_notional: Volume::from_str("100000")?,
-                },
-                settlement_asset: usd.clone(),
-            }],
-            [],
-        )?,
-    )
+    .pre_trade(pnl_policy)
+    .pre_trade(rate_limit_policy)
+    .pre_trade(size_policy)
     .build()?;
 
-# 3. Check an order.
+// 3. Check an order.
 let order = OrderOperation {
     instrument: Instrument::new(
         Asset::new("AAPL")?,
@@ -459,17 +453,17 @@ let request = engine.start_pre_trade(order)?;
 # heavy-duty checks, other work on the request can be performed simply by
 # holding the request object.
 
-# 5. Real pre-trade and risk control.
-let reservation = request.execute()?;
+// 5. Real pre-trade and risk control.
+let mut reservation = request.execute()?;
 
-# Optional shortcut for the same two-stage flow:
-# let reservation = engine.execute_pre_trade(order)?;
+// Optional shortcut for the same two-stage flow:
+// let reservation = engine.execute_pre_trade(order)?;
 
-# 6. If the request is successfully sent to the venue, it must be committed.
-# The rollback must be called otherwise to revert all performed reservations.
+// 6. If the request is successfully sent to the venue, it must be committed.
+// The rollback must be called otherwise to revert all performed reservations.
 reservation.commit();
 
-# 5. The order goes to the venue and returns with an execution report.
+// 5. The order goes to the venue and returns with an execution report.
 let report = WithExecutionReportOperation {
     inner: WithFinancialImpact {
         inner: (),
@@ -490,9 +484,9 @@ let report = WithExecutionReportOperation {
 
 let result = engine.apply_execution_report(&report);
 
-# 6. After each execution report is applied, the system may report that it has
-# been determined in advance that all subsequent requests will be rejected if
-# the account status does not change.
+// 6. After each execution report is applied, the system may report that it has
+// been determined in advance that all subsequent requests will be rejected if
+// the account status does not change.
 assert!(result.account_blocks.is_empty());
 # Ok(())
 # }
@@ -534,15 +528,17 @@ reservation.Commit()
 
 <!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
+# The shortcut runs start stage and main stage as one convenience call.
 execute_result = engine.execute_pre_trade(order=order)
-if not execute_result:
-    messages = ", ".join(
-        f"{reject.policy} [{reject.code}]: {reject.reason}: {reject.details}"
-        for reject in execute_result.rejects
-    )
-    raise RuntimeError(messages)
-
-execute_result.reservation.commit()
+if execute_result:
+    # Finalization is still explicit even when the two stages are composed.
+    execute_result.reservation.commit()
+else:
+    for reject in execute_result.rejects:
+        print(
+            f"rejected by {reject.policy} "
+            f"[{reject.code}]: {reject.reason}: {reject.details}"
+        )
 ```
 
 </details>
@@ -552,10 +548,14 @@ execute_result.reservation.commit()
 
 <!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
 ```rust
-let reservation = match engine.execute_pre_trade(order) {
-    Ok(reservation) => reservation,
+// The shortcut runs start stage and main stage as one convenience call.
+match engine.execute_pre_trade(order) {
+    Ok(mut reservation) => {
+        // Finalization is still explicit even when the two stages are composed.
+        reservation.commit()
+    }
     Err(rejects) => {
-        for reject in &rejects {
+        for reject in rejects.iter() {
             eprintln!(
                 "rejected by {} [{}]: {} ({})",
                 reject.policy,
@@ -564,11 +564,8 @@ let reservation = match engine.execute_pre_trade(order) {
                 reject.details
             );
         }
-        return;
     }
-};
-
-reservation.commit();
+}
 ```
 
 </details>

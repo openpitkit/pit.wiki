@@ -1,0 +1,598 @@
+<!-- markdownlint-disable MD010 MD033 -->
+# Spot Funds
+
+**Never let an order spend money the account does not have.** Spot Funds is
+OpenPit's real-time solvency gate. A single registration turns the engine into a
+hard pre-trade control that sees every order, reserves the exact funds it would
+consume, and rejects — deterministically, in microseconds — anything the account
+cannot actually pay for. No order can bypass it.
+
+It is the control most teams adopt first, because it eliminates the single most
+expensive class of trading incident: the over-spend. Oversells, double-spends,
+and "phantom buying power" simply cannot happen when every working order is
+backed by funds that were verified and set aside before the order ever left the
+building.
+
+## Why It Matters
+
+- **Zero over-spend, by construction.** Funds are reserved before an order is
+  accepted and released the instant it is cancelled or filled. The account can
+  never commit to more than it holds.
+- **Penny-accurate accounting.** A per-`(account, asset)` ledger tracks
+  spendable, reserved, and incoming funds across the full order lifecycle, with
+  exact-decimal arithmetic — no floating-point drift.
+- **Built for the hot path.** A pure in-memory control with no I/O on the
+  critical path: solvency checks run inline with order submission at trading
+  latency.
+- **Reconcilable.** Every balance change emits a signed delta and the resulting
+  absolute, so your books stay provably in step with the engine's.
+- **Spot, long-only, no leverage.** A deliberately conservative model: an
+  account spends only what it owns. The right control for cash trading desks,
+  custody-backed venues, and any flow where credit risk is not on the table.
+
+## What It Can Do
+
+- **Solvency gating on every order** — buys are gated against the settlement
+  asset, sells against the underlying asset.
+- **Two ways to size an order** — by **quantity** (units of the instrument) or
+  by **volume** (notional to spend in the settlement currency). See
+  [Order Sizing](#order-sizing).
+- **Limit and market orders** — priced orders out of the box; market orders
+  priced live from a [market-data](Market-Data) feed with a configurable
+  worst-case slippage cushion.
+- **Configurable market-order pricing** — price from the quote mark or from the
+  top of book (`ask` for buys, `bid` for sells), with per-instrument slippage
+  overrides that can be further narrowed to a specific account or
+  [account group](Account-Groups).
+- **Full holdings lifecycle** — reserve on accept, consume on fill, release on
+  cancel or partial, all handled automatically.
+- **Negative and zero prices** — handled correctly, including the rare cases
+  where a sell *reserves* settlement instead of acquiring it.
+- **Explicit commit / rollback** — reservations are two-phase, so a failed
+  downstream submission never leaks held funds.
+- **Manager-driven balances** — seed and adjust funds through the auditable
+  [account-adjustment](Account-Adjustments) pipeline; the policy never invents
+  funds.
+- **Venue-side shortfall modelling** — manager-set `held` adjustments may go
+  negative to reflect funds encumbered outside the engine.
+- **Three-binding parity** — identical behaviour and examples across Rust, Go,
+  and Python.
+
+## What It Controls
+
+For each `(account, asset)` pair the policy maintains a holdings slot with three
+independent buckets:
+
+- `available`: spendable funds not committed to any working order.
+- `held`: funds reserved against working orders, no longer spendable.
+- `incoming`: expected future inflow that has not yet settled into `available`.
+
+A buy reserves settlement-asset funds; a sell reserves the underlying asset. The
+amount a new order may commit is bounded by `available` net of any manager-set
+`held` shortfall. When the required amount is not present the order is rejected
+with `InsufficientFunds` and no state changes.
+
+## Order Sizing
+
+An order's size can be expressed two ways, and the policy reserves the correct
+funds for either:
+
+- **By quantity** (`TradeAmount::Quantity`) — a number of instrument units. This
+  is the familiar "buy 10 AAPL" form.
+- **By volume** (`TradeAmount::Volume`) — a notional amount to spend in the
+  settlement currency, e.g. "buy 2000 USD worth of AAPL". The policy derives the
+  rest from the price.
+
+How each is reserved:
+
+<!-- markdownlint-disable MD013 MD060 -->
+| Side | By quantity | By volume |
+|------|-------------|-----------|
+| **Buy** | Holds `price × quantity` of the settlement asset. | Holds the volume directly — exactly the notional you named — as settlement. |
+| **Sell** | Reserves `quantity` of the underlying asset. | Derives `quantity = volume / price`, then reserves that quantity of the underlying. |
+<!-- markdownlint-enable MD013 MD060 -->
+
+A **volume sell needs a price** to convert notional into a quantity: it uses the
+order's limit price, or a live quote when the policy has a market-data bundle. A
+quantity sell does not need one — only the underlying leg is gated, and the
+settlement cash is reconciled later on the signed fill.
+
+Both forms compose with limit and market orders alike, and the sign of the price
+is honoured throughout (a negative price flips which leg actually carries the
+reservation).
+
+## Holdings Lifecycle
+
+The policy moves funds between buckets across the order lifecycle:
+
+1. **Reserve** — a passing order moves the order amount from `available` to
+   `held`. A buy of 10 units at a `price` of 200 holds 2000 of the settlement
+   asset; `available` drops by 2000.
+2. **Fill** — an execution report consumes the filled portion from `held`
+   (outflow) and credits the acquired asset to `available` (inflow). A full fill
+   of the example order consumes 2000 of the settlement asset from `held` and
+   credits 10 of the underlying to its `available`.
+3. **Cancel / partial** — when an order ends with an unfilled remainder, that
+   remainder is released from `held` back to `available`. A cancel after filling
+   4 of 10 units releases 6 × 200 = 1200 back to `available`.
+
+Reservations are explicit: after `execute_pre_trade` accepts an order the caller
+must `commit` the reservation once the order is accepted downstream, or
+`rollback` if submission fails.
+
+> **The lock price is mandatory for reconciliation.** The fill and cancel steps
+> above do not re-price from a live quote — they reconcile against the exact
+> price the order was *reserved* at, carried in the order's
+> [pre-trade lock](Pre-Trade-Lock). You **must** read the lock off the
+> reservation, persist it, and attach it to every execution report for the
+> order until the final report. A buy whose execution report arrives without its
+> lock price cannot be reconciled and blocks the account with
+> `MissingRequiredField`. This also governs restart recovery — see
+> [Pre-Trade Lock → Surviving a Restart](Pre-Trade-Lock#surviving-a-restart).
+
+## Seeding Balances
+
+The policy never invents funds. Initial balances are loaded exclusively through
+the [account adjustment](Account-Adjustments) pipeline. A missing holdings slot
+is treated as zero, so an unseeded account cannot buy or sell anything.
+
+Use an absolute balance adjustment to establish a starting balance and a delta
+adjustment to move it. Manager-initiated `held` adjustments are allowed to go
+negative to model a venue-side shortfall: net spendable is `available` plus
+`held`, so a `held` of -2000 against an `available` of 2000 leaves nothing
+spendable.
+
+Every adjustment returns a per-asset outcome carrying both the applied `delta`
+and the resulting `absolute` value. Persisting those deltas is how an embedding
+keeps its own books in step with the engine — see
+[Balance Reconciliation](Balance-Reconciliation).
+
+## Limit-Only Mode (Default)
+
+By default the policy operates in limit-only mode: every order must carry a
+`price`. An order without a price is a market order, and in limit-only mode it is
+rejected with `UnsupportedOrderType`. This is the right default when the
+embedding only submits priced orders.
+
+<details><summary>Go</summary>
+
+<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+```go
+// Limit-only spot funds: register first in the policy list.
+engine, err := openpit.NewEngineBuilder().
+    FullSync().
+    Builtin(policies.BuildSpotFunds()).
+    Build()
+if err != nil {
+    panic(err)
+}
+defer engine.Stop()
+
+accountID := param.NewAccountIDFromUint64(99224416)
+
+// Seed 10000 USD of available funds through the account-adjustment pipeline.
+usd, _ := param.NewAsset("USD")
+total, _ := param.NewPositionSizeFromString("10000")
+seed, _ := model.NewAccountAdjustmentFromValues(model.AccountAdjustmentValues{
+    BalanceOperation: optional.Some(
+        model.NewAccountAdjustmentBalanceOperationFromValues(
+            model.AccountAdjustmentBalanceOperationValues{Asset: optional.Some(usd)},
+        ),
+    ),
+    Amount: optional.Some(
+        model.NewAccountAdjustmentAmountFromValues(model.AccountAdjustmentAmountValues{
+            Balance: optional.Some(param.NewAbsoluteAdjustmentAmount(total)),
+        }),
+    ),
+})
+rejects, _, err := engine.ApplyAccountAdjustment(accountID, []model.AccountAdjustment{seed})
+if err != nil {
+    panic(err)
+}
+if rejects.IsSet() {
+    panic("unexpected rejects")
+}
+
+// Buy 10 AAPL @ 200 holds 2000 USD; available drops to 8000.
+order := model.NewOrder()
+op := order.EnsureOperationView()
+aapl, _ := param.NewAsset("AAPL")
+op.SetInstrument(param.NewInstrument(aapl, usd))
+op.SetAccountID(accountID)
+op.SetSide(param.SideBuy)
+qty, _ := param.NewQuantityFromString("10")
+price, _ := param.NewPriceFromString("200")
+op.SetTradeAmount(param.NewQuantityTradeAmount(qty))
+op.SetPrice(price)
+
+reservation, execRejects, err := engine.ExecutePreTrade(order)
+if err != nil {
+    panic(err)
+}
+if execRejects != nil {
+    panic("unexpected post-trade rejects")
+}
+reservation.CommitAndClose()
+```
+
+</details>
+
+<details><summary>Python</summary>
+
+<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+```python
+import openpit
+import openpit.pretrade.policies
+
+# Limit-only spot funds: register first in the policy list.
+engine = (
+    openpit.Engine.builder()
+    .no_sync()
+    .builtin(openpit.pretrade.policies.build_spot_funds())
+    .build()
+)
+
+account_id = openpit.param.AccountId.from_int(99224416)
+
+# Seed 10000 USD of available funds through the account-adjustment pipeline.
+seed = openpit.AccountAdjustment(
+    operation=openpit.AccountAdjustmentBalanceOperation(asset="USD"),
+    amount=openpit.AccountAdjustmentAmount(
+        balance=openpit.param.AdjustmentAmount.absolute(
+            openpit.param.PositionSize(10000)
+        )
+    ),
+)
+seed_result = engine.apply_account_adjustment(
+    account_id=account_id, adjustments=[seed]
+)
+assert seed_result.ok
+
+# Buy 10 AAPL @ 200 holds 2000 USD; available drops to 8000.
+order = openpit.Order(
+    operation=openpit.OrderOperation(
+        instrument=openpit.Instrument("AAPL", "USD"),
+        account_id=account_id,
+        side=openpit.param.Side.BUY,
+        trade_amount=openpit.param.TradeAmount.quantity("10"),
+        price=openpit.param.Price("200"),
+    ),
+)
+result = engine.execute_pre_trade(order=order)
+assert result.ok
+result.reservation.commit()
+```
+
+</details>
+
+<details><summary>Rust</summary>
+
+<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+```rust
+use openpit::param::{
+    AccountId, AdjustmentAmount, Asset, PositionSize, Price, Quantity, Side, TradeAmount,
+};
+use openpit::pretrade::policies::SpotFundsPolicy;
+use openpit::{
+    AccountAdjustmentAmount, AccountAdjustmentBalanceOperation, AccountAdjustmentBounds,
+    Engine, FullSync, Instrument, OrderOperation, SpotFundsMarketData,
+    WithAccountAdjustmentAmount, WithAccountAdjustmentBalanceOperation,
+    WithAccountAdjustmentBounds, WithExecutionReportFillDetails, WithExecutionReportOperation,
+};
+
+// Report and account-adjustment shapes composed from public SDK wrappers.
+type SpotReport = WithExecutionReportOperation<WithExecutionReportFillDetails<()>>;
+type SpotAdjustment = WithAccountAdjustmentAmount<
+    WithAccountAdjustmentBounds<WithAccountAdjustmentBalanceOperation<()>>,
+>;
+
+let builder = Engine::builder::<OrderOperation, SpotReport, SpotAdjustment>().full_sync();
+// Limit-only mode: no market-data bundle.
+let policy = SpotFundsPolicy::<FullSync, FullSync>::new(
+    None::<SpotFundsMarketData<FullSync>>,
+    builder.storage_builder(),
+);
+let engine = builder.pre_trade(policy).build()?;
+
+let account = AccountId::from_u64(99224416);
+
+// Seed 10000 USD of available funds through the account-adjustment pipeline.
+let seed = WithAccountAdjustmentAmount {
+    inner: WithAccountAdjustmentBounds {
+        inner: WithAccountAdjustmentBalanceOperation {
+            inner: (),
+            operation: AccountAdjustmentBalanceOperation {
+                asset: Asset::new("USD")?,
+                average_entry_price: None,
+            },
+        },
+        bounds: AccountAdjustmentBounds::default(),
+    },
+    amount: AccountAdjustmentAmount {
+        balance: Some(AdjustmentAmount::Absolute(PositionSize::from_str("10000")?)),
+        held: None,
+        incoming: None,
+    },
+};
+engine.apply_account_adjustment(account, &[seed])?;
+
+// Buy 10 AAPL @ 200 holds 2000 USD; available drops to 8000.
+let order = OrderOperation {
+    instrument: Instrument::new(Asset::new("AAPL")?, Asset::new("USD")?),
+    account_id: account,
+    side: Side::Buy,
+    trade_amount: TradeAmount::Quantity(Quantity::from_str("10")?),
+    price: Some(Price::from_str("200")?),
+};
+engine.execute_pre_trade(order)?.commit();
+```
+
+</details>
+
+## Market Orders
+
+To accept market orders (orders without a `price`), give the policy a market-data
+bundle. The bundle prices each market order from a live
+[market-data service](Market-Data-Pricing) and applies a worst-case slippage
+cushion so the held amount is conservative.
+
+The bundle has three parameters:
+
+- **default slippage** in basis points: the buffer added to the quoted price when
+  computing the worst-case commitment. 1500 bps means the policy holds 15% more
+  than the quote implies. The value must not exceed 10000 bps (100%).
+- **pricing source**: `Mark` (default) prices from the quote's mark; `BookTop`
+  prices a buy from the `ask` and a sell from the `bid`. `BookTop` does not fall
+  back to mark — a market buy with no `ask` is rejected with
+  `MarkPriceUnavailable`.
+- **instrument overrides**: per-instrument slippage that replaces the default for
+  a specific registered instrument. An override can be further scoped to a
+  specific account or [account group](Account-Groups); resolution order is
+  account - group - instrument - global.
+
+A market order whose worst-case commitment exceeds `available` is rejected with
+`InsufficientFunds`, exactly like a priced order.
+
+<details><summary>Go</summary>
+
+<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+```go
+// Obtain the market-data builder from the engine builder so the sync mode
+// is derived automatically.
+eb := openpit.NewEngineBuilder().FullSync()
+// A shared market-data service feeds the policy's market-order pricing.
+marketData, err := eb.MarketData(marketdata.InfiniteTTL()).Build()
+if err != nil {
+    panic(err)
+}
+defer marketData.Close()
+
+aapl, _ := param.NewAsset("AAPL")
+usd, _ := param.NewAsset("USD")
+instrument := param.NewInstrument(aapl, usd)
+
+aaplID, err := marketData.Register(instrument)
+if err != nil {
+    panic(err)
+}
+mark, _ := param.NewPriceFromString("200")
+if err := marketData.Push(
+    aaplID,
+    marketdata.NewQuote().WithMark(mark),
+); err != nil {
+    panic(err)
+}
+
+// Spot funds with market orders enabled at 1500 bps worst-case slippage,
+// priced from the quote mark.
+engine, err := eb.
+    Builtin(
+        policies.BuildSpotFunds().
+            WithMarketOrders(marketData, 1500).
+            PricingSource(policies.SpotFundsPricingSourceMark),
+    ).
+    Build()
+if err != nil {
+    panic(err)
+}
+defer engine.Stop()
+
+accountID := param.NewAccountIDFromUint64(99224416)
+total, _ := param.NewPositionSizeFromString("10000")
+seed, _ := model.NewAccountAdjustmentFromValues(model.AccountAdjustmentValues{
+    BalanceOperation: optional.Some(
+        model.NewAccountAdjustmentBalanceOperationFromValues(
+            model.AccountAdjustmentBalanceOperationValues{Asset: optional.Some(usd)},
+        ),
+    ),
+    Amount: optional.Some(
+        model.NewAccountAdjustmentAmountFromValues(model.AccountAdjustmentAmountValues{
+            Balance: optional.Some(param.NewAbsoluteAdjustmentAmount(total)),
+        }),
+    ),
+})
+if _, _, err := engine.ApplyAccountAdjustment(
+    accountID, []model.AccountAdjustment{seed},
+); err != nil {
+    panic(err)
+}
+
+// Market buy (no price): priced at mark 200 + 15% = 230 per unit worst case.
+order := model.NewOrder()
+op := order.EnsureOperationView()
+op.SetInstrument(instrument)
+op.SetAccountID(accountID)
+op.SetSide(param.SideBuy)
+qty, _ := param.NewQuantityFromString("5")
+op.SetTradeAmount(param.NewQuantityTradeAmount(qty))
+
+reservation, execRejects, err := engine.ExecutePreTrade(order)
+if err != nil {
+    panic(err)
+}
+if execRejects != nil {
+    panic("unexpected post-trade rejects")
+}
+reservation.CommitAndClose()
+```
+
+</details>
+
+<details><summary>Python</summary>
+
+<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+```python
+import openpit
+import openpit.marketdata
+import openpit.pretrade.policies
+
+builder = openpit.Engine.builder().no_sync()
+
+# A shared market-data service feeds the policy's market-order pricing.
+market_data = builder.market_data(openpit.marketdata.QuoteTtl.infinite()).build()
+aapl = openpit.Instrument("AAPL", "USD")
+aapl_id = market_data.register(aapl)
+market_data.push(aapl_id, openpit.marketdata.Quote(mark="200"))
+
+# Spot funds with market orders enabled at 1500 bps worst-case slippage.
+engine = (
+    builder.builtin(
+        openpit.pretrade.policies.build_spot_funds().market_data(
+            market_data,
+            default_slippage_bps=1500,
+            pricing_source=openpit.pretrade.policies.SpotFundsPricingSource.MARK,
+        )
+    ).build()
+)
+
+account_id = openpit.param.AccountId.from_int(99224416)
+seed = openpit.AccountAdjustment(
+    operation=openpit.AccountAdjustmentBalanceOperation(asset="USD"),
+    amount=openpit.AccountAdjustmentAmount(
+        balance=openpit.param.AdjustmentAmount.absolute(
+            openpit.param.PositionSize(10000)
+        )
+    ),
+)
+engine.apply_account_adjustment(account_id=account_id, adjustments=[seed])
+
+# Market buy (no price): priced at mark 200 + 15% = 230 per unit worst case.
+order = openpit.Order(
+    operation=openpit.OrderOperation(
+        instrument=aapl,
+        account_id=account_id,
+        side=openpit.param.Side.BUY,
+        trade_amount=openpit.param.TradeAmount.quantity("5"),
+        price=None,
+    ),
+)
+result = engine.execute_pre_trade(order=order)
+assert result.ok
+result.reservation.commit()
+```
+
+</details>
+
+<details><summary>Rust</summary>
+
+<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+```rust
+use std::sync::Arc;
+
+use openpit::param::{
+    AccountId, AdjustmentAmount, Asset, PositionSize, Price, Quantity, Side, TradeAmount,
+};
+use openpit::pretrade::policies::SpotFundsPolicy;
+use openpit::{
+    AccountAdjustmentAmount, AccountAdjustmentBalanceOperation, AccountAdjustmentBounds,
+    Engine, FullSync, Instrument, OrderOperation, Quote, QuoteTtl, SpotFundsMarketData,
+    SpotFundsPricingSource, WithAccountAdjustmentAmount, WithAccountAdjustmentBalanceOperation,
+    WithAccountAdjustmentBounds, WithExecutionReportFillDetails, WithExecutionReportOperation,
+};
+
+type SpotReport = WithExecutionReportOperation<WithExecutionReportFillDetails<()>>;
+type SpotAdjustment = WithAccountAdjustmentAmount<
+    WithAccountAdjustmentBounds<WithAccountAdjustmentBalanceOperation<()>>,
+>;
+
+let builder = Engine::builder::<OrderOperation, SpotReport, SpotAdjustment>().full_sync();
+
+// A shared market-data service feeds the policy's market-order pricing.
+let market_data = builder.market_data(QuoteTtl::Infinite).build();
+let aapl = Instrument::new(Asset::new("AAPL")?, Asset::new("USD")?);
+let aapl_id = market_data.register(aapl.clone())?;
+market_data.push(aapl_id, Quote::new().with_mark(Price::from_str("200")?))?;
+
+// Worst-case slippage of 1500 bps, priced from the quote mark.
+let bundle = SpotFundsMarketData::new(
+    Arc::clone(&market_data),
+    1500,
+    SpotFundsPricingSource::Mark,
+    std::iter::empty(),
+)?;
+let policy = SpotFundsPolicy::<FullSync, FullSync>::new(Some(bundle), builder.storage_builder());
+let engine = builder.pre_trade(policy).build()?;
+
+let account = AccountId::from_u64(99224416);
+let seed = WithAccountAdjustmentAmount {
+    inner: WithAccountAdjustmentBounds {
+        inner: WithAccountAdjustmentBalanceOperation {
+            inner: (),
+            operation: AccountAdjustmentBalanceOperation {
+                asset: Asset::new("USD")?,
+                average_entry_price: None,
+            },
+        },
+        bounds: AccountAdjustmentBounds::default(),
+    },
+    amount: AccountAdjustmentAmount {
+        balance: Some(AdjustmentAmount::Absolute(PositionSize::from_str("10000")?)),
+        held: None,
+        incoming: None,
+    },
+};
+engine.apply_account_adjustment(account, &[seed])?;
+
+// Market buy (no price): priced at mark 200 + 15% = 230 per unit worst case.
+let order = OrderOperation {
+    instrument: aapl,
+    account_id: account,
+    side: Side::Buy,
+    trade_amount: TradeAmount::Quantity(Quantity::from_str("5")?),
+    price: None,
+};
+engine.execute_pre_trade(order)?.commit();
+```
+
+</details>
+
+## Rejects
+
+<!-- markdownlint-disable MD013 MD060 -->
+| Code | Scope | When |
+|------|-------|------|
+| `InsufficientFunds` | `account` | Required amount exceeds spendable funds for the asset. |
+| `UnsupportedOrderType` | `order` | Market order received while in limit-only mode. |
+| `MarkPriceUnavailable` | `account` | Market order priced from a quote field that is missing or stale. |
+| `MissingRequiredField` | `account` | A buy execution report arrives without the [pre-trade lock](Pre-Trade-Lock) price needed to reconcile the settlement leg. |
+<!-- markdownlint-enable MD013 MD060 -->
+
+## Examples
+
+A minimal, copy-paste-friendly integration of this policy in [Go](https://github.com/openpitkit/pit/tree/main/examples/go/spot_funds)
+and [Python](https://github.com/openpitkit/pit/tree/main/examples/python/spot_funds)
+covers the limit-only form end to end. For table-driven scenario testing, the
+`spot_table` tool is available in [Go](https://github.com/openpitkit/pit/tree/main/examples/go/spot_table)
+and [Python](https://github.com/openpitkit/pit/tree/main/examples/python/spot_table),
+with bundled [scenario tables](https://github.com/openpitkit/pit/tree/main/examples/tables/spot).
+
+## Related Pages
+
+- [Pre-Trade Lock](Pre-Trade-Lock) — persist and replay the lock price that
+  reconciles every fill and cancel; required reading for restart recovery.
+- [Account Adjustments](Account-Adjustments) — how to seed and adjust balances.
+- [Balance Reconciliation](Balance-Reconciliation) — keep your own books in step
+  with engine outcomes.
+- [Market Data Pricing](Market-Data-Pricing) — feed live quotes for market-order
+  pricing.
+- [Policies](Policies) — the full built-in policy catalog.

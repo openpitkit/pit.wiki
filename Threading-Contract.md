@@ -16,7 +16,8 @@ from the chosen sync policy:
   account are never concurrent** (sharded workers, one channel per account
   hash, or any equivalent pinning scheme). Without that guarantee,
   concurrent invocation is undefined behavior. Sequential cross-thread
-  invocation is always safe.
+  invocation is always safe. The Go SDK ships an optional
+  [Async Engine](Async-Engine) helper that implements such per-account dispatch.
 
 Runtime migration of the caller between OS threads during one SDK call is
 supported (a goroutine moving across worker threads, a coroutine resuming on

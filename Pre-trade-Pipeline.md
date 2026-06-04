@@ -76,6 +76,12 @@ return-type table above for the per-language name).
   automatically.
 - In Python, finalizing the same reservation twice raises `RuntimeError`.
 
+The reservation also carries a [pre-trade lock](Pre-Trade-Lock): the
+reservation-time context a policy needs to reconcile later. If a registered
+policy (such as [Spot Funds](Spot-Funds)) reconciles fills against what it
+reserved, read the lock off the reservation, persist it, and attach it to every
+execution report for that order - see [Execution Reports](#execution-reports).
+
 ## Rejects
 
 Every reject carries the same public fields across the SDKs:
@@ -101,6 +107,9 @@ The common record-style surface is:
   fees are measured
 - `pnl`: realized P&L contribution
 - `fee`: fee or rebate contribution
+- `lock`: the [pre-trade lock](Pre-Trade-Lock) captured at reservation time;
+  attach the order's stored lock so reconciling policies can settle the
+  reservation. Omitting it can block the account with `MissingRequiredField`.
 
 `PostTradeResult` `account blocks` is non-empty when at least one
 registered policy reports a blocked state after the report is applied.
@@ -251,13 +260,12 @@ let request = engine.start_pre_trade(order).expect("start stage must pass");
 
 // Main stage consumes the deferred request and returns reservation or rejects.
 match request.execute() {
-    Ok(reservation) => {
-        // Commit only after the caller knows the reservation should become
-        // durable.
+    Ok(mut reservation) => {
+        // Commit only after the caller knows the reservation should become durable.
         reservation.commit()
     }
     Err(rejects) => {
-        for reject in &rejects {
+        for reject in rejects.iter() {
             eprintln!(
                 "rejected by {} [{}]: {} ({})",
                 reject.policy,
@@ -331,12 +339,12 @@ else:
 ```rust
 // The shortcut runs start stage and main stage as one convenience call.
 match engine.execute_pre_trade(order) {
-    Ok(reservation) => {
+    Ok(mut reservation) => {
         // Finalization is still explicit even when the two stages are composed.
         reservation.commit()
     }
     Err(rejects) => {
-        for reject in &rejects {
+        for reject in rejects.iter() {
             eprintln!(
                 "rejected by {} [{}]: {} ({})",
                 reject.policy,
@@ -411,5 +419,7 @@ if !result.account_blocks.is_empty() {
 - [Account Adjustments](Account-Adjustments): Non-trade (NTO) batch semantics
   and API
 - [Policies](Policies): Built-in controls and custom policy hooks
+- [Pre-Trade Lock](Pre-Trade-Lock): Persist the reservation lock and replay it
+  on execution reports
 - [Reject Codes](Reject-Codes): Standard business reject codes
 - [Architecture](Architecture): Public integration model

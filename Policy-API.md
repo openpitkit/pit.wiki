@@ -61,7 +61,7 @@ Python exposes a unified policy class over record-style `openpit.Order` and
 Business outcomes are returned, not raised:
 
 - start stage returns `Iterable[PolicyReject]`
-- main stage returns `PolicyDecision`
+- main stage returns `PolicyPreTradeResult`
 - account adjustment returns `PolicyDecision | Iterable[PolicyReject] | tuple[Mutation, ...] | None`
 
 Policies can register:
@@ -110,6 +110,10 @@ func (p *NotionalCapPolicy) Close() {}
 
 func (p *NotionalCapPolicy) Name() string { return "NotionalCapPolicy" }
 
+func (p *NotionalCapPolicy) PolicyGroupID() model.PolicyGroupID {
+    return model.DefaultPolicyGroupID
+}
+
 func (p *NotionalCapPolicy) CheckPreTradeStart(
  pretrade.Context,
  model.Order,
@@ -121,6 +125,7 @@ func (p *NotionalCapPolicy) PerformPreTradeCheck(
  _ pretrade.Context,
  order model.Order,
  _ tx.Mutations,
+ _ pretrade.Result,
 ) []reject.Reject {
  operation, ok := order.Operation().Get()
  if !ok {
@@ -192,7 +197,9 @@ func (p *NotionalCapPolicy) PerformPreTradeCheck(
 }
 
 func (p *NotionalCapPolicy) ApplyExecutionReport(
-  model.ExecutionReport,
+ pretrade.PostTradeContext,
+ model.ExecutionReport,
+ pretrade.PostTradeAdjustments,
 ) []reject.AccountBlock {
  return nil
 }
@@ -202,6 +209,7 @@ func (p *NotionalCapPolicy) ApplyAccountAdjustment(
  param.AccountID,
  model.AccountAdjustment,
  tx.Mutations,
+ pretrade.AccountOutcomes,
 ) []reject.Reject {
  return nil
 }
@@ -234,7 +242,7 @@ class NotionalCapPolicy(openpit.pretrade.Policy):
         self,
         ctx: openpit.pretrade.Context,
         order: openpit.Order,
-    ) -> openpit.pretrade.PolicyDecision:
+    ) -> openpit.pretrade.PolicyPreTradeResult:
         assert order.operation is not None
 
         # Translate the public order surface into one number that this policy
@@ -252,7 +260,7 @@ class NotionalCapPolicy(openpit.pretrade.Policy):
         if requested_notional > self._max_abs_notional:
             # Business validation failures should become explicit rejects,
             # not exceptions.
-            return openpit.pretrade.PolicyDecision.reject(
+            return openpit.pretrade.PolicyPreTradeResult.reject(
                 rejects=[
                     openpit.pretrade.PolicyReject(
                         code=openpit.pretrade.RejectCode.RISK_LIMIT_EXCEEDED,
@@ -268,15 +276,16 @@ class NotionalCapPolicy(openpit.pretrade.Policy):
             )
 
         # This policy only validates. It does not reserve mutable state.
-        return openpit.pretrade.PolicyDecision.accept()
+        return openpit.pretrade.PolicyPreTradeResult.accept()
 
     @typing.override
     def apply_execution_report(
         self,
+        ctx: openpit.pretrade.PostTradeContext,
         report: openpit.ExecutionReport,
-    ) -> bool:
-        _ = report
-        return False
+    ) -> openpit.pretrade.PostTradeResult | None:
+        _ = ctx, report
+        return None
 ```
 
 </details>
@@ -288,7 +297,8 @@ class NotionalCapPolicy(openpit.pretrade.Policy):
 ```rust
 use openpit::param::{TradeAmount, Volume};
 use openpit::pretrade::{
-    PreTradeContext, PreTradePolicy, Reject, RejectCode, RejectScope, Rejects,
+    PolicyPreTradeResult, PostTradeContext, PreTradeContext, PreTradePolicy, Reject,
+    RejectCode, RejectScope, Rejects,
 };
 use openpit::Mutations;
 use openpit::{HasOrderPrice, HasTradeAmount};
@@ -298,10 +308,10 @@ struct NotionalCapPolicy {
     max_abs_notional: Volume,
 }
 
-impl<Order, ExecutionReport> PreTradePolicy<Order, ExecutionReport>
-    for NotionalCapPolicy
+impl<O, R, A, Sync> PreTradePolicy<O, R, A, Sync> for NotionalCapPolicy
 where
-    Order: HasTradeAmount + HasOrderPrice,
+    O: HasTradeAmount + HasOrderPrice,
+    Sync: openpit::SyncMode,
 {
     fn name(&self) -> &str {
         "NotionalCapPolicy"
@@ -309,17 +319,17 @@ where
 
     fn perform_pre_trade_check(
         &self,
-        _ctx: &PreTradeContext,
-        order: &Order,
+        _ctx: &PreTradeContext<<Sync as openpit::SyncMode>::StorageLockingPolicyFactory>,
+        order: &O,
         _mutations: &mut Mutations,
-    ) -> Result<(), Rejects> {
+    ) -> Result<Option<PolicyPreTradeResult>, Rejects> {
         // Translate the public order surface into one number that this policy
         // can reason about: requested notional.
         let trade_amount = match order.trade_amount() {
             Ok(trade_amount) => trade_amount,
             Err(error) => {
                 return Err(Rejects::from(Reject::new(
-                    self.name(),
+                    <Self as PreTradePolicy<O, R, A, Sync>>::name(self),
                     RejectScope::Order,
                     RejectCode::MissingRequiredField,
                     "required order field missing",
@@ -331,7 +341,7 @@ where
             Ok(price) => price,
             Err(error) => {
                 return Err(Rejects::from(Reject::new(
-                    self.name(),
+                    <Self as PreTradePolicy<O, R, A, Sync>>::name(self),
                     RejectScope::Order,
                     RejectCode::MissingRequiredField,
                     "required order field missing",
@@ -346,32 +356,31 @@ where
                     Ok(v) => v,
                     Err(_) => {
                         return Err(Rejects::from(Reject::new(
-                            self.name(),
+                            <Self as PreTradePolicy<O, R, A, Sync>>::name(self),
                             RejectScope::Order,
                             RejectCode::OrderValueCalculationFailed,
                             "order value calculation failed",
-                            "price and quantity could not be used \
-                             to evaluate notional",
+                            "price and quantity could not be used to evaluate notional",
                         )));
                     }
                 }
             }
             (TradeAmount::Quantity(_), None) => {
                 return Err(Rejects::from(Reject::new(
-                    self.name(),
+                    <Self as PreTradePolicy<O, R, A, Sync>>::name(self),
                     RejectScope::Order,
                     RejectCode::OrderValueCalculationFailed,
                     "order value calculation failed",
-                    "price not provided for evaluating notional",
+                    "price not provided for evaluating cash flow/notional/volume",
                 )));
             }
             _ => {
                 return Err(Rejects::from(Reject::new(
-                    self.name(),
+                    <Self as PreTradePolicy<O, R, A, Sync>>::name(self),
                     RejectScope::Order,
                     RejectCode::UnsupportedOrderType,
                     "unsupported order type",
-                    "custom trade amount variant is not supported",
+                    "custom trade amount variant is not supported by this policy",
                 )));
             }
         };
@@ -379,7 +388,7 @@ where
         if requested_notional > self.max_abs_notional {
             // Business validation failures should become explicit rejects.
             return Err(Rejects::from(Reject::new(
-                self.name(),
+                <Self as PreTradePolicy<O, R, A, Sync>>::name(self),
                 RejectScope::Order,
                 RejectCode::RiskLimitExceeded,
                 "strategy cap exceeded",
@@ -389,11 +398,15 @@ where
                 ),
             )));
         }
-        Ok(())
+        Ok(None)
     }
 
-    fn apply_execution_report(&self, _report: &ExecutionReport) -> Vec<AccountBlock> {
-        vec![]
+    fn apply_execution_report(
+        &self,
+        _ctx: &PostTradeContext<<Sync as openpit::SyncMode>::StorageLockingPolicyFactory>,
+        _report: &R,
+    ) -> Option<openpit::PostTradeResult> {
+        None
     }
 }
 ```
@@ -444,6 +457,10 @@ func (p *ReserveThenValidatePolicy) Name() string {
  return "ReserveThenValidatePolicy"
 }
 
+func (p *ReserveThenValidatePolicy) PolicyGroupID() model.PolicyGroupID {
+ return model.DefaultPolicyGroupID
+}
+
 func (p *ReserveThenValidatePolicy) CheckPreTradeStart(
  pretrade.Context,
  model.Order,
@@ -455,6 +472,7 @@ func (p *ReserveThenValidatePolicy) PerformPreTradeCheck(
  _ pretrade.Context,
  _ model.Order,
  mutations tx.Mutations,
+ _ pretrade.Result,
 ) []reject.Reject {
  // Pretend that this request needs a temporary reservation of 100.
  // We apply it eagerly because downstream logic wants to observe the
@@ -488,7 +506,9 @@ func (p *ReserveThenValidatePolicy) PerformPreTradeCheck(
 }
 
 func (p *ReserveThenValidatePolicy) ApplyExecutionReport(
+ pretrade.PostTradeContext,
  model.ExecutionReport,
+ pretrade.PostTradeAdjustments,
 ) []reject.AccountBlock {
  return nil
 }
@@ -498,6 +518,7 @@ func (p *ReserveThenValidatePolicy) ApplyAccountAdjustment(
  param.AccountID,
  model.AccountAdjustment,
  tx.Mutations,
+ pretrade.AccountOutcomes,
 ) []reject.Reject {
  return nil
 }
@@ -530,7 +551,7 @@ class ReserveThenValidatePolicy(openpit.pretrade.Policy):
         self,
         ctx: openpit.pretrade.Context,
         order: openpit.Order,
-    ) -> openpit.pretrade.PolicyDecision:
+    ) -> openpit.pretrade.PolicyPreTradeResult:
         assert order.operation is not None
 
         # Pretend that this request needs a temporary reservation of 100.
@@ -548,7 +569,7 @@ class ReserveThenValidatePolicy(openpit.pretrade.Policy):
         if next_reserved > self._limit:
             # Return the reject together with the rollback mutation.
             # The engine will restore the previous state automatically.
-            return openpit.pretrade.PolicyDecision.reject(
+            return openpit.pretrade.PolicyPreTradeResult.reject(
                 rejects=[
                     openpit.pretrade.PolicyReject(
                         code=openpit.pretrade.RejectCode.RISK_LIMIT_EXCEEDED,
@@ -563,15 +584,16 @@ class ReserveThenValidatePolicy(openpit.pretrade.Policy):
                 mutations=[rollback],
             )
 
-        return openpit.pretrade.PolicyDecision.accept(mutations=[rollback])
+        return openpit.pretrade.PolicyPreTradeResult.accept(mutations=[rollback])
 
     @typing.override
     def apply_execution_report(
         self,
+        ctx: openpit.pretrade.PostTradeContext,
         report: openpit.ExecutionReport,
-    ) -> bool:
-        _ = report
-        return False
+    ) -> openpit.pretrade.PostTradeResult | None:
+        _ = ctx, report
+        return None
 ```
 
 </details>
@@ -581,59 +603,25 @@ class ReserveThenValidatePolicy(openpit.pretrade.Policy):
 
 <!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
 ```rust
-use std::sync::Arc;
+use std::cell::RefCell;
+use std::rc::Rc;
 
-use openpit::param::{AccountId, Volume};
+use openpit::param::Volume;
 use openpit::pretrade::{
-    PreTradeContext, PreTradePolicy, Reject, RejectCode, RejectScope, Rejects,
+    PolicyPreTradeResult, PostTradeContext, PreTradeContext, PreTradePolicy, Reject,
+    RejectCode, RejectScope, Rejects,
 };
-use openpit::storage::{
-    CreateStorageFor, LockingPolicyFactory, Storage, StorageBuilder,
-};
-use openpit::{HasAccountId, Mutation, Mutations};
+use openpit::{Mutation, Mutations};
 
-struct ReserveThenValidatePolicy<StorageLockingPolicyFactory>
-where
-    StorageLockingPolicyFactory: LockingPolicyFactory,
-{
-    reserved: Arc<
-        Storage<
-            AccountId,
-            Volume,
-            StorageLockingPolicyFactory::Policy,
-        >,
-    >,
+struct ReserveThenValidatePolicy {
+    reserved: Rc<RefCell<Volume>>,
     next: Volume,
     limit: Volume,
 }
 
-impl<StorageLockingPolicyFactory>
-    ReserveThenValidatePolicy<StorageLockingPolicyFactory>
+impl<O, R, A, Sync> PreTradePolicy<O, R, A, Sync> for ReserveThenValidatePolicy
 where
-    StorageLockingPolicyFactory: LockingPolicyFactory
-        + CreateStorageFor<AccountId>,
-{
-    fn new(
-        storage_builder: &StorageBuilder<StorageLockingPolicyFactory>,
-        next: Volume,
-        limit: Volume,
-    ) -> Self {
-        Self {
-            reserved: Arc::new(storage_builder.create()),
-            next,
-            limit,
-        }
-    }
-}
-
-impl<Order, ExecutionReport, StorageLockingPolicyFactory>
-    PreTradePolicy<Order, ExecutionReport>
-    for ReserveThenValidatePolicy<StorageLockingPolicyFactory>
-where
-    Order: HasAccountId,
-    StorageLockingPolicyFactory: LockingPolicyFactory
-        + CreateStorageFor<AccountId>,
-    StorageLockingPolicyFactory::Policy: 'static,
+    Sync: openpit::SyncMode,
 {
     fn name(&self) -> &str {
         "ReserveThenValidatePolicy"
@@ -641,66 +629,42 @@ where
 
     fn perform_pre_trade_check(
         &self,
-        _ctx: &PreTradeContext,
-        order: &Order,
+        _ctx: &PreTradeContext<<Sync as openpit::SyncMode>::StorageLockingPolicyFactory>,
+        _order: &O,
         mutations: &mut Mutations,
-    ) -> Result<(), Rejects> {
-        let account_id = order.account_id().map_err(|error| {
-            Rejects::from(Reject::new(
-                self.name(),
-                RejectScope::Order,
-                RejectCode::MissingRequiredField,
-                "missing account id",
-                error.to_string(),
-            ))
-        })?;
-
-        // Pretend that this request needs a temporary reservation of 100.
-        // We apply it eagerly because downstream logic wants to observe the
-        // tentative state immediately.
-        let (prev, next) = self.reserved.with_mut(
-            account_id,
-            || Volume::ZERO,
-            |reserved, _is_new| {
-                let prev = *reserved;
-                let next = self.next;
-                *reserved = next;
-                (prev, next)
-            },
-        );
-        let rollback_reserved = Arc::clone(&self.reserved);
+    ) -> Result<Option<PolicyPreTradeResult>, Rejects> {
+        let prev = *self.reserved.borrow();
+        let rollback_reserved = Rc::clone(&self.reserved);
+        let next = self.next;
+        *self.reserved.borrow_mut() = next;
 
         mutations.push(Mutation::new(
             || {
                 // Commit is empty: state was applied eagerly.
             },
             move || {
-                rollback_reserved.with_mut(
-                    account_id,
-                    || Volume::ZERO,
-                    |reserved, _is_new| {
-                        *reserved = prev;
-                    },
-                );
+                *rollback_reserved.borrow_mut() = prev;
             },
         ));
 
         if next > self.limit {
-            // Return the reject after the rollback mutation is registered.
-            // The engine will restore the previous state automatically.
             return Err(Rejects::from(Reject::new(
-                self.name(),
+                <Self as PreTradePolicy<O, R, A, Sync>>::name(self),
                 RejectScope::Order,
                 RejectCode::RiskLimitExceeded,
                 "temporary reservation exceeds limit",
                 format!("reserved {}, limit: {}", next, self.limit),
             )));
         }
-        Ok(())
+        Ok(None)
     }
 
-    fn apply_execution_report(&self, _report: &ExecutionReport) -> Vec<AccountBlock> {
-        vec![]
+    fn apply_execution_report(
+        &self,
+        _ctx: &PostTradeContext<<Sync as openpit::SyncMode>::StorageLockingPolicyFactory>,
+        _report: &R,
+    ) -> Option<openpit::PostTradeResult> {
+        None
     }
 }
 ```
@@ -765,6 +729,8 @@ func (p *StrategyTagPolicy) Close() {}
 
 func (p *StrategyTagPolicy) Name() string { return "StrategyTagPolicy" }
 
+func (p *StrategyTagPolicy) PolicyGroupID() model.PolicyGroupID { return model.DefaultPolicyGroupID }
+
 func (p *StrategyTagPolicy) CheckPreTradeStart(
  _ pretrade.Context,
  order StrategyOrder,
@@ -785,12 +751,15 @@ func (p *StrategyTagPolicy) PerformPreTradeCheck(
  pretrade.Context,
  StrategyOrder,
  tx.Mutations,
+ pretrade.Result,
 ) []reject.Reject {
  return nil
 }
 
 func (p *StrategyTagPolicy) ApplyExecutionReport(
+ pretrade.PostTradeContext,
  StrategyReport,
+ pretrade.PostTradeAdjustments,
 ) []reject.AccountBlock {
  return nil
 }
@@ -800,6 +769,7 @@ func (p *StrategyTagPolicy) ApplyAccountAdjustment(
  param.AccountID,
  model.AccountAdjustment,
  tx.Mutations,
+ pretrade.AccountOutcomes,
 ) []reject.Reject {
  return nil
 }
@@ -896,7 +866,7 @@ class StrategyTagPolicy(openpit.pretrade.Policy):
         self,
         ctx: openpit.pretrade.Context,
         order: openpit.Order,
-    ) -> typing.Iterable[openpit.pretrade.PolicyReject]:
+    ) -> list[openpit.pretrade.PolicyReject]:
         # The original subclass instance reaches the callback unchanged.
         strategy_order = typing.cast(StrategyOrder, order)
         if strategy_order.strategy_tag == "blocked":
@@ -925,7 +895,7 @@ engine = (
 order = StrategyOrder(
     operation=openpit.OrderOperation(
         instrument=openpit.Instrument("AAPL", "USD"),
-        account_id=openpit.param.AccountId.from_u64(99224416),
+        account_id=openpit.param.AccountId.from_int(99224416),
         side=openpit.param.Side.BUY,
         trade_amount=openpit.param.TradeAmount.quantity(10),
         price=openpit.param.Price(25),
@@ -962,10 +932,148 @@ project-only fields plus `Deref` to inherit required capabilities.
 See [Custom Rust Types](Custom-Rust-Types) for full derive setup, manual trait
 implementations, and wrapper composition patterns.
 
+## Blocking an Account from a Policy
+
+A policy can block an account (kill switch) directly from a callback through the
+context's `account control` handle. Once blocked, the engine rejects every later
+start stage for that account with `ACCOUNT BLOCKED`, without involving any
+policy start-check. Blocking is owned by the engine: the policy only asks the
+handle to record the block.
+
+Context availability differs by stage:
+
+- account-adjustment context: `account control` is always present.
+- pre-trade context (start and main stage): `account control` is optional. It is
+  present only when the engine exposes the account-block facility for the
+  order's account; otherwise it is absent.
+
+A policy may either block immediately, or capture the handle into a mutation
+rollback/commit closure to block on a deferred failure.
+
+### Language Surfaces
+
+- Python: `ctx.account_control` is an `openpit.AccountControl | None` in
+  pre-trade callbacks and an `openpit.AccountControl` in the account-adjustment
+  callback. Block with
+  `ctx.account_control.block(openpit.pretrade.AccountBlock(policy=..., code=openpit.pretrade.RejectCode.ACCOUNT_BLOCKED, reason=..., details=...))`.
+- Rust: `ctx.account_control` is an `Option<AccountControl<..>>` in
+  `PreTradeContext` and an `AccountControl<..>` in `AccountAdjustmentContext`.
+  Block with `account_control.block(AccountBlock::new(policy, code, reason, details))`
+  using `openpit::pretrade::{AccountBlock, RejectCode}`.
+- Go: the account-adjustment context exposes the same facility; block through the
+  context handle with an `AccountBlock` carrying `reject.CodeAccountBlocked`.
+
+### Example: Block an Account from an Adjustment Callback
+
+<details>
+<summary>Python</summary>
+
+<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+```python
+import openpit
+
+
+class BlockOnAdjustmentPolicy(openpit.pretrade.Policy):
+    @property
+    def name(self) -> str:
+        return "BlockOnAdjustmentPolicy"
+
+    def apply_account_adjustment(
+        self,
+        ctx: openpit.AccountAdjustmentContext,
+        account_id: openpit.param.AccountId,
+        adjustment: openpit.AccountAdjustment,
+    ) -> None:
+        del account_id, adjustment
+        # The adjustment context always exposes the account-block facility.
+        control: openpit.AccountControl = ctx.account_control
+        control.block(
+            openpit.pretrade.AccountBlock(
+                policy=self.name,
+                code=openpit.pretrade.RejectCode.ACCOUNT_BLOCKED,
+                reason="blocked via account_control",
+                details="custom policy blocked the account from a callback",
+            )
+        )
+        return None
+
+
+engine = (
+    openpit.Engine.builder().no_sync().pre_trade(policy=BlockOnAdjustmentPolicy()).build()
+)
+
+# Driving an adjustment triggers the block.
+engine.apply_account_adjustment(
+    account_id=openpit.param.AccountId.from_int(99224416),
+    adjustments=[
+        openpit.AccountAdjustment(
+            operation=openpit.AccountAdjustmentBalanceOperation(asset="USD")
+        )
+    ],
+)
+
+# A later order on the same account is rejected with ACCOUNT_BLOCKED, without
+# any start-check involvement.
+blocked = engine.start_pre_trade(
+    order=openpit.Order(
+        operation=openpit.OrderOperation(
+            instrument=openpit.Instrument("AAPL", "USD"),
+            account_id=openpit.param.AccountId.from_int(99224416),
+            side=openpit.param.Side.BUY,
+            trade_amount=openpit.param.TradeAmount.quantity(10),
+            price=openpit.param.Price(25),
+        ),
+    )
+)
+assert not blocked.ok
+assert blocked.rejects[0].code == openpit.pretrade.RejectCode.ACCOUNT_BLOCKED
+```
+
+</details>
+
+## Post-Trade Context
+
+The post-trade hook `apply execution report` receives a **post-trade context**
+as its first argument. It carries the realized outcome of an execution report
+back into policy state and exposes a lazy account-group accessor for the
+report's account.
+
+- Go: `ApplyExecutionReport(ctx pretrade.PostTradeContext, report, adjustments)`.
+- Python: `apply_execution_report(self, ctx: openpit.pretrade.PostTradeContext, report)`.
+- Rust: `apply_execution_report(&self, ctx: &PostTradeContext<..>, report: &R)`.
+
+Unlike the pre-trade and account-adjustment contexts, the post-trade context
+carries no `account control` handle: a post-trade kill switch is reported
+through the hook's return value (`AccountBlock` / `PostTradeResult`), as
+described in [Policies](Policies).
+
+### Reading the Account Group
+
+The post-trade context exposes the report account's
+[`account group id`](Account-Groups) through `account_group()` (Rust) /
+`AccountGroup()` (Go, returning an `optional.Option`) / `account_group`
+(Python). The pre-trade and account-adjustment contexts expose the same
+accessor for their bound account. The lookup is performed once and cached for
+the lifetime of the context, so a policy can branch on the account's group
+cheaply:
+
+- pre-trade context: the order's account; the accessor yields nothing when the
+  order carries no account;
+- account-adjustment context: the account being adjusted;
+- post-trade context: the execution report's account.
+
+This is the **account** group, distinct from the per-policy `policy group id`
+used by [Pre-Trade Lock](Pre-Trade-Lock); see
+[Account Groups](Account-Groups#account-groups-vs-policy-groups).
+
 ## Related Pages
 
 - [Policies](Policies): built-in controls and policy catalog
 - [Pre-trade Pipeline](Pre-trade-Pipeline): request and reservation semantics
+- [Pre-Trade Lock](Pre-Trade-Lock): emit `lock_prices` from a policy's
+  `PolicyPreTradeResult` and reconcile them on execution reports
 - [Account Adjustments](Account-Adjustments): batch rollback semantics
+- [Account Groups](Account-Groups): account-group registry and the lazy
+  `account group` accessor on the policy contexts
 - [Custom Rust Types](Custom-Rust-Types): Rust model composition patterns
 - [Custom Go Types](Custom-Go-Types): Go ClientEngine and typed model composition

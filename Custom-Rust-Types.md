@@ -204,7 +204,7 @@ generated.
 
 `RequestFields` accepts only namespaced attributes:
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs :: example_wiki_custom_types_derive -->
 ```rust
 #[openpit(
     HasInstrument(instrument -> Result<&Instrument, RequestFieldAccessError>),
@@ -214,14 +214,14 @@ generated.
 
 and:
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs :: example_wiki_custom_types_inner_field -->
 ```rust
 #[openpit(inner, HasInstrument(-> Result<&Instrument, RequestFieldAccessError>))]
 ```
 
 Legacy syntax:
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs :: example_wiki_custom_types_derive -->
 ```rust
 #[request_fields(...)]
 ```

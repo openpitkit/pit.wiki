@@ -43,7 +43,7 @@ receive the typed value directly.
 <!-- markdownlint-disable MD013 -->
 | Interface | Typed callbacks |
 | --- | --- |
-| `pretrade.ClientPreTradePolicy[Order, Report]` | `CheckPreTradeStart(Context, Order)`, `PerformPreTradeCheck(Context, Order, tx.Mutations)`, `ApplyExecutionReport(Report)`, `ApplyAccountAdjustment(accountadjustment.Context, param.AccountID, model.AccountAdjustment, tx.Mutations)` |
+| `pretrade.ClientPreTradePolicy[Order, Report]` | `PolicyGroupID() model.PolicyGroupID`, `CheckPreTradeStart(Context, Order)`, `PerformPreTradeCheck(Context, Order, tx.Mutations, pretrade.Result)`, `ApplyExecutionReport(pretrade.PostTradeContext, Report, pretrade.PostTradeAdjustments)`, `ApplyAccountAdjustment(accountadjustment.Context, param.AccountID, model.AccountAdjustment, tx.Mutations, pretrade.AccountOutcomes)` |
 <!-- markdownlint-enable MD013 -->
 
 Account adjustments always use `model.AccountAdjustment`, regardless of the
@@ -88,10 +88,14 @@ typed value directly - no cast required:
 ```go
 type StrategyTagPolicy struct{}
 
-func (StrategyTagPolicy) Close() {}
-func (StrategyTagPolicy) Name() string { return "StrategyTagPolicy" }
+func (*StrategyTagPolicy) Close() {}
+func (*StrategyTagPolicy) Name() string { return "StrategyTagPolicy" }
 
-func (p StrategyTagPolicy) CheckPreTradeStart(
+func (*StrategyTagPolicy) PolicyGroupID() model.PolicyGroupID {
+    return model.DefaultPolicyGroupID
+}
+
+func (p *StrategyTagPolicy) CheckPreTradeStart(
     _ pretrade.Context,
     order StrategyOrder,
 ) []reject.Reject {
@@ -107,25 +111,29 @@ func (p StrategyTagPolicy) CheckPreTradeStart(
     return nil
 }
 
-func (StrategyTagPolicy) PerformPreTradeCheck(
+func (*StrategyTagPolicy) PerformPreTradeCheck(
     pretrade.Context,
     StrategyOrder,
     tx.Mutations,
+    pretrade.Result,
 ) []reject.Reject {
     return nil
 }
 
-func (StrategyTagPolicy) ApplyExecutionReport(
+func (*StrategyTagPolicy) ApplyExecutionReport(
+    pretrade.PostTradeContext,
     StrategyReport,
+    pretrade.PostTradeAdjustments,
 ) []reject.AccountBlock {
     return nil
 }
 
-func (StrategyTagPolicy) ApplyAccountAdjustment(
+func (*StrategyTagPolicy) ApplyAccountAdjustment(
     accountadjustment.Context,
     param.AccountID,
     model.AccountAdjustment,
     tx.Mutations,
+    pretrade.AccountOutcomes,
 ) []reject.Reject {
     return nil
 }
@@ -183,7 +191,7 @@ through the engine, this validation can be skipped:
 
 <!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
 ```go
-builder, err := NewClientPreTradeEngineBuilder[StrategyOrder, StrategyReport](
+builder := NewClientPreTradeEngineBuilder[StrategyOrder, StrategyReport](
     UnsafeFastClientPayloadCallbacks(),
 )
 ```

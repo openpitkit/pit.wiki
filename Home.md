@@ -49,12 +49,27 @@ directory of the main repository.
 
 - [Getting Started](Getting-Started): Install the SDK and run a first end-to-end
   flow
+- [Architecture](Architecture): Public integration model and current SDK surfaces
 - [Pre-trade Pipeline](Pre-trade-Pipeline): Lifecycle, result handling, and
   finalization rules
 - [Account Adjustments](Account-Adjustments): Non-trade (NTO) adjustment model,
   atomic batch validation, and policy hooks
+- [Account Groups](Account-Groups): Compact account-group identifiers, the
+  engine membership registry, and the lazy per-context `account group` accessor
 - [Policies](Policies): Start-stage and main-stage behavior, built-ins, and
   custom policies
+- [Spot Funds](Spot-Funds): Per-account funds policy - holdings lifecycle,
+  limit-only mode, and market-order pricing
+- [Pre-Trade Lock](Pre-Trade-Lock): Persist the reservation lock price, replay it
+  on execution reports, and survive restarts
+- [Market Data](Market-Data): Per-account, per-group, and default-bucket quote
+  cache with resolution modes; provides prices for price-related policies
+- [Market Data TTL](Market-Data-TTL): Quote freshness and the eight-tier,
+  multi-axis TTL cascade
+- [Market Data Pricing](Market-Data-Pricing): Market-order pricing from the quote
+  cache via the spot funds policy
+- [Balance Reconciliation](Balance-Reconciliation): Delta-versus-absolute
+  outcomes and keeping your own ledger aligned with the engine
 - [Policy API](Policy-API): Custom policy hooks, language interfaces, and
   rollback patterns
 - [Reject Codes](Reject-Codes): Standard business reject codes and their
@@ -69,4 +84,6 @@ directory of the main repository.
 - [Custom Rust Types](Custom-Rust-Types): Manual capability traits and
   derive-based wrapper composition
 - [Custom Go Types](Custom-Go-Types): Go ClientEngine and typed model composition
-- [Architecture](Architecture): Public integration model and current SDK surfaces
+- [Async Engine (Go)](Async-Engine): Optional Go helper that turns an
+  `AccountSync` engine into a future-based concurrent facade with
+  per-account ordering, observer hooks, and graceful or hard stop modes

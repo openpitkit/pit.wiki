@@ -44,6 +44,15 @@ Operational guidance:
 - Direct parallel access to custom-policy state still requires host-side
   synchronization.
 
+## Outcomes
+
+A successful batch returns one outcome per asset each adjustment touched. Every
+outcome carries a signed `delta` and an `absolute` snapshot. Use the `delta` to
+keep your own ledger aligned with the engine; treat `absolute` as diagnostic
+only. See [Balance Reconciliation](Balance-Reconciliation) for the full
+delta-versus-absolute contract and a scheme for persisting limits in your own
+store.
+
 ## Examples
 
 <details>
@@ -51,7 +60,7 @@ Operational guidance:
 
 <!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
 ```go
-accountID := param.NewAccountIDFromU64(99224416)
+accountID := param.NewAccountIDFromUint64(99224416)
 
 usd, err := param.NewAsset("USD")
 if err != nil {
@@ -61,46 +70,57 @@ spx, err := param.NewAsset("SPX")
 if err != nil {
   panic(err)
 }
-entryPrice, _ := param.NewPrice("95000")
-totalCash, _ := param.NewPositionSize("10000")
-totalPosition, _ := param.NewPositionSize("-3")
+entryPrice, _ := param.NewPriceFromString("95000")
+totalCash, _ := param.NewPositionSizeFromString("10000")
+totalPosition, _ := param.NewPositionSizeFromString("-3")
 
-adjustments := []openpit.AccountAdjustment{
-  {
-    Operation: &openpit.AccountAdjustmentOperation{
-      Balance: &openpit.AccountAdjustmentBalanceOperation{
-        Asset: usd,
+cashAdj, err := model.NewAccountAdjustmentFromValues(model.AccountAdjustmentValues{
+  BalanceOperation: optional.Some(
+    model.NewAccountAdjustmentBalanceOperationFromValues(
+      model.AccountAdjustmentBalanceOperationValues{
+        Asset: optional.Some(usd),
       },
-    },
-    Amount: &openpit.AccountAdjustmentAmount{
-      Balance: &openpit.AdjustmentAmount{
-        Kind:  openpit.AdjustmentAmountKindAbsolute,
-        Value: totalCash,
-      },
-    },
-  },
-  {
-    Operation: &openpit.AccountAdjustmentOperation{
-      Position: &openpit.AccountAdjustmentPositionOperation{
-        Instrument: openpit.Instrument{
-          UnderlyingAsset: spx,
-          SettlementAsset: usd,
-        },
-        CollateralAsset:  usd,
-        AverageEntryPrice: entryPrice,
-        Mode:             param.PositionModeHedged,
-      },
-    },
-    Amount: &openpit.AccountAdjustmentAmount{
-      Balance: &openpit.AdjustmentAmount{
-        Kind:  openpit.AdjustmentAmountKindAbsolute,
-        Value: totalPosition,
-      },
-    },
-  },
+    ),
+  ),
+  Amount: optional.Some(
+    model.NewAccountAdjustmentAmountFromValues(model.AccountAdjustmentAmountValues{
+      Balance: optional.Some(param.NewAbsoluteAdjustmentAmount(totalCash)),
+    }),
+  ),
+})
+if err != nil {
+  panic(err)
 }
 
-_ = engine.ApplyAccountAdjustment(accountID, adjustments)
+posAdj, err := model.NewAccountAdjustmentFromValues(model.AccountAdjustmentValues{
+  PositionOperation: optional.Some(
+    model.NewAccountAdjustmentPositionOperationFromValues(
+      model.AccountAdjustmentPositionOperationValues{
+        Instrument:        optional.Some(param.NewInstrument(spx, usd)),
+        CollateralAsset:   optional.Some(usd),
+        AverageEntryPrice: optional.Some(entryPrice),
+        Mode:              optional.Some(param.PositionModeHedged),
+      },
+    ),
+  ),
+  Amount: optional.Some(
+    model.NewAccountAdjustmentAmountFromValues(model.AccountAdjustmentAmountValues{
+      Balance: optional.Some(param.NewAbsoluteAdjustmentAmount(totalPosition)),
+    }),
+  ),
+})
+if err != nil {
+  panic(err)
+}
+
+// On accept, rejects.IsSet() is false; the second result holds the
+// per-asset account-adjustment outcomes.
+rejects, _, err := engine.ApplyAccountAdjustment(
+  accountID,
+  []model.AccountAdjustment{cashAdj, posAdj},
+)
+_ = rejects
+_ = err
 ```
 
 </details>
@@ -110,8 +130,11 @@ _ = engine.ApplyAccountAdjustment(accountID, adjustments)
 
 <!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
+import openpit
+import openpit.pretrade.policies
+
 # Build one batch that mixes balance and position adjustments.
-account_id = openpit.param.AccountId.from_u64(99224416)
+account_id = openpit.param.AccountId.from_int(99224416)
 
 adjustments = [
     openpit.AccountAdjustment(
@@ -138,7 +161,12 @@ adjustments = [
 ]
 
 # The engine validates the whole batch atomically.
-engine = openpit.Engine.builder().build()
+engine = (
+    openpit.Engine.builder()
+    .no_sync()
+    .builtin(openpit.pretrade.policies.build_order_validation())
+    .build()
+)
 result = engine.apply_account_adjustment(
     account_id=account_id,
     adjustments=adjustments,
@@ -217,8 +245,10 @@ let adjustments = vec![
 
 struct AcceptAllAdjustments;
 
-impl openpit::pretrade::PreTradePolicy<(), (), AccountAdjustment>
+impl<Sync> openpit::pretrade::PreTradePolicy<(), (), AccountAdjustment, Sync>
     for AcceptAllAdjustments
+where
+    Sync: openpit::SyncMode,
 {
     fn name(&self) -> &'static str {
         "AcceptAllAdjustments"
@@ -226,12 +256,14 @@ impl openpit::pretrade::PreTradePolicy<(), (), AccountAdjustment>
 
     fn apply_account_adjustment(
         &self,
-        _ctx: &openpit::AccountAdjustmentContext,
+        _ctx: &openpit::AccountAdjustmentContext<
+            <Sync as openpit::SyncMode>::StorageLockingPolicyFactory,
+        >,
         _account_id: openpit::param::AccountId,
         _adjustment: &AccountAdjustment,
         _mutations: &mut openpit::Mutations,
-    ) -> Result<(), openpit::pretrade::Rejects> {
-        Ok(())
+    ) -> Result<Vec<openpit::AccountOutcomeEntry>, openpit::pretrade::Rejects> {
+        Ok(Vec::new())
     }
 }
 
@@ -285,6 +317,10 @@ func (v *CumulativeLimitPolicy) Close() {}
 
 func (v *CumulativeLimitPolicy) Name() string { return "CumulativeLimitPolicy" }
 
+func (v *CumulativeLimitPolicy) PolicyGroupID() model.PolicyGroupID {
+    return model.DefaultPolicyGroupID
+}
+
 func (v *CumulativeLimitPolicy) CheckPreTradeStart(
   pretrade.Context,
   model.Order,
@@ -296,12 +332,15 @@ func (v *CumulativeLimitPolicy) PerformPreTradeCheck(
   pretrade.Context,
   model.Order,
   tx.Mutations,
+  pretrade.Result,
 ) []reject.Reject {
   return nil
 }
 
 func (v *CumulativeLimitPolicy) ApplyExecutionReport(
+  pretrade.PostTradeContext,
   model.ExecutionReport,
+  pretrade.PostTradeAdjustments,
 ) []reject.AccountBlock {
   return nil
 }
@@ -311,9 +350,11 @@ func (v *CumulativeLimitPolicy) ApplyAccountAdjustment(
   accountID param.AccountID,
   adjustment model.AccountAdjustment,
   mutations tx.Mutations,
+  outcomes pretrade.AccountOutcomes,
 ) []reject.Reject {
   _ = accountID
   _ = adjustment
+  _ = outcomes
   return nil
 }
 ```
@@ -376,13 +417,11 @@ class CumulativeLimitPolicy(openpit.pretrade.Policy):
         # because no external system sees intermediate batch state.
         prev_value = prev
         asset_key = asset_id
-        def _rollback() -> None:
-            self._totals[asset_key] = prev_value
-
         return (
             openpit.Mutation(
-                commit=lambda: None,  # state was applied eagerly
-                rollback=_rollback,
+                # Commit is empty: state was applied eagerly.
+                commit=lambda: None,
+                rollback=lambda: self._totals.__setitem__(asset_key, prev_value),
             ),
         )
 ```
@@ -441,11 +480,12 @@ trait HasAssetDelta {
     fn delta(&self) -> Volume;
 }
 
-impl<Order, ExecutionReport, AccountAdjustment, StorageLockingPolicyFactory>
-    PreTradePolicy<Order, ExecutionReport, AccountAdjustment>
+impl<Order, ExecutionReport, A, Sync, StorageLockingPolicyFactory>
+    PreTradePolicy<Order, ExecutionReport, A, Sync>
     for BalanceLimitPolicy<StorageLockingPolicyFactory>
 where
-    AccountAdjustment: HasAssetDelta,
+    A: HasAssetDelta,
+    Sync: openpit::SyncMode,
     StorageLockingPolicyFactory: LockingPolicyFactory
         + CreateStorageFor<String>,
     StorageLockingPolicyFactory::Policy: 'static,
@@ -456,12 +496,13 @@ where
 
     fn apply_account_adjustment(
         &self,
-        _ctx: &AccountAdjustmentContext,
+        _ctx: &AccountAdjustmentContext<
+            <Sync as openpit::SyncMode>::StorageLockingPolicyFactory,
+        >,
         _account_id: AccountId,
-        adjustment: &AccountAdjustment,
+        adjustment: &A,
         mutations: &mut Mutations,
-    ) -> Result<(), Rejects> {
-        // Use the asset as the aggregation key for the cumulative limit.
+    ) -> Result<Vec<openpit::AccountOutcomeEntry>, Rejects> {
         let asset_id = adjustment.asset_id().to_owned();
         let delta = adjustment.delta();
 
@@ -472,7 +513,7 @@ where
 
         let new_total = prev_total.checked_add(delta).map_err(|error| {
             Rejects::from(Reject::new(
-                self.name(),
+                "BalanceLimitPolicy",
                 RejectScope::Account,
                 RejectCode::RiskLimitExceeded,
                 "invalid adjustment total",
@@ -482,7 +523,7 @@ where
 
         if new_total > self.max_total {
             return Err(Rejects::from(Reject::new(
-                self.name(),
+                "BalanceLimitPolicy",
                 RejectScope::Account,
                 RejectCode::RiskLimitExceeded,
                 "cumulative adjustment exceeds limit",
@@ -490,12 +531,14 @@ where
             )));
         }
 
-        // Apply immediately so later adjustments in the same batch
-        // see the updated total.
-        self.totals
-            .with_mut(asset_id.clone(), || Volume::ZERO, |entry, _is_new| {
+        // Apply immediately so later adjustments in the same batch see the updated total.
+        self.totals.with_mut(
+            asset_id.clone(),
+            || Volume::ZERO,
+            |entry, _is_new| {
                 *entry = new_total;
-            });
+            },
+        );
 
         // Register rollback: restore previous absolute value.
         // Safe because account adjustment batches are fully internal.
@@ -518,7 +561,7 @@ where
             },
         ));
 
-        Ok(())
+        Ok(Vec::new())
     }
 }
 ```

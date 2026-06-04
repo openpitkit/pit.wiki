@@ -28,13 +28,18 @@ P&L, cash flow, and identifiers cannot be mixed accidentally.
 
 ## Account Identifiers
 
-`AccountId` is optimized for speed and low overhead. Two constructors are
-available:
+`AccountId` is optimized for speed and low overhead. Two constructor families
+are available:
 
-- `from_u64`: zero cost, zero collision risk. Preferred whenever the broker
-  or venue assigns numeric account IDs.
-- `from_str`: hashes the string with FNV-1a 64-bit; collisions are
-  theoretically possible. Probability for `n` distinct account strings:
+- **Numeric** - zero cost, zero collision risk. Preferred whenever the broker
+  or venue assigns numeric account IDs. Names per language:
+  Rust `from_u64`, Go `NewAccountIDFromUint64`, Python `from_int`, C
+  `openpit_create_param_account_id_from_uint64`.
+- **String** - hashes the string with FNV-1a 64-bit; collisions are
+  theoretically possible. Names per language: Rust `from_str`, Go
+  `NewAccountIDFromString`, Python `from_string`, C
+  `openpit_create_param_account_id_from_string`.
+  Probability for `n` distinct account strings:
 
   | Accounts  | P(at least one collision) |
   | --------- | ------------------------- |
@@ -143,14 +148,31 @@ asset, err := param.NewAsset("AAPL")
 if err != nil {
     panic(err)
 }
-quantity, _ := param.NewQuantityFromString("10.5")
-price, _ := param.NewPriceFromString("185")
-pnl, _ := param.NewPnlFromString("-12.5")
+quantity, err := param.NewQuantityFromString("10.5")
+if err != nil {
+    panic(err)
+}
+price, err := param.NewPriceFromString("185")
+if err != nil {
+    panic(err)
+}
+pnl, err := param.NewPnlFromString("-12.5")
+if err != nil {
+    panic(err)
+}
 
-assert(asset.String() == "AAPL")
-assert(quantity.String() == "10.5")
-assert(price.String() == "185")
-assert(pnl.String() == "-12.5")
+if asset.String() != "AAPL" {
+    panic("unexpected asset")
+}
+if quantity.String() != "10.5" {
+    panic("unexpected quantity")
+}
+if price.String() != "185" {
+    panic("unexpected price")
+}
+if pnl.String() != "-12.5" {
+    panic("unexpected pnl")
+}
 ```
 
 </details>
@@ -214,8 +236,12 @@ assert_eq!(pnl.to_string(), "-12.5");
 var side param.Side = param.SideBuy
 var positionSide param.PositionSide = param.PositionSideLong
 
-assert(side == param.SideBuy)
-assert(positionSide == param.PositionSideLong)
+if side != param.SideBuy {
+    panic("unexpected side")
+}
+if positionSide != param.PositionSideLong {
+    panic("unexpected position side")
+}
 ```
 
 </details>
@@ -231,9 +257,9 @@ import openpit
 side = openpit.param.Side.BUY
 position_side = openpit.param.PositionSide.LONG
 
-assert side.opposite().value == "sell"
+assert side.opposite().value == "SELL"
 assert side.sign() == 1
-assert position_side.opposite().value == "short"
+assert position_side.opposite().value == "SHORT"
 ```
 
 </details>
@@ -260,11 +286,15 @@ assert_eq!(PositionSide::Long.opposite(), PositionSide::Short);
 
 <!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
 ```go
-fromMultiplier, _ := param.NewLeverage("100")
-fromFloat, _ := param.NewLeverage("100.5")
+fromMultiplier := param.NewLeverageFromUint16(100)
+fromFloat := param.NewLeverageFromFloat32(100.5)
 
-assert(string(fromMultiplier) == "100.000000000000000000")
-assert(string(fromFloat) == "100.500000000000000000")
+if fromMultiplier.Value() != 100.0 {
+    panic("unexpected fromMultiplier value")
+}
+if fromFloat.Value() != 100.5 {
+    panic("unexpected fromFloat value")
+}
 ```
 
 </details>

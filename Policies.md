@@ -75,6 +75,8 @@ type task struct {
     order     model.Order
 }
 
+// One channel per shard, one goroutine draining each channel: the same
+// account always lands on the same worker, so AccountSync holds.
 workers := make([]chan task, shards)
 for i := range workers {
     ch := make(chan task, 1024)
@@ -89,7 +91,8 @@ for i := range workers {
     }(ch)
 }
 
-func dispatch(t task) {
+// fnv32 hashes the account ID; the modulo pins each account to one shard.
+dispatch := func(t task) {
     workers[fnv32(t.accountID)%shards] <- t
 }
 ```
@@ -186,7 +189,85 @@ the request, or letting time pass does not lift the block.
 
 ## Built-in Policies
 
-The current built-in policies are all start-stage policies.
+### SpotFundsPolicy
+
+It tracks per-account spendable funds and rejects orders an account cannot
+afford. Each `(account, asset)` slot holds three buckets - `available`, `held`,
+and `incoming`. A reserve moves funds from `available` to `held`, a fill
+consumes `held` and credits the bought asset, and a cancel releases the unfilled
+remainder. Balances are seeded only through the [account adjustment](Account-Adjustments)
+pipeline.
+
+For configuration depth - market-order pricing, slippage, per-instrument
+overrides, and the holdings lifecycle - see the dedicated [Spot Funds](Spot-Funds)
+page. To keep your own ledger aligned with the funds the policy moves, see
+[Balance Reconciliation](Balance-Reconciliation).
+
+**What it controls:**
+
+- Rejects orders whose cost exceeds `available` plus `held` funds
+- Prices market orders from a [market data](Market-Data) bundle when configured
+
+Required fields to populate:
+
+- `Order`: `instrument`, `account id`, `side`, `trade amount`, optional `price`
+- `Execution Report`: `instrument`, `account id`, `side`, fill details
+- `Account Adjustment`: `balance operation`, `amount`, `bounds`
+
+Rejects:
+
+- Insufficient spendable funds
+  Code: `InsufficientFunds`, Scope: `order`
+- Market order with no market-data bundle configured
+  Code: `UnsupportedOrderType`, Scope: `order`
+- Market order priced from book top with no usable quote
+  Code: `MarkPriceUnavailable`, Scope: `order`
+
+<details><summary>Python</summary>
+
+<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+```python
+import openpit
+import openpit.pretrade.policies
+
+# Limit-only spot funds, registered first in the policy list.
+engine = (
+    openpit.Engine.builder()
+    .no_sync()
+    .builtin(openpit.pretrade.policies.build_spot_funds())
+    .build()
+)
+```
+
+</details>
+
+<details><summary>Rust</summary>
+
+<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+```rust
+use openpit::pretrade::policies::SpotFundsPolicy;
+use openpit::{
+    Engine, FullSync, OrderOperation, SpotFundsMarketData, WithAccountAdjustmentAmount,
+    WithAccountAdjustmentBalanceOperation, WithAccountAdjustmentBounds,
+    WithExecutionReportFillDetails, WithExecutionReportOperation,
+};
+
+// Report and account-adjustment shapes composed from public SDK wrappers.
+type SpotReport = WithExecutionReportOperation<WithExecutionReportFillDetails<()>>;
+type SpotAdjustment = WithAccountAdjustmentAmount<
+    WithAccountAdjustmentBounds<WithAccountAdjustmentBalanceOperation<()>>,
+>;
+
+let builder = Engine::builder::<OrderOperation, SpotReport, SpotAdjustment>().full_sync();
+// Limit-only mode: no market-data bundle.
+let policy = SpotFundsPolicy::<FullSync, FullSync>::new(
+    None::<SpotFundsMarketData<FullSync>>,
+    builder.storage_builder(),
+);
+let engine = builder.pre_trade(policy).build()?;
+```
+
+</details>
 
 ### OrderValidationPolicy
 
