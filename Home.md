@@ -56,6 +56,9 @@ directory of the main repository.
   atomic batch validation, and policy hooks
 - [Account Groups](Account-Groups): Compact account-group identifiers, the
   engine membership registry, and the lazy per-context `account group` accessor
+- [Account Blocking](Account-Blocking): Admin API for blocking and unblocking
+  accounts and account groups from outside a policy, including group-level live
+  predicate semantics
 - [Policies](Policies): Start-stage and main-stage behavior, built-ins, and
   custom policies
 - [Spot Funds](Spot-Funds): Per-account funds policy - holdings lifecycle,

@@ -133,7 +133,7 @@ where
         storage_builder: &StorageBuilder<StorageLockingPolicyFactory>,
     ) -> Self {
         Self {
-            realized: storage_builder.create(),
+            realized: storage_builder.create_for_bound_key(),
         }
     }
 
@@ -186,7 +186,7 @@ an explicit owner type or borrow `&Storage<...>`.
 use openpit::Engine;
 
 let builder = Engine::builder::<(), (), ()>().full_sync();
-let counters = builder.storage_builder().create::<&'static str, u64>();
+let counters = builder.storage_builder().create_for_bound_key::<&'static str, u64>();
 
 counters.with_mut("ticks", || 0, |value, _is_new| {
     *value += 1;

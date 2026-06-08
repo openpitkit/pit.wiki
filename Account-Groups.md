@@ -260,6 +260,8 @@ See [Market Data](Market-Data) for the full resolution mode table and
 
 ## Related Pages
 
+- [Account Blocking](Account-Blocking): block or unblock an entire account
+  group in one call via the admin API on the `accounts` handle
 - [Market Data](Market-Data): quote buckets, resolution modes, and the
   `push for` targeted push
 - [Market Data TTL](Market-Data-TTL): the eight-tier TTL cascade, including the

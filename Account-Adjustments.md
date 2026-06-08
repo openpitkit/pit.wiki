@@ -469,7 +469,7 @@ where
     ) -> Self {
         Self {
             max_total,
-            totals: Arc::new(storage_builder.create()),
+            totals: Arc::new(storage_builder.create_for_bound_key()),
         }
     }
 }

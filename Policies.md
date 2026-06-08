@@ -45,7 +45,7 @@ Contract](Threading-Contract) for the per-mode contract).
 
 Storage owned by a built-in or custom policy is **always account-keyed**
 when used through binding-facing storage contracts: the top-level key
-carries an `AccountId`, and the per-account value can be any structure the
+carries an `account id`, and the per-account value can be any structure the
 policy needs. The choice of sync mode does not change this rule.
 
 Method names per language:
@@ -149,10 +149,11 @@ for that account until the block is cleared.
   (a kill switch).
 
 **Caution:** returning a `Reject` with `scope = account` from any pre-trade
-stage triggers an irreversible account block, cleared only by rebuilding the
-engine. A policy that intends to reject only the current order, for example
-for a transient condition that may resolve on its own, must use
-`scope = order` instead.
+stage triggers an engine-recorded account block. A policy that intends to
+reject only the current order, for example for a transient condition that
+may resolve on its own, must use `scope = order` instead. An engine-recorded
+block can be lifted explicitly via `accounts().unblock(account)` without
+rebuilding the engine; see [Account Blocking](Account-Blocking).
 
 Only the first `AccountBlock` recorded for an account is kept. Later
 recordings for the same account are no-ops - first cause wins. When
@@ -183,9 +184,12 @@ not affect the registry.
 
 ### When a block is cleared
 
-A blocked account stays blocked until the engine is rebuilt. There is no
-implicit unblock: rerunning the original check, replaying the order, retrying
-the request, or letting time pass does not lift the block.
+A blocked account stays blocked until it is explicitly unblocked or the engine
+is rebuilt. There is no implicit unblock: rerunning the original check,
+replaying the order, retrying the request, or letting time pass does not lift
+the block. A block recorded by the engine can also be lifted explicitly without
+a rebuild by calling `accounts().unblock(account)` on the engine's `accounts`
+handle; see [Account Blocking](Account-Blocking) for the full admin API.
 
 ## Built-in Policies
 
@@ -362,10 +366,11 @@ attempts count against the limit to prevent bypass by retrying.
 **Caution:** `RateLimitAccountBarrier` and `RateLimitAccountAssetBarrier`
 reject with `scope = account` on breach. The engine records the affected
 account in its blocked-accounts registry on the first breach, which turns
-what would otherwise be a window-bound rate limit into a permanent account
-block cleared only by rebuilding the engine. Choose these axes only when that
-escalation is intended; use the broker or asset axes (both reject with
-`scope = order`) when a transient cap is enough.
+what would otherwise be a window-bound rate limit into an account block that
+persists until explicitly cleared. Choose these axes only when that escalation
+is intended; use the broker or asset axes (both reject with `scope = order`)
+when a transient cap is enough. A block recorded this way can be lifted via
+`accounts().unblock(account)` without rebuilding the engine.
 
 All configured axes are incremented and checked on every call. Checks run in
 order: broker -> asset -> account -> account+asset.
@@ -674,7 +679,8 @@ the order of `lower bound` <= `upper bound`.
 
 P&L accumulation uses the `account id` from the execution report (not from the
 original order). Each report contributes `pnl + fee` to the accumulated total.
-P&L overflow causes a permanent block.
+P&L overflow causes an account block (cleared like any engine-recorded block;
+see [When a block is cleared](#when-a-block-is-cleared)).
 
 **Post-trade behavior:**
 
