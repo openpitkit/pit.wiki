@@ -193,12 +193,12 @@ assert usd.absolute == openpit.param.PositionSize(15000)
 <!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use openpit::param::{AccountId, AdjustmentAmount, Asset, PositionSize};
-use openpit::pretrade::policies::SpotFundsPolicy;
+use openpit::pretrade::policies::{SpotFundsPolicy, SpotFundsSettings};
 use openpit::{
     AccountAdjustmentAmount, AccountAdjustmentBalanceOperation, AccountAdjustmentBounds,
-    Engine, FullSync, OrderOperation, SpotFundsMarketData, WithAccountAdjustmentAmount,
-    WithAccountAdjustmentBalanceOperation, WithAccountAdjustmentBounds,
-    WithExecutionReportFillDetails, WithExecutionReportOperation,
+    Engine, FullSync, OrderOperation, SpotFundsMarketData, SpotFundsPricingSource,
+    WithAccountAdjustmentAmount, WithAccountAdjustmentBalanceOperation,
+    WithAccountAdjustmentBounds, WithExecutionReportFillDetails, WithExecutionReportOperation,
 };
 
 // Report and account-adjustment shapes composed from public SDK wrappers.
@@ -209,6 +209,7 @@ type SpotAdjustment = WithAccountAdjustmentAmount<
 
 let builder = Engine::builder::<OrderOperation, SpotReport, SpotAdjustment>().full_sync();
 let policy = SpotFundsPolicy::<FullSync, FullSync>::new(
+    SpotFundsSettings::new(0, SpotFundsPricingSource::Mark, [])?,
     None::<SpotFundsMarketData<FullSync>>,
     builder.storage_builder(),
 );

@@ -1069,6 +1069,8 @@ used by [Pre-Trade Lock](Pre-Trade-Lock); see
 ## Related Pages
 
 - [Policies](Policies): built-in controls and policy catalog
+- [Dynamic Policy Reconfiguration](Dynamic-Policy-Reconfiguration): retune
+  built-in policies at runtime without rebuilding the engine
 - [Pre-trade Pipeline](Pre-trade-Pipeline): request and reservation semantics
 - [Pre-Trade Lock](Pre-Trade-Lock): emit `lock_prices` from a policy's
   `PolicyPreTradeResult` and reconcile them on execution reports

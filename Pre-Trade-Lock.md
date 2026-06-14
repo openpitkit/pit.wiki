@@ -258,14 +258,14 @@ use openpit::param::{
     AccountId, AdjustmentAmount, Asset, PositionSize, Price, Quantity, Side,
     Trade, TradeAmount,
 };
-use openpit::pretrade::policies::SpotFundsPolicy;
+use openpit::pretrade::policies::{SpotFundsPolicy, SpotFundsSettings};
 use openpit::pretrade::PreTradeLock;
 use openpit::{
     AccountAdjustmentAmount, AccountAdjustmentBalanceOperation, AccountAdjustmentBounds,
-    Engine, ExecutionReportFillDetails, ExecutionReportOperation, FullSync, PolicyGroupId,
-    Instrument, OrderOperation, SpotFundsMarketData, WithAccountAdjustmentAmount,
-    WithAccountAdjustmentBalanceOperation, WithAccountAdjustmentBounds,
-    WithExecutionReportFillDetails, WithExecutionReportOperation,
+    Engine, ExecutionReportFillDetails, ExecutionReportOperation, FullSync, Instrument,
+    OrderOperation, PolicyGroupId, SpotFundsMarketData, SpotFundsPricingSource,
+    WithAccountAdjustmentAmount, WithAccountAdjustmentBalanceOperation,
+    WithAccountAdjustmentBounds, WithExecutionReportFillDetails, WithExecutionReportOperation,
 };
 
 type SpotReport = WithExecutionReportOperation<WithExecutionReportFillDetails<()>>;
@@ -275,6 +275,7 @@ type SpotAdjustment = WithAccountAdjustmentAmount<
 
 let builder = Engine::builder::<OrderOperation, SpotReport, SpotAdjustment>().full_sync();
 let policy = SpotFundsPolicy::<FullSync, FullSync>::new(
+    SpotFundsSettings::new(0, SpotFundsPricingSource::Mark, [])?,
     None::<SpotFundsMarketData<FullSync>>,
     builder.storage_builder(),
 );
@@ -448,6 +449,5 @@ balances in step while the process runs.
 - [Pre-trade Pipeline](Pre-trade-Pipeline) — where reservations and execution
   reports flow through the engine.
 - [Policies](Policies) — the full built-in policy catalog.
-</content>
-
-</invoke>
+- [Dynamic Policy Reconfiguration](Dynamic-Policy-Reconfiguration) — retune
+  policies.

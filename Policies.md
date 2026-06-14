@@ -249,11 +249,11 @@ engine = (
 
 <!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
 ```rust
-use openpit::pretrade::policies::SpotFundsPolicy;
+use openpit::pretrade::policies::{SpotFundsPolicy, SpotFundsSettings};
 use openpit::{
-    Engine, FullSync, OrderOperation, SpotFundsMarketData, WithAccountAdjustmentAmount,
-    WithAccountAdjustmentBalanceOperation, WithAccountAdjustmentBounds,
-    WithExecutionReportFillDetails, WithExecutionReportOperation,
+    Engine, FullSync, OrderOperation, SpotFundsMarketData, SpotFundsPricingSource,
+    WithAccountAdjustmentAmount, WithAccountAdjustmentBalanceOperation,
+    WithAccountAdjustmentBounds, WithExecutionReportFillDetails, WithExecutionReportOperation,
 };
 
 // Report and account-adjustment shapes composed from public SDK wrappers.
@@ -265,6 +265,7 @@ type SpotAdjustment = WithAccountAdjustmentAmount<
 let builder = Engine::builder::<OrderOperation, SpotReport, SpotAdjustment>().full_sync();
 // Limit-only mode: no market-data bundle.
 let policy = SpotFundsPolicy::<FullSync, FullSync>::new(
+    SpotFundsSettings::new(0, SpotFundsPricingSource::Mark, [])?,
     None::<SpotFundsMarketData<FullSync>>,
     builder.storage_builder(),
 );
@@ -461,6 +462,7 @@ use openpit::pretrade::policies::{
     RateLimit,
     RateLimitBrokerBarrier,
     RateLimitPolicy,
+    RateLimitSettings,
 };
 use openpit::{
     Engine, OrderOperation, WithExecutionReportOperation, WithFinancialImpact,
@@ -469,17 +471,19 @@ use openpit::{
 type Report = WithExecutionReportOperation<WithFinancialImpact<()>>;
 let builder = Engine::builder::<OrderOperation, Report, ()>().no_sync();
 let policy = RateLimitPolicy::new(
-    Some(RateLimitBrokerBarrier {
-        limit: RateLimit {
-            max_orders: 100,
-            window: Duration::from_secs(1),
-        },
-    }),
-    [],  // asset barriers
-    [],  // account barriers
-    [],  // account+asset barriers
+    RateLimitSettings::new(
+        Some(RateLimitBrokerBarrier {
+            limit: RateLimit {
+                max_orders: 100,
+                window: Duration::from_secs(1),
+            },
+        }),
+        [],  // asset barriers
+        [],  // account barriers
+        [],  // account+asset barriers
+    )?,
     builder.storage_builder(),
-)?;
+);
 let engine = builder.pre_trade(policy).build()?;
 ```
 
@@ -622,24 +626,29 @@ use openpit::pretrade::policies::{
     OrderSizeAssetBarrier,
     OrderSizeLimit,
     OrderSizeLimitPolicy,
+    OrderSizeLimitSettings,
 };
-use openpit::{Engine, OrderOperation};
+use openpit::storage::NoLocking;
+use openpit::{
+    Engine, OrderOperation, WithExecutionReportOperation, WithFinancialImpact,
+};
 
-let policy = OrderSizeLimitPolicy::new(
-    None,
-    [OrderSizeAssetBarrier {
-        limit: OrderSizeLimit {
-            max_quantity: Quantity::from_str("100")?,
-            max_notional: Volume::from_str("50000")?,
-        },
-        settlement_asset: Asset::new("USD")?,
-    }],
-    [],
-)?;
-
-let engine = Engine::builder::<OrderOperation, (), ()>()
+type Report = WithExecutionReportOperation<WithFinancialImpact<()>>;
+let engine = Engine::builder::<OrderOperation, Report, ()>()
     .no_sync()
-    .pre_trade(policy)
+    .pre_trade(OrderSizeLimitPolicy::<NoLocking>::new(
+        OrderSizeLimitSettings::new(
+            None,
+            [OrderSizeAssetBarrier {
+                limit: OrderSizeLimit {
+                    max_quantity: Quantity::from_str("100")?,
+                    max_notional: Volume::from_str("50000")?,
+                },
+                settlement_asset: Asset::new("USD")?,
+            }],
+            [],
+        )?,
+    ))
     .build()?;
 ```
 
@@ -748,7 +757,7 @@ engine = (
         openpit.pretrade.policies.build_pnl_bounds_killswitch()
         .broker_barriers(
             openpit.pretrade.policies.PnlBoundsBrokerBarrier(
-                settlement_asset="USD",
+                settlement_asset=openpit.param.Asset("USD"),
                 lower_bound=openpit.param.Pnl(-1000),
                 upper_bound=openpit.param.Pnl(500),
             ),
@@ -768,6 +777,7 @@ use openpit::param::{Asset, Pnl};
 use openpit::pretrade::policies::{
     PnlBoundsBrokerBarrier,
     PnlBoundsKillSwitchPolicy,
+    PnlBoundsKillSwitchSettings,
 };
 use openpit::{
     Engine, OrderOperation, WithExecutionReportOperation, WithFinancialImpact,
@@ -776,14 +786,16 @@ use openpit::{
 type Report = WithExecutionReportOperation<WithFinancialImpact<()>>;
 let builder = Engine::builder::<OrderOperation, Report, ()>().no_sync();
 let policy = PnlBoundsKillSwitchPolicy::new(
-    [PnlBoundsBrokerBarrier {
-        settlement_asset: Asset::new("USD")?,
-        lower_bound: Some(Pnl::from_str("-1000")?),
-        upper_bound: Some(Pnl::from_str("500")?),
-    }],
-    [],
+    PnlBoundsKillSwitchSettings::new(
+        [PnlBoundsBrokerBarrier {
+            settlement_asset: Asset::new("USD")?,
+            lower_bound: Some(Pnl::from_str("-1000")?),
+            upper_bound: Some(Pnl::from_str("500")?),
+        }],
+        [],
+    )?,
     builder.storage_builder(),
-)?;
+);
 let engine = builder.pre_trade(policy).build()?;
 ```
 
@@ -797,6 +809,8 @@ Custom policy interfaces, callbacks, and language-specific examples: [Policy API
 
 - [Pre-trade Pipeline](Pre-trade-Pipeline): Request and reservation semantics
 - [Policy API](Policy-API): Custom policy interfaces and examples
+- [Dynamic Policy Reconfiguration](Dynamic-Policy-Reconfiguration): Retune
+  built-in policies at runtime without rebuilding the engine
 - [Domain Types](Domain-Types): Value types used by built-in and custom policies
 - [Reject Codes](Reject-Codes): Standard business reject codes
 - [Architecture](Architecture): Public integration model

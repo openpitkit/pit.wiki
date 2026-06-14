@@ -272,10 +272,10 @@ result.reservation.commit()
 use openpit::param::{
     AccountId, AdjustmentAmount, Asset, PositionSize, Price, Quantity, Side, TradeAmount,
 };
-use openpit::pretrade::policies::SpotFundsPolicy;
+use openpit::pretrade::policies::{SpotFundsPolicy, SpotFundsSettings};
 use openpit::{
     AccountAdjustmentAmount, AccountAdjustmentBalanceOperation, AccountAdjustmentBounds,
-    Engine, FullSync, Instrument, OrderOperation, SpotFundsMarketData,
+    Engine, FullSync, Instrument, OrderOperation, SpotFundsMarketData, SpotFundsPricingSource,
     WithAccountAdjustmentAmount, WithAccountAdjustmentBalanceOperation,
     WithAccountAdjustmentBounds, WithExecutionReportFillDetails, WithExecutionReportOperation,
 };
@@ -289,6 +289,7 @@ type SpotAdjustment = WithAccountAdjustmentAmount<
 let builder = Engine::builder::<OrderOperation, SpotReport, SpotAdjustment>().full_sync();
 // Limit-only mode: no market-data bundle.
 let policy = SpotFundsPolicy::<FullSync, FullSync>::new(
+    SpotFundsSettings::new(0, SpotFundsPricingSource::Mark, [])?,
     None::<SpotFundsMarketData<FullSync>>,
     builder.storage_builder(),
 );
@@ -338,14 +339,14 @@ cushion so the held amount is conservative.
 
 The bundle has three parameters:
 
-- **default slippage** in basis points: the buffer added to the quoted price when
+- **global slippage** in basis points: the buffer added to the quoted price when
   computing the worst-case commitment. 1500 bps means the policy holds 15% more
   than the quote implies. The value must not exceed 10000 bps (100%).
 - **pricing source**: `Mark` (default) prices from the quote's mark; `BookTop`
   prices a buy from the `ask` and a sell from the `bid`. `BookTop` does not fall
   back to mark — a market buy with no `ask` is rejected with
   `MarkPriceUnavailable`.
-- **instrument overrides**: per-instrument slippage that replaces the default for
+- **instrument overrides**: per-instrument slippage that replaces the global for
   a specific registered instrument. An override can be further scoped to a
   specific account or [account group](Account-Groups); resolution order is
   account - group - instrument - global.
@@ -459,7 +460,7 @@ engine = (
     builder.builtin(
         openpit.pretrade.policies.build_spot_funds().market_data(
             market_data,
-            default_slippage_bps=1500,
+            global_slippage_bps=1500,
             pricing_source=openpit.pretrade.policies.SpotFundsPricingSource.MARK,
         )
     ).build()
@@ -502,7 +503,7 @@ use std::sync::Arc;
 use openpit::param::{
     AccountId, AdjustmentAmount, Asset, PositionSize, Price, Quantity, Side, TradeAmount,
 };
-use openpit::pretrade::policies::SpotFundsPolicy;
+use openpit::pretrade::policies::{SpotFundsPolicy, SpotFundsSettings};
 use openpit::{
     AccountAdjustmentAmount, AccountAdjustmentBalanceOperation, AccountAdjustmentBounds,
     Engine, FullSync, Instrument, OrderOperation, Quote, QuoteTtl, SpotFundsMarketData,
@@ -524,13 +525,13 @@ let aapl_id = market_data.register(aapl.clone())?;
 market_data.push(aapl_id, Quote::new().with_mark(Price::from_str("200")?))?;
 
 // Worst-case slippage of 1500 bps, priced from the quote mark.
-let bundle = SpotFundsMarketData::new(
-    Arc::clone(&market_data),
-    1500,
-    SpotFundsPricingSource::Mark,
-    std::iter::empty(),
-)?;
-let policy = SpotFundsPolicy::<FullSync, FullSync>::new(Some(bundle), builder.storage_builder());
+let settings = SpotFundsSettings::new(1500, SpotFundsPricingSource::Mark, [])?;
+let bundle = SpotFundsMarketData::new(Arc::clone(&market_data));
+let policy = SpotFundsPolicy::<FullSync, FullSync>::new(
+    settings,
+    Some(bundle),
+    builder.storage_builder(),
+);
 let engine = builder.pre_trade(policy).build()?;
 
 let account = AccountId::from_u64(99224416);

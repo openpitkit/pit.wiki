@@ -58,9 +58,9 @@ engine, err := eb.
             WithMarketOrders(marketData, 100).
             PricingSource(policies.SpotFundsPricingSourceBookTop).
             Overrides(
-                policies.SpotFundsOverride{
-                    Instrument:  aaplID,
-                    SlippageBps: optional.Some(uint16(0)),
+                policies.SpotFundsOverrideEntry{
+                    Target:   policies.SpotFundsOverrideTargetInstrument{Instrument: aaplID},
+                    Override: policies.SpotFundsOverride{SlippageBps: optional.Some(uint16(0))},
                 },
             ),
     ).
@@ -157,12 +157,18 @@ market_data.push(
 engine = builder.builtin(
     openpit.pretrade.policies.build_spot_funds().market_data(
         market_data,
-        default_slippage_bps=100,
+        global_slippage_bps=100,
         pricing_source=openpit.pretrade.policies.SpotFundsPricingSource.BOOK_TOP,
         overrides=[
-            openpit.pretrade.policies.SpotFundsOverride(
-                instrument=aapl_id,
-                slippage_bps=0,
+            openpit.pretrade.policies.SpotFundsOverrideEntry(
+                target=(
+                    openpit.pretrade.policies.SpotFundsOverrideTargetInstrument(
+                        instrument=aapl_id
+                    )
+                ),
+                override=openpit.pretrade.policies.SpotFundsOverride(
+                    slippage_bps=0,
+                ),
             )
         ],
     )
@@ -217,7 +223,7 @@ use std::sync::Arc;
 use openpit::param::{
     AccountId, AdjustmentAmount, Asset, PositionSize, Price, Quantity, Side, TradeAmount,
 };
-use openpit::pretrade::policies::SpotFundsPolicy;
+use openpit::pretrade::policies::{SpotFundsPolicy, SpotFundsSettings};
 use openpit::pretrade::RejectCode;
 use openpit::{
     AccountAdjustmentAmount,
@@ -262,8 +268,7 @@ market_data.push(
 // Price market orders from the top of book (ask for buys, bid for sells).
 // The global slippage is 100 bps, but AAPL overrides it to zero, so a buy
 // is priced exactly at the ask.
-let bundle = SpotFundsMarketData::new(
-    Arc::clone(&market_data),
+let settings = SpotFundsSettings::new(
     100,
     SpotFundsPricingSource::BookTop,
     [(
@@ -273,8 +278,12 @@ let bundle = SpotFundsMarketData::new(
         },
     )],
 )?;
-let policy =
-    SpotFundsPolicy::<FullSync, FullSync>::new(Some(bundle), builder.storage_builder());
+let bundle = SpotFundsMarketData::new(Arc::clone(&market_data));
+let policy = SpotFundsPolicy::<FullSync, FullSync>::new(
+    settings,
+    Some(bundle),
+    builder.storage_builder(),
+);
 let engine = builder.pre_trade(policy).build()?;
 
 let account = AccountId::from_u64(99224416);

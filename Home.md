@@ -75,6 +75,8 @@ directory of the main repository.
   outcomes and keeping your own ledger aligned with the engine
 - [Policy API](Policy-API): Custom policy hooks, language interfaces, and
   rollback patterns
+- [Dynamic Policy Reconfiguration](Dynamic-Policy-Reconfiguration): Retune
+  built-in policies at runtime without rebuilding the engine
 - [Reject Codes](Reject-Codes): Standard business reject codes and their
   meanings
 - [Threading Contract](Threading-Contract): Single-threaded-per-call execution,
