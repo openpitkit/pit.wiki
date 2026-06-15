@@ -77,6 +77,8 @@ directory of the main repository.
   rollback patterns
 - [Dynamic Policy Reconfiguration](Dynamic-Policy-Reconfiguration): Retune
   built-in policies at runtime without rebuilding the engine
+- [Non-Mutating Dry-Run](Non-Mutating-Dry-Run): Probe the pre-trade pipeline
+  without spending budget, creating reservations, or recording account blocks
 - [Reject Codes](Reject-Codes): Standard business reject codes and their
   meanings
 - [Threading Contract](Threading-Contract): Single-threaded-per-call execution,
