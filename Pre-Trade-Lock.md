@@ -292,6 +292,7 @@ let seed = WithAccountAdjustmentAmount {
             operation: AccountAdjustmentBalanceOperation {
                 asset: Asset::new("USD")?,
                 average_entry_price: None,
+                realized_pnl: None,
             },
         },
         bounds: AccountAdjustmentBounds::default(),

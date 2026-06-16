@@ -87,8 +87,9 @@ controls which buckets are consulted, in order:
 `account then group then default` is the widest mode and is what the
 [spot funds](Spot-Funds) policy uses internally.
 
-Use `get` when absence is normal and `get or err` when you want to distinguish
-an unknown instrument from a quote that exists but is unusable.
+Use `get optional` when absence is normal and `get` when you want to
+distinguish an unknown instrument from a quote that exists but is unusable
+(the latter raises an error on an expired quote that carries the stale value).
 
 <details>
 <summary>Go</summary>
@@ -135,12 +136,12 @@ if err := service.Push(
 // default bucket. Pass any marketdata.AccountInfo; in policy code this is
 // usually the pretrade.Context. The test mirror uses a no-group stub.
 accountID := param.NewAccountIDFromUint64(1)
-quote, ok := service.Get(
+quote, ok := service.GetOptional(
     aaplID,
     accountID,
     noGroupInfo{},
     marketdata.QuoteResolutionAccountThenGroupThenDefault,
-)
+).Get()
 if !ok {
     panic("quote must be present")
 }
@@ -201,7 +202,6 @@ quote = service.get(
     account_info,
     openpit.marketdata.QuoteResolution.ACCOUNT_THEN_GROUP_THEN_DEFAULT,
 )
-assert quote is not None
 assert quote.mark == openpit.param.Price("150")
 assert quote.bid == openpit.param.Price("149.5")
 
@@ -282,12 +282,12 @@ if err := service.PushFor(
 }
 
 // Read back for account 10 under AccountOnly - hits the per-account bucket.
-quote, ok := service.Get(
+quote, ok := service.GetOptional(
     aaplID,
     param.NewAccountIDFromUint64(10),
     noGroupInfo{},
     marketdata.QuoteResolutionAccountOnly,
-)
+).Get()
 if !ok {
     panic("quote must be present for account 10")
 }
@@ -325,7 +325,6 @@ quote = service.get(
     account_info,
     openpit.marketdata.QuoteResolution.ACCOUNT_ONLY,
 )
-assert quote is not None
 assert quote.mark == openpit.param.Price("150")
 ```
 
@@ -415,12 +414,12 @@ if err := service.PushPatch(
 }
 
 accountID := param.NewAccountIDFromUint64(1)
-quote, ok := service.Get(
+quote, ok := service.GetOptional(
     aaplID,
     accountID,
     noGroupInfo{},
     marketdata.QuoteResolutionAccountThenGroupThenDefault,
-)
+).Get()
 if !ok {
     panic("quote must be present")
 }
@@ -557,11 +556,10 @@ if err := service.Push(
 // Clear hides the quote but keeps the instrument registered.
 service.Clear(aaplID)
 accountID := param.NewAccountIDFromUint64(1)
-_, ok := service.Get(
+if _, ok := service.GetOptional(
     aaplID, accountID, noGroupInfo{},
     marketdata.QuoteResolutionAccountThenGroupThenDefault,
-)
-if ok {
+).Get(); ok {
     panic("quote must be absent after clear")
 }
 
@@ -573,12 +571,15 @@ if err := service.Push(
 ); err != nil {
     panic(err)
 }
-_, ok = service.Get(
+quote, ok := service.GetOptional(
     aaplID, accountID, noGroupInfo{},
     marketdata.QuoteResolutionAccountThenGroupThenDefault,
-)
+).Get()
 if !ok {
     panic("quote must be present after recovery push")
+}
+if got, _ := quote.Mark().Get(); !got.Equal(recovered) {
+    panic("unexpected mark after recovery push")
 }
 ```
 
@@ -608,17 +609,27 @@ service.push(aapl_id, openpit.marketdata.Quote(mark="200"))
 
 # clear hides the quote but keeps the instrument registered.
 service.clear(aapl_id)
-assert service.get(
-    aapl_id, account_id, account_info,
-    openpit.marketdata.QuoteResolution.ACCOUNT_THEN_GROUP_THEN_DEFAULT,
-) is None
+assert (
+    service.get_optional(
+        aapl_id,
+        account_id,
+        account_info,
+        openpit.marketdata.QuoteResolution.ACCOUNT_THEN_GROUP_THEN_DEFAULT,
+    )
+    is None
+)
 
 # Pushing again restores a quote for the same id.
 service.push(aapl_id, openpit.marketdata.Quote(mark="210"))
-assert service.get(
-    aapl_id, account_id, account_info,
-    openpit.marketdata.QuoteResolution.ACCOUNT_THEN_GROUP_THEN_DEFAULT,
-) is not None
+assert (
+    service.get_optional(
+        aapl_id,
+        account_id,
+        account_info,
+        openpit.marketdata.QuoteResolution.ACCOUNT_THEN_GROUP_THEN_DEFAULT,
+    )
+    is not None
+)
 ```
 
 </details>
@@ -636,12 +647,14 @@ let aapl_id = service.register(Instrument::new(Asset::new("AAPL")?, Asset::new("
 
 let account = AccountId::from_u64(1);
 let read = |id| {
-    service.get(
-        id,
-        account,
-        &None::<AccountGroupId>,
-        QuoteResolution::AccountThenGroupThenDefault,
-    )
+    service
+        .get(
+            id,
+            account,
+            &None::<AccountGroupId>,
+            QuoteResolution::AccountThenGroupThenDefault,
+        )
+        .ok()
 };
 
 service.push(aapl_id, Quote::new().with_mark(Price::from_str("200")?))?;

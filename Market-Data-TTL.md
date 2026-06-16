@@ -61,21 +61,19 @@ if err := service.Push(
 }
 
 accountID := param.NewAccountIDFromUint64(1)
-_, ok := service.Get(
+if _, ok := service.GetOptional(
     aaplID, accountID, noGroupInfo{},
     marketdata.QuoteResolutionAccountThenGroupThenDefault,
-)
-if !ok {
+).Get(); !ok {
     panic("quote must be present right after push")
 }
 
 // After the lifetime elapses the quote reads as absent.
 time.Sleep(80 * time.Millisecond)
-_, ok = service.Get(
+if _, ok := service.GetOptional(
     aaplID, accountID, noGroupInfo{},
     marketdata.QuoteResolutionAccountThenGroupThenDefault,
-)
-if ok {
+).Get(); ok {
     panic("quote must be absent after TTL expires")
 }
 
@@ -87,12 +85,15 @@ if err := service.Push(
 ); err != nil {
     panic(err)
 }
-_, ok = service.Get(
+quote, ok := service.GetOptional(
     aaplID, accountID, noGroupInfo{},
     marketdata.QuoteResolutionAccountThenGroupThenDefault,
-)
+).Get()
 if !ok {
     panic("quote must be present after fresh push")
+}
+if got, _ := quote.Mark().Get(); !got.Equal(fresh) {
+    panic("unexpected mark after fresh push")
 }
 ```
 
@@ -123,7 +124,7 @@ account_id = openpit.param.AccountId.from_int(1)
 account_info = types.SimpleNamespace(account_group=None)
 
 def read():
-    return service.get(
+    return service.get_optional(
         aapl_id,
         account_id,
         account_info,
@@ -163,12 +164,14 @@ let aapl_id = service.register(Instrument::new(Asset::new("AAPL")?, Asset::new("
 
 let account = AccountId::from_u64(1);
 let read = |id| {
-    service.get(
-        id,
-        account,
-        &None::<AccountGroupId>,
-        QuoteResolution::AccountThenGroupThenDefault,
-    )
+    service
+        .get(
+            id,
+            account,
+            &None::<AccountGroupId>,
+            QuoteResolution::AccountThenGroupThenDefault,
+        )
+        .ok()
 };
 
 service.push(aapl_id, Quote::new().with_mark(Price::from_str("200")?))?;

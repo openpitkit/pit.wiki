@@ -217,7 +217,10 @@ let engine = builder.pre_trade(policy).build()?;
 
 let account = AccountId::from_u64(99224416);
 
-let seed = |amount: &str| -> Result<SpotAdjustment, Box<dyn std::error::Error>> {
+let seed = |amount: &str| -> Result<
+    SpotAdjustment,
+    Box<dyn std::error::Error>,
+> {
     Ok(WithAccountAdjustmentAmount {
         inner: WithAccountAdjustmentBounds {
             inner: WithAccountAdjustmentBalanceOperation {
@@ -225,6 +228,7 @@ let seed = |amount: &str| -> Result<SpotAdjustment, Box<dyn std::error::Error>> 
                 operation: AccountAdjustmentBalanceOperation {
                     asset: Asset::new("USD")?,
                     average_entry_price: None,
+                    realized_pnl: None,
                 },
             },
             bounds: AccountAdjustmentBounds::default(),

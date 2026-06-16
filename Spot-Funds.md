@@ -46,6 +46,10 @@ building.
   [account group](Account-Groups).
 - **Full holdings lifecycle** — reserve on accept, consume on fill, release on
   cancel or partial, all handled automatically.
+- **Average entry price & realized PnL** - tracked per `(account, asset)` as
+  one average entry price and one cumulative realized PnL for that holdings
+  slot. Both values are denominated in the account currency, not the
+  instrument quote or settlement currency.
 - **Negative and zero prices** — handled correctly, including the rare cases
   where a sell *reserves* settlement instead of acquiring it.
 - **Explicit commit / rollback** — reservations are two-phase, so a failed
@@ -71,6 +75,50 @@ A buy reserves settlement-asset funds; a sell reserves the underlying asset. The
 amount a new order may commit is bounded by `available` net of any manager-set
 `held` shortfall. When the required amount is not present the order is rejected
 with `InsufficientFunds` and no state changes.
+
+Alongside the three buckets the policy can derive, per `(account, asset)`, an
+**average entry price** and a running **realized PnL** on a
+weighted-average-cost basis: the average price is set as a position is opened or
+added to, and PnL is booked when it is reduced or closed. Each holdings slot has
+one average entry price and one cumulative realized PnL. Both values are stored
+and emitted in the account currency, not in the instrument quote or settlement
+currency.
+
+The account currency is optional account metadata managed through
+`engine.accounts()`. Resolution cascades from the explicit account currency to
+`group_of(account)`, then to `DEFAULT_ACCOUNT_GROUP`, then to no currency.
+Setting, changing, or clearing an account currency does not validate existing
+holdings and does not recompute already stored average entry price or realized
+PnL. If you change that metadata after positions exist, you own the migration
+risk until a future control or recompute tool is available.
+
+Tracking is evaluated only on position-touching fills, where
+`underlying_flow != 0`:
+
+- If no account currency resolves, the quantity mutation still applies and the
+  average entry price and realized PnL reset to not tracked. This never blocks
+  or rejects the fill for PnL accounting.
+- If the instrument quote equals the account currency, no FX market data is
+  needed and tracking continues from the fill values directly.
+- If the quote differs from the account currency, Spot Funds uses the
+  market-data `mark` of `Instrument(quote, account_currency)`. If only the
+  inverse `Instrument(account_currency, quote)` is registered, it uses
+  `1 / mark`.
+- Fresh and stale FX are both usable for accounting. A stale quote may surface
+  as an expired-quote error that carries the stale quote, but Spot Funds still
+  accounts with that stale quote.
+- If FX is missing - the quote is unavailable, the instrument is unknown, or
+  there is no market-data handle - the quantity mutation still applies and the
+  slot's average entry price and realized PnL reset to not tracked. This also
+  never blocks or rejects the fill for PnL accounting.
+- A non-flat untracked slot does not auto-resume tracking, because its cost
+  basis has been lost. Use an explicit force-set to re-arm it.
+
+Account adjustments can force-set the average entry price and realized PnL
+fields of the balance-operation. The caller supplies those values already
+denominated in the account currency; Spot Funds does not apply FX to them. The
+next position-touching fill re-checks the account currency and FX availability
+before continuing tracking.
 
 ## Order Sizing
 
@@ -305,6 +353,7 @@ let seed = WithAccountAdjustmentAmount {
             operation: AccountAdjustmentBalanceOperation {
                 asset: Asset::new("USD")?,
                 average_entry_price: None,
+                realized_pnl: None,
             },
         },
         bounds: AccountAdjustmentBounds::default(),
@@ -542,6 +591,7 @@ let seed = WithAccountAdjustmentAmount {
             operation: AccountAdjustmentBalanceOperation {
                 asset: Asset::new("USD")?,
                 average_entry_price: None,
+                realized_pnl: None,
             },
         },
         bounds: AccountAdjustmentBounds::default(),

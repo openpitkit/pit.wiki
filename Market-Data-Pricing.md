@@ -59,8 +59,12 @@ engine, err := eb.
             PricingSource(policies.SpotFundsPricingSourceBookTop).
             Overrides(
                 policies.SpotFundsOverrideEntry{
-                    Target:   policies.SpotFundsOverrideTargetInstrument{Instrument: aaplID},
-                    Override: policies.SpotFundsOverride{SlippageBps: optional.Some(uint16(0))},
+                    Target: policies.SpotFundsOverrideTargetInstrument{
+                        Instrument: aaplID,
+                    },
+                    Override: policies.SpotFundsOverride{
+                        SlippageBps: optional.Some(uint16(0)),
+                    },
                 },
             ),
     ).
@@ -135,6 +139,7 @@ if len(execRejects) == 0 ||
 <details>
 <summary>Python</summary>
 
+<!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: pit/bindings/python/tests/integration/test_examples_market_data.py -->
 ```python
 import openpit
@@ -294,6 +299,7 @@ let seed = WithAccountAdjustmentAmount {
             operation: AccountAdjustmentBalanceOperation {
                 asset: Asset::new("USD")?,
                 average_entry_price: None,
+                realized_pnl: None,
             },
         },
         bounds: AccountAdjustmentBounds::default(),

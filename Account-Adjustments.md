@@ -210,6 +210,7 @@ let adjustments = vec![
             AccountAdjustmentBalanceOperation {
                 asset: Asset::new("USD")?,
                 average_entry_price: None,
+                realized_pnl: None,
             },
         ),
         amount: AccountAdjustmentAmount {
