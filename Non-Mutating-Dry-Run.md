@@ -22,13 +22,15 @@ produces the same answer.
 The engine returns an inert report object (not a transaction). There is nothing
 to commit or roll back.
 
+<!-- markdownlint-disable MD013 -->
 | Accessor | Meaning |
-|---|---|
+| --- | --- |
 | `is pass` | `true` when all stages would have admitted the order |
 | `rejects` | The rejects the pipeline would have collected, or empty/nil |
 | `lock` | The [`PreTradeLock`](Pre-Trade-Lock) the main stage would have produced |
 | `account adjustments` | Per-asset `held`/`available` outcomes the main stage would have reported |
 | `account block` | The account block a real call would have recorded in the engine's blocked-accounts registry |
+<!-- markdownlint-enable MD013 -->
 
 `lock` and `account adjustments` are empty when the start stage would have
 rejected (the main stage never runs in that case, exactly as in the real
@@ -113,33 +115,6 @@ if report.is_pass() {
 
 </details>
 
-<details><summary>C</summary>
-
-```c
-OpenPitPretradePreTradeDryRunReport *report = NULL;
-char err[256] = {0};
-if (!openpit_engine_execute_pre_trade_dry_run(engine, order, &report, err, sizeof(err))) {
-    fprintf(stderr, "dry-run error: %s\n", err);
-    return;
-}
-
-if (openpit_pretrade_pre_trade_dry_run_report_is_pass(report)) {
-    puts("order would be admitted");
-} else {
-    OpenPitPretradeRejectList *rl =
-        openpit_pretrade_pre_trade_dry_run_report_get_rejects(report);
-    size_t n = openpit_pretrade_reject_list_len(rl);
-    for (size_t i = 0; i < n; i++) {
-        OpenPitPretradeReject r = openpit_pretrade_reject_list_get(rl, i);
-        fprintf(stderr, "would reject: %s\n", r.reason);
-    }
-    openpit_destroy_pretrade_reject_list(rl);
-}
-openpit_destroy_pretrade_pre_trade_dry_run_report(report);
-```
-
-</details>
-
 ### Use the Dry-Run Before a Real Call
 
 A common pattern: probe first, then commit only when the probe passes.
@@ -213,10 +188,12 @@ implementations simply delegate to the normal hooks.
 A policy whose normal hook produces an immediate side effect - spending budget,
 applying a hold - **must** override the dry-run variant to be read-only.
 
+<!-- markdownlint-disable MD013 -->
 | Normal hook | Dry-run hook | Default |
-|---|---|---|
+| --- | --- | --- |
 | `check pre trade start` | `check pre trade start dry run` | delegates to normal |
 | `perform pre trade check` | `perform pre trade check dry run` | delegates to normal |
+<!-- markdownlint-enable MD013 -->
 
 Built-in policies with side effects already override their dry-run variants:
 the rate-limit policy reads the window counter without spending budget; the
@@ -231,6 +208,7 @@ satisfies `DryRunPolicy`, the engine uses the dry-run methods instead of the
 normal ones for the dry-run path.
 
 <!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+<!-- markdownlint-disable MD013 -->
 ```go
 type MyCountingPolicy struct {
   count int
@@ -293,6 +271,7 @@ func (*MyCountingPolicy) PerformPreTradeCheckDryRun(
   return nil
 }
 ```
+<!-- markdownlint-enable MD013 -->
 
 </details>
 
