@@ -34,6 +34,19 @@ you want to retune:
 The same surface exposes `pnl bounds killswitch`, `order size limit`, and
 `spot funds` for the other built-ins.
 
+Broker barriers have one extra distinction because the compatibility retune
+calls use a missing value to mean "leave unchanged":
+
+- **Go**: use `RateLimitUpdate` or `OrderSizeLimitUpdate` when the broker axis
+  itself changes. `optional.None` leaves it unchanged,
+  `optional.Some[*policies.RateLimitBrokerBarrier](nil)` clears the rate-limit
+  broker barrier, and `optional.Some(&barrier)` replaces it. For order-size
+  use the matching `optional.Some[*policies.OrderSizeBrokerBarrier](nil)`.
+- **Python**: `broker=None` leaves the broker barrier unchanged; pass
+  `clear_broker=True` to remove it. `broker` and `clear_broker=True` cannot be
+  provided together.
+- **Rust**: call `settings.set_broker(None)` inside the configure closure.
+
 `initial pnl` is mandatory only when constructing a P&L account barrier, where
 it seeds P&L accumulated before engine startup. Runtime barrier replacement has
 no `initial pnl` and never re-seeds state: it always evaluates the engine's
@@ -431,7 +444,9 @@ engine
 
 // The next order for that account breaches the lower bound and is rejected;
 // the breach also latches an engine-level block on the account.
-let rejects = engine.execute_pre_trade(order()).err().expect("order beyond the breached bound must be rejected");
+let rejects = engine.execute_pre_trade(order())
+    .err()
+    .expect("order beyond the breached bound must be rejected");
 assert_eq!(rejects[0].reason, "pnl kill switch triggered: broker barrier");
 ```
 
