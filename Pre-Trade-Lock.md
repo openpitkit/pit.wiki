@@ -40,28 +40,42 @@ price under the default group.
 For [Spot Funds](Spot-Funds), the recorded price is the **effective settlement
 price** the order was reserved at:
 
-- A **buy** always records its lock price. The policy held
-  `price × quantity` of the settlement asset, and it must release or consume
-  that exact amount as the order fills.
-- A **sell** records a price only in the rare case where it actually reserved
-  settlement (a negative execution price). An ordinary sell reserves the
-  underlying asset by quantity and needs no lock price.
+- A **buy** records its lock price. The policy held `price × quantity` of the
+  settlement asset, and it must release or consume that exact amount as the
+  order fills. It also reserves the base asset quantity as `incoming`, which
+  the fill reduces by the filled quantity.
+- A **sell** also records its lock price. Every accepted sell has a resolvable
+  price (a sell with no order price and no market-data price is rejected at
+  pre-trade). The policy reserves the underlying asset as `held` and records
+  `price × quantity` as `incoming` on the settlement asset (the expected
+  proceeds). The fill and cancel steps consume and release that `incoming`
+  using the lock price.
 
 ## Why Spot Funds Needs It
 
 The lock is not optional bookkeeping for Spot Funds — it is **required input** to
-process a buy's execution report. When a fill or cancel arrives, the policy reads
-the lock price for its group and reconciles the settlement leg against it:
+process any execution report. When a fill or cancel arrives, the policy reads the
+lock price for its group and reconciles both the outflow and the incoming legs
+against it:
 
-- On a **fill**, it consumes `lock_price × filled_quantity` from `held` and
-  credits the acquired asset, crediting back any price improvement.
-- On a **cancel/partial**, it releases `lock_price × leaves_quantity` from
-  `held` back to `available`.
+- On a **fill**:
+  - Outflow leg: `lock_price × filled_quantity` is consumed from `held` and the
+    acquired asset is credited to `available`, with any price improvement
+    returned.
+  - Incoming leg: the acquiring asset's `incoming` is reduced by the filled
+    quantity (buys: base units; sells: `lock_price × filled_quantity` in
+    settlement units).
+- On a **cancel/partial**, `lock_price × leaves_quantity` is released from
+  `held` back to `available`, and the corresponding `incoming` is reduced by
+  the same unfilled portion.
 
-If a buy's execution report arrives **without** the lock price, the policy cannot
-know how much to reconcile and blocks the account with `MissingRequiredField`.
-That is why the lock must survive the whole order lifecycle. See
-[Spot Funds](Spot-Funds) for the holdings model the lock reconciles against.
+An execution report — fill or cancel — that arrives **without** its lock price
+blocks the account with `MissingRequiredField`, for both buys and sells. The
+lock is required input: without it the settlement legs cannot be reconciled and
+the policy refuses to guess.
+
+That is why the lock must survive the whole order lifecycle for every order.
+See [Spot Funds](Spot-Funds) for the holdings model the lock reconciles against.
 
 ## The Order Lifecycle
 
@@ -424,8 +438,9 @@ must be reloaded, and missing either one corrupts reconciliation:
 2. **The lock of every non-finalized order.** For each order that had not reached
    a final execution report (open, partially filled, pending cancel), reload its
    persisted lock and keep it until that order's final report is processed. An
-   order whose lock is lost cannot have its buy fills reconciled — the next
-   report blocks the account with `MissingRequiredField`.
+   order whose lock is lost cannot have its settlement reconciled. Any report —
+   buy or sell — that arrives without its lock blocks the account with
+   `MissingRequiredField`.
 
 In short: persist `(available, held, incoming)` per holding **and** the lock per
 working order, restore both on startup, and the engine resumes exactly where it
@@ -437,7 +452,7 @@ balances in step while the process runs.
 <!-- markdownlint-disable MD013 MD060 -->
 | Code | Scope | When |
 |------|-------|------|
-| `MissingRequiredField` | `account` | A buy execution report arrives without the lock price needed to reconcile the settlement leg (lock dropped or never persisted). |
+| `MissingRequiredField` | `account` | An execution report (fill or cancel) arrives without the lock price needed to reconcile its settlement and `incoming` legs. Applies to both buys and sells (lock dropped or never persisted). |
 <!-- markdownlint-enable MD013 MD060 -->
 
 ## Related Pages

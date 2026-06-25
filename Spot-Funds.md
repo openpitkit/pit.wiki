@@ -76,6 +76,15 @@ amount a new order may commit is bounded by `available` net of any manager-set
 `held` shortfall. When the required amount is not present the order is rejected
 with `InsufficientFunds` and no state changes.
 
+The `incoming` bucket is populated both by orders and by account adjustments.
+When an order is reserved, the acquiring leg's expected inflow is recorded as
+`incoming` in parallel with the outflow leg's `held` reservation: a buy records
+the base asset quantity it will receive as `incoming`; a priced sell records the
+settlement proceeds it will receive as `incoming`. This projection is purely
+informational - it never enters the solvency calculation and never gates any
+order. As the order fills or cancels, `incoming` is reduced to match; it
+converges to zero once the order is fully settled.
+
 Alongside the three buckets the policy can derive, per `(account, asset)`, an
 **average entry price** and a running **realized PnL** on a
 weighted-average-cost basis: the average price is set as a position is opened or
@@ -140,10 +149,11 @@ How each is reserved:
 | **Sell** | Reserves `quantity` of the underlying asset. | Derives `quantity = volume / price`, then reserves that quantity of the underlying. |
 <!-- markdownlint-enable MD013 MD060 -->
 
-A **volume sell needs a price** to convert notional into a quantity: it uses the
-order's limit price, or a live quote when the policy has a market-data bundle. A
-quantity sell does not need one — only the underlying leg is gated, and the
-settlement cash is reconciled later on the signed fill.
+Every sell — quantity or volume — requires a resolvable price. A volume sell
+derives its quantity from the order's limit price or a live quote; a quantity
+sell uses the order's limit price or a live quote for the settlement lock and
+`incoming` projection. A sell with no order price and no market-data price is
+rejected with `MarkPriceUnavailable` before any reservation is attempted.
 
 Both forms compose with limit and market orders alike, and the sign of the price
 is honoured throughout (a negative price flips which leg actually carries the
@@ -153,16 +163,24 @@ reservation).
 
 The policy moves funds between buckets across the order lifecycle:
 
-1. **Reserve** — a passing order moves the order amount from `available` to
-   `held`. A buy of 10 units at a `price` of 200 holds 2000 of the settlement
-   asset; `available` drops by 2000.
+1. **Reserve** — a passing order moves the outflow amount from `available` to
+   `held`, and simultaneously records the expected inflow as `incoming` on the
+   acquiring leg. A buy of 10 units at a price of 200:
+   - settlement (USD): `available` drops by 2000, `held` rises by 2000.
+   - base (AAPL): `incoming` rises by 10.
 2. **Fill** — an execution report consumes the filled portion from `held`
-   (outflow) and credits the acquired asset to `available` (inflow). A full fill
-   of the example order consumes 2000 of the settlement asset from `held` and
-   credits 10 of the underlying to its `available`.
+   (outflow leg) and credits the acquired asset to `available` (inflow leg).
+   Simultaneously, the acquiring leg's `incoming` is reduced by the filled
+   quantity. A full fill of the example order:
+   - settlement (USD): 2000 consumed from `held`; `available` credited with the
+     fill proceeds (net of any price improvement).
+   - base (AAPL): `available` credited with 10; `incoming` reduced by 10.
 3. **Cancel / partial** — when an order ends with an unfilled remainder, that
-   remainder is released from `held` back to `available`. A cancel after filling
-   4 of 10 units releases 6 × 200 = 1200 back to `available`.
+   remainder is released from `held` back to `available`, and the corresponding
+   `incoming` on the acquiring leg is released. A cancel after filling 4 of 10
+   units:
+   - settlement (USD): 6 × 200 = 1200 released from `held` back to `available`.
+   - base (AAPL): `incoming` reduced by 6 (the unfilled remainder).
 
 Reservations are explicit: after `execute_pre_trade` accepts an order the caller
 must `commit` the reservation once the order is accepted downstream, or
@@ -173,9 +191,9 @@ must `commit` the reservation once the order is accepted downstream, or
 > price the order was *reserved* at, carried in the order's
 > [pre-trade lock](Pre-Trade-Lock). You **must** read the lock off the
 > reservation, persist it, and attach it to every execution report for the
-> order until the final report. A buy whose execution report arrives without its
-> lock price cannot be reconciled and blocks the account with
-> `MissingRequiredField`. This also governs restart recovery — see
+> order until the final report. An execution report — for a **buy or a sell** —
+> that arrives without its lock price cannot be reconciled and blocks the account
+> with `MissingRequiredField`. This also governs restart recovery — see
 > [Pre-Trade Lock → Surviving a Restart](Pre-Trade-Lock#surviving-a-restart).
 
 ## Seeding Balances
@@ -622,10 +640,10 @@ engine.execute_pre_trade(order)?.commit();
 <!-- markdownlint-disable MD013 MD060 -->
 | Code | Scope | When |
 |------|-------|------|
-| `InsufficientFunds` | `account` | Required amount exceeds spendable funds for the asset. |
+| `InsufficientFunds` | `order` | Required amount exceeds spendable funds for the asset. |
 | `UnsupportedOrderType` | `order` | Market order received while in limit-only mode. |
-| `MarkPriceUnavailable` | `account` | Market order priced from a quote field that is missing or stale. |
-| `MissingRequiredField` | `account` | A buy execution report arrives without the [pre-trade lock](Pre-Trade-Lock) price needed to reconcile the settlement leg. |
+| `MarkPriceUnavailable` | `order` | Market order priced from a quote field that is missing or stale; or a sell order that has no order price and no market-data price to resolve. |
+| `MissingRequiredField` | `account` | An execution report (fill or cancel) arrives without the [pre-trade lock](Pre-Trade-Lock) price needed to reconcile its settlement legs. Applies to both buys and sells. |
 <!-- markdownlint-enable MD013 MD060 -->
 
 ## Examples

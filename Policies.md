@@ -197,10 +197,14 @@ handle; see [Account Blocking](Account-Blocking) for the full admin API.
 
 It tracks per-account spendable funds and rejects orders an account cannot
 afford. Each `(account, asset)` slot holds three buckets - `available`, `held`,
-and `incoming`. A reserve moves funds from `available` to `held`, a fill
-consumes `held` and credits the bought asset, and a cancel releases the unfilled
-remainder. Balances are seeded only through the [account adjustment](Account-Adjustments)
-pipeline.
+and `incoming`. A reserve moves the outflow amount from `available` to `held`
+and simultaneously records the expected inflow on the acquiring leg as
+`incoming` (buy: base asset quantity; priced sell: settlement proceeds). A fill
+consumes `held` and credits the acquired asset to `available`, reducing
+`incoming` by the filled amount. A cancel releases the unfilled remainder from
+both `held` and `incoming`. The `incoming` bucket is informational only and
+never gates orders. Balances are seeded only through the
+[account adjustment](Account-Adjustments) pipeline.
 
 For configuration depth - market-order pricing, slippage, per-instrument
 overrides, and the holdings lifecycle - see the dedicated [Spot Funds](Spot-Funds)
@@ -224,8 +228,11 @@ Rejects:
   Code: `InsufficientFunds`, Scope: `order`
 - Market order with no market-data bundle configured
   Code: `UnsupportedOrderType`, Scope: `order`
-- Market order priced from book top with no usable quote
+- Market order priced from a stale or missing quote field; or a sell order with
+  no order price and no market-data price
   Code: `MarkPriceUnavailable`, Scope: `order`
+- Execution report (fill or cancel) arrives without its lock price
+  Code: `MissingRequiredField`, Scope: `account`
 
 <details><summary>Python</summary>
 

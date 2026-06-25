@@ -39,10 +39,22 @@ that changes how you reconcile it:
 - **`commit` and `rollback` themselves report nothing.** The outcome is delivered
   once, on the reservation. `commit` only makes the already-applied reserve
   durable; `rollback` releases it. Neither returns a fresh outcome list.
+- **Reservations now emit an `incoming` leg.** A buy reservation produces two
+  outcome entries: one for the settlement asset (`available` down, `held` up)
+  and one for the base asset (`incoming` up). A priced sell reservation produces
+  an entry for the underlying asset (`available` down, `held` up) and an entry
+  for the settlement asset (`incoming` up, representing the expected proceeds).
+  Reconcilers that mirror the `incoming` bucket must apply these deltas from the
+  reservation outcome, not only from fills.
 - **The matching fill nets the reserve out through the execution report.** When
   the order fills, `apply execution report` reports `held` coming back down (and
-  the acquired asset crediting `available`); a cancel releases the unfilled
-  remainder the same way. Those are separate outcomes you reconcile normally.
+  the acquired asset crediting `available`); it also reports `incoming` coming
+  back down on the acquiring leg. A cancel releases the unfilled remainder the
+  same way. Those are separate outcomes you reconcile normally.
+- **`incoming` is informational and never gates orders.** It does not factor into
+  spendable capacity (`available + min(held, 0)`), so it never affects
+  accept/reject decisions. Track it for position-awareness, but do not use it to
+  compute available-to-spend.
 
 If your durable ledger tracks only *settled* balances and leaves the
 `held`/`available` split to the engine, you can ignore the reservation outcome
