@@ -635,6 +635,38 @@ engine.execute_pre_trade(order)?.commit();
 
 </details>
 
+## Funds Limit Mode
+
+By default the policy operates in **Enforce** mode: a reservation that would
+exceed `available` settlement funds is rejected with `InsufficientFunds` before
+any state changes. Switching to **TrackOnly** disables that gate. Every order
+passes the solvency check - the reservation is recorded as normal, `held`
+grows, and `available` may go negative. The account is never blocked for
+insufficiency; arithmetic overflow is still an error.
+
+TrackOnly is useful for observation windows (recording what *would* have been
+rejected without rejecting it), for desks where a settlement layer handles
+shortfalls externally, or as a staged rollout before enforcement is enabled.
+
+### Cascade
+
+The mode is resolved at reservation time through three tiers, from lowest to
+highest precedence:
+
+<!-- markdownlint-disable MD013 MD060 -->
+| Tier | Scope | Overrides |
+|------|-------|-----------|
+| Global | Every account | - |
+| Account group | All accounts in the group | Global |
+| Account | The specific account | Global and group |
+<!-- markdownlint-enable MD013 MD060 -->
+
+Setting a tier to `None` clears the override so the cascade falls through to
+the next tier. All three tiers are configurable at runtime through the
+`Configurator` - see
+[Dynamic Policy Reconfiguration - Spot Funds: Limit Mode](Dynamic-Policy-Reconfiguration#spot-funds-global-limit-mode)
+for code examples.
+
 ## Rejects
 
 <!-- markdownlint-disable MD013 MD060 -->

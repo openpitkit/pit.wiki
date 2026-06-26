@@ -452,6 +452,511 @@ assert_eq!(rejects[0].reason, "pnl kill switch triggered: broker barrier");
 
 </details>
 
+## Spot Funds: Global Limit Mode
+
+The global limit mode is the base tier of the three-tier enforcement cascade
+described in [Spot Funds - Funds Limit Mode](Spot-Funds#funds-limit-mode).
+Switching it at runtime takes effect on the next pre-trade check with no engine
+rebuild.
+
+The example below seeds 1 000 USD - not enough for a 10-unit AAPL buy at 200
+(notional 2 000). In the default Enforce mode the order is rejected. Switching
+to TrackOnly lets the same order through and records the reservation against
+the deficit. Switching back to Enforce rejects again.
+
+<details><summary>Go</summary>
+
+<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+```go
+engine, err := openpit.NewEngineBuilder().
+	NoSync().
+	Builtin(policies.BuildSpotFunds()).
+	Build()
+if err != nil {
+	return err
+}
+defer engine.Stop()
+
+accountID := param.NewAccountIDFromUint64(99224416)
+// Seed 1 000 USD - not enough for 10 AAPL @ 200 (= 2 000 notional).
+usd, _ := param.NewAsset("USD")
+total, _ := param.NewPositionSizeFromString("1000")
+seed, _ := model.NewAccountAdjustmentFromValues(model.AccountAdjustmentValues{
+	BalanceOperation: optional.Some(
+		model.NewAccountAdjustmentBalanceOperationFromValues(
+			model.AccountAdjustmentBalanceOperationValues{Asset: optional.Some(usd)},
+		),
+	),
+	Amount: optional.Some(
+		model.NewAccountAdjustmentAmountFromValues(model.AccountAdjustmentAmountValues{
+			Balance: optional.Some(param.NewAbsoluteAdjustmentAmount(total)),
+		}),
+	),
+})
+if _, _, err := engine.ApplyAccountAdjustment(
+	accountID, []model.AccountAdjustment{seed},
+); err != nil {
+	return err
+}
+
+aapl, _ := param.NewAsset("AAPL")
+price, _ := param.NewPriceFromString("200")
+qty, _ := param.NewQuantityFromString("10")
+order := model.NewOrder()
+op := order.EnsureOperationView()
+op.SetInstrument(param.NewInstrument(aapl, usd))
+op.SetAccountID(accountID)
+op.SetSide(param.SideBuy)
+op.SetTradeAmount(param.NewQuantityTradeAmount(qty))
+op.SetPrice(price)
+
+// Default Enforce: 2 000 notional exceeds 1 000 available - rejected.
+_, rejects, err := engine.ExecutePreTrade(order)
+if err != nil {
+	return err
+}
+fmt.Println(rejects[0].Reason) // "spot funds insufficient"
+
+// Switch to TrackOnly: the same order now passes and reserves against deficit.
+if err := engine.Configure().SpotFundsGlobalLimitMode(
+	policies.SpotFundsPolicyName,
+	policies.SpotFundsLimitModeTrackOnly,
+); err != nil {
+	return err
+}
+reservation, _, err := engine.ExecutePreTrade(order)
+if err != nil {
+	return err
+}
+reservation.CommitAndClose() // available: 1 000 - 2 000 = -1 000
+
+// Restore Enforce: available is negative - still rejected.
+if err := engine.Configure().SpotFundsGlobalLimitMode(
+	policies.SpotFundsPolicyName,
+	policies.SpotFundsLimitModeEnforce,
+); err != nil {
+	return err
+}
+_, rejects, err = engine.ExecutePreTrade(order)
+if err != nil {
+	return err
+}
+fmt.Println(rejects[0].Reason) // "spot funds insufficient"
+```
+
+</details>
+
+<details><summary>Python</summary>
+
+<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+```python
+import openpit
+import openpit.pretrade.policies
+
+engine = (
+    openpit.Engine.builder()
+    .no_sync()
+    .builtin(openpit.pretrade.policies.build_spot_funds())
+    .build()
+)
+
+account_id = openpit.param.AccountId.from_int(99224416)
+# Seed 1 000 USD - not enough for 10 AAPL @ 200 (= 2 000 notional).
+seed = openpit.AccountAdjustment(
+    operation=openpit.AccountAdjustmentBalanceOperation(asset="USD"),
+    amount=openpit.AccountAdjustmentAmount(
+        balance=openpit.param.AdjustmentAmount.absolute(
+            openpit.param.PositionSize(1000)
+        )
+    ),
+)
+engine.apply_account_adjustment(account_id=account_id, adjustments=[seed])
+
+order = openpit.Order(
+    operation=openpit.OrderOperation(
+        instrument=openpit.Instrument("AAPL", "USD"),
+        account_id=account_id,
+        side=openpit.param.Side.BUY,
+        trade_amount=openpit.param.TradeAmount.quantity("10"),
+        price=openpit.param.Price("200"),
+    ),
+)
+
+# Default Enforce: 2 000 notional exceeds 1 000 available - rejected.
+result = engine.execute_pre_trade(order=order)
+assert not result.ok
+assert result.rejects[0].reason == "spot funds insufficient"
+
+# Switch to TrackOnly: the same order now passes and reserves against deficit.
+engine.configure().spot_funds(
+    openpit.pretrade.policies.SpotFundsBuilder.NAME,
+    global_limit_mode=openpit.pretrade.policies.SpotFundsLimitMode.TRACK_ONLY,
+)
+result = engine.execute_pre_trade(order=order)
+assert result.ok
+result.reservation.commit()  # available: 1 000 - 2 000 = -1 000
+
+# Restore Enforce: available is negative - still rejected.
+engine.configure().spot_funds(
+    openpit.pretrade.policies.SpotFundsBuilder.NAME,
+    global_limit_mode=openpit.pretrade.policies.SpotFundsLimitMode.ENFORCE,
+)
+result = engine.execute_pre_trade(order=order)
+assert not result.ok
+assert result.rejects[0].reason == "spot funds insufficient"
+```
+
+</details>
+
+<details><summary>Rust</summary>
+
+<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+```rust
+use openpit::param::{
+    AccountId, AdjustmentAmount, Asset, PositionSize, Price, Quantity, Side, TradeAmount,
+};
+use openpit::pretrade::policies::{SpotFundsConfigError, SpotFundsPolicy, SpotFundsSettings};
+use openpit::pretrade::SpotFundsLimitMode;
+use openpit::{
+    AccountAdjustmentAmount, AccountAdjustmentBalanceOperation, AccountAdjustmentBounds,
+    Engine, FullSync, Instrument, OrderOperation, SpotFundsMarketData, SpotFundsPricingSource,
+    WithAccountAdjustmentAmount, WithAccountAdjustmentBalanceOperation,
+    WithAccountAdjustmentBounds, WithExecutionReportFillDetails, WithExecutionReportOperation,
+};
+
+type SpotReport = WithExecutionReportOperation<WithExecutionReportFillDetails<()>>;
+type SpotAdjustment = WithAccountAdjustmentAmount<
+    WithAccountAdjustmentBounds<WithAccountAdjustmentBalanceOperation<()>>,
+>;
+
+let builder = Engine::builder::<OrderOperation, SpotReport, SpotAdjustment>().full_sync();
+let policy = SpotFundsPolicy::<FullSync, FullSync>::new(
+    SpotFundsSettings::new(0, SpotFundsPricingSource::Mark, [])?,
+    None::<SpotFundsMarketData<FullSync>>,
+    builder.storage_builder(),
+);
+
+let account = AccountId::from_u64(99224416);
+// Seed 1 000 USD - not enough for 10 AAPL @ 200 (= 2 000 notional).
+let seed = WithAccountAdjustmentAmount {
+    inner: WithAccountAdjustmentBounds {
+        inner: WithAccountAdjustmentBalanceOperation {
+            inner: (),
+            operation: AccountAdjustmentBalanceOperation {
+                asset: Asset::new("USD")?,
+                average_entry_price: None,
+                realized_pnl: None,
+            },
+        },
+        bounds: AccountAdjustmentBounds::default(),
+    },
+    amount: AccountAdjustmentAmount {
+        balance: Some(AdjustmentAmount::Absolute(PositionSize::from_str("1000")?)),
+        held: None,
+        incoming: None,
+    },
+};
+engine.apply_account_adjustment(account, &[seed])?;
+
+let order = OrderOperation {
+    instrument: Instrument::new(Asset::new("AAPL")?, Asset::new("USD")?),
+    account_id: account,
+    side: Side::Buy,
+    trade_amount: TradeAmount::Quantity(Quantity::from_str("10")?),
+    price: Some(Price::from_str("200")?),
+};
+
+// Default Enforce: 2 000 notional exceeds 1 000 available - rejected.
+let rejects = engine
+    .execute_pre_trade(order.clone())
+    .err()
+    .expect("enforce must reject insufficient funds");
+assert_eq!(rejects[0].reason, "spot funds insufficient");
+
+// Switch to TrackOnly: the same order now passes and reserves against deficit.
+let name = SpotFundsPolicy::<FullSync, FullSync>::NAME;
+engine
+    .configure()
+    .spot_funds::<SpotFundsConfigError>(name, |settings| {
+        settings.set_global_limit_mode(SpotFundsLimitMode::TrackOnly);
+        Ok(())
+    })?;
+engine.execute_pre_trade(order.clone())?.commit(); // available: -1 000
+
+// Restore Enforce: available is negative - still rejected.
+engine
+    .configure()
+    .spot_funds::<SpotFundsConfigError>(name, |settings| {
+        settings.set_global_limit_mode(SpotFundsLimitMode::Enforce);
+        Ok(())
+    })?;
+let rejects = engine
+    .execute_pre_trade(order)
+    .err()
+    .expect("enforce must reject negative available");
+assert_eq!(rejects[0].reason, "spot funds insufficient");
+```
+
+</details>
+
+## Spot Funds: Per-Account Limit Mode
+
+A per-account override pins the mode for one account regardless of the global
+setting. Passing `None` (Go: `optional.None`; Python: `mode=None`) clears the
+override so the cascade falls through to the account-group or global tier.
+
+The example below keeps the global mode at Enforce and pins one account to
+TrackOnly so that account's under-funded orders pass while the default
+rejection logic stays in effect for all other accounts. Clearing the pin
+restores the cascade fall-through and the account is gated again.
+
+<details><summary>Go</summary>
+
+<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+```go
+engine, err := openpit.NewEngineBuilder().
+	NoSync().
+	Builtin(policies.BuildSpotFunds()).
+	Build()
+if err != nil {
+	return err
+}
+defer engine.Stop()
+
+accountID := param.NewAccountIDFromUint64(99224416)
+// Seed 1 000 USD - not enough for 10 AAPL @ 200 (= 2 000 notional).
+usd, _ := param.NewAsset("USD")
+total, _ := param.NewPositionSizeFromString("1000")
+seed, _ := model.NewAccountAdjustmentFromValues(model.AccountAdjustmentValues{
+	BalanceOperation: optional.Some(
+		model.NewAccountAdjustmentBalanceOperationFromValues(
+			model.AccountAdjustmentBalanceOperationValues{Asset: optional.Some(usd)},
+		),
+	),
+	Amount: optional.Some(
+		model.NewAccountAdjustmentAmountFromValues(model.AccountAdjustmentAmountValues{
+			Balance: optional.Some(param.NewAbsoluteAdjustmentAmount(total)),
+		}),
+	),
+})
+if _, _, err := engine.ApplyAccountAdjustment(
+	accountID, []model.AccountAdjustment{seed},
+); err != nil {
+	return err
+}
+
+aapl, _ := param.NewAsset("AAPL")
+price, _ := param.NewPriceFromString("200")
+qty, _ := param.NewQuantityFromString("10")
+order := model.NewOrder()
+op := order.EnsureOperationView()
+op.SetInstrument(param.NewInstrument(aapl, usd))
+op.SetAccountID(accountID)
+op.SetSide(param.SideBuy)
+op.SetTradeAmount(param.NewQuantityTradeAmount(qty))
+op.SetPrice(price)
+
+// Global Enforce: under-funded buy is rejected.
+_, rejects, err := engine.ExecutePreTrade(order)
+if err != nil {
+	return err
+}
+fmt.Println(rejects[0].Reason) // "spot funds insufficient"
+
+// Pin this account to TrackOnly: per-account override wins over global Enforce.
+if err := engine.Configure().SpotFundsAccountLimitMode(
+	policies.SpotFundsPolicyName,
+	accountID,
+	optional.Some(policies.SpotFundsLimitModeTrackOnly),
+); err != nil {
+	return err
+}
+reservation, _, err := engine.ExecutePreTrade(order)
+if err != nil {
+	return err
+}
+reservation.CommitAndClose() // reservation recorded despite insufficient funds
+
+// Clear the per-account override: cascade falls back to global Enforce.
+if err := engine.Configure().SpotFundsAccountLimitMode(
+	policies.SpotFundsPolicyName,
+	accountID,
+	optional.None[policies.SpotFundsLimitMode](),
+); err != nil {
+	return err
+}
+_, rejects, err = engine.ExecutePreTrade(order)
+if err != nil {
+	return err
+}
+fmt.Println(rejects[0].Reason) // "spot funds insufficient"
+```
+
+</details>
+
+<details><summary>Python</summary>
+
+<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+```python
+import openpit
+import openpit.pretrade.policies
+
+engine = (
+    openpit.Engine.builder()
+    .no_sync()
+    .builtin(openpit.pretrade.policies.build_spot_funds())
+    .build()
+)
+
+account_id = openpit.param.AccountId.from_int(99224416)
+# Seed 1 000 USD - not enough for 10 AAPL @ 200 (= 2 000 notional).
+seed = openpit.AccountAdjustment(
+    operation=openpit.AccountAdjustmentBalanceOperation(asset="USD"),
+    amount=openpit.AccountAdjustmentAmount(
+        balance=openpit.param.AdjustmentAmount.absolute(
+            openpit.param.PositionSize(1000)
+        )
+    ),
+)
+engine.apply_account_adjustment(account_id=account_id, adjustments=[seed])
+
+order = openpit.Order(
+    operation=openpit.OrderOperation(
+        instrument=openpit.Instrument("AAPL", "USD"),
+        account_id=account_id,
+        side=openpit.param.Side.BUY,
+        trade_amount=openpit.param.TradeAmount.quantity("10"),
+        price=openpit.param.Price("200"),
+    ),
+)
+
+# Global Enforce: under-funded buy is rejected.
+result = engine.execute_pre_trade(order=order)
+assert not result.ok
+assert result.rejects[0].reason == "spot funds insufficient"
+
+# Pin this account to TrackOnly: per-account override wins over global Enforce.
+engine.configure().spot_funds(
+    openpit.pretrade.policies.SpotFundsBuilder.NAME,
+    account_limit_modes=[
+        openpit.pretrade.policies.SpotFundsLimitModeAccountEntry(
+            account_id=account_id,
+            mode=openpit.pretrade.policies.SpotFundsLimitMode.TRACK_ONLY,
+        )
+    ],
+)
+result = engine.execute_pre_trade(order=order)
+assert result.ok
+result.reservation.commit()  # reservation recorded despite insufficient funds
+
+# Clear the per-account override: cascade falls back to global Enforce.
+engine.configure().spot_funds(
+    openpit.pretrade.policies.SpotFundsBuilder.NAME,
+    account_limit_modes=[
+        openpit.pretrade.policies.SpotFundsLimitModeAccountEntry(
+            account_id=account_id,
+            mode=None,
+        )
+    ],
+)
+result = engine.execute_pre_trade(order=order)
+assert not result.ok
+assert result.rejects[0].reason == "spot funds insufficient"
+```
+
+</details>
+
+<details><summary>Rust</summary>
+
+<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+```rust
+use openpit::param::{
+    AccountId, AdjustmentAmount, Asset, PositionSize, Price, Quantity, Side, TradeAmount,
+};
+use openpit::pretrade::policies::{SpotFundsConfigError, SpotFundsPolicy, SpotFundsSettings};
+use openpit::pretrade::SpotFundsLimitMode;
+use openpit::{
+    AccountAdjustmentAmount, AccountAdjustmentBalanceOperation, AccountAdjustmentBounds,
+    Engine, FullSync, Instrument, OrderOperation, SpotFundsMarketData, SpotFundsPricingSource,
+    WithAccountAdjustmentAmount, WithAccountAdjustmentBalanceOperation,
+    WithAccountAdjustmentBounds, WithExecutionReportFillDetails, WithExecutionReportOperation,
+};
+
+type SpotReport = WithExecutionReportOperation<WithExecutionReportFillDetails<()>>;
+type SpotAdjustment = WithAccountAdjustmentAmount<
+    WithAccountAdjustmentBounds<WithAccountAdjustmentBalanceOperation<()>>,
+>;
+
+let builder = Engine::builder::<OrderOperation, SpotReport, SpotAdjustment>().full_sync();
+let policy = SpotFundsPolicy::<FullSync, FullSync>::new(
+    SpotFundsSettings::new(0, SpotFundsPricingSource::Mark, [])?,
+    None::<SpotFundsMarketData<FullSync>>,
+    builder.storage_builder(),
+);
+
+let account = AccountId::from_u64(99224416);
+// Seed 1 000 USD - not enough for 10 AAPL @ 200 (= 2 000 notional).
+let seed = WithAccountAdjustmentAmount {
+    inner: WithAccountAdjustmentBounds {
+        inner: WithAccountAdjustmentBalanceOperation {
+            inner: (),
+            operation: AccountAdjustmentBalanceOperation {
+                asset: Asset::new("USD")?,
+                average_entry_price: None,
+                realized_pnl: None,
+            },
+        },
+        bounds: AccountAdjustmentBounds::default(),
+    },
+    amount: AccountAdjustmentAmount {
+        balance: Some(AdjustmentAmount::Absolute(PositionSize::from_str("1000")?)),
+        held: None,
+        incoming: None,
+    },
+};
+engine.apply_account_adjustment(account, &[seed])?;
+
+let order = OrderOperation {
+    instrument: Instrument::new(Asset::new("AAPL")?, Asset::new("USD")?),
+    account_id: account,
+    side: Side::Buy,
+    trade_amount: TradeAmount::Quantity(Quantity::from_str("10")?),
+    price: Some(Price::from_str("200")?),
+};
+
+// Global Enforce: under-funded buy is rejected.
+let rejects = engine
+    .execute_pre_trade(order.clone())
+    .err()
+    .expect("enforce must reject insufficient funds");
+assert_eq!(rejects[0].reason, "spot funds insufficient");
+
+// Pin this account to TrackOnly: per-account override wins over global Enforce.
+let name = SpotFundsPolicy::<FullSync, FullSync>::NAME;
+engine
+    .configure()
+    .spot_funds::<SpotFundsConfigError>(name, |settings| {
+        settings.set_account_limit_mode(account, Some(SpotFundsLimitMode::TrackOnly));
+        Ok(())
+    })?;
+engine.execute_pre_trade(order.clone())?.commit(); // reservation recorded
+
+// Clear the per-account override: cascade falls back to global Enforce.
+engine
+    .configure()
+    .spot_funds::<SpotFundsConfigError>(name, |settings| {
+        settings.set_account_limit_mode(account, None);
+        Ok(())
+    })?;
+let rejects = engine
+    .execute_pre_trade(order)
+    .err()
+    .expect("enforce must reject after pin is cleared");
+assert_eq!(rejects[0].reason, "spot funds insufficient");
+```
+
+</details>
+
 ## Related Pages
 
 - [Policies](Policies): built-in controls and the policy catalog
