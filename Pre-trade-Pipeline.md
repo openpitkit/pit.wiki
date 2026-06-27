@@ -163,6 +163,27 @@ else:
 </details>
 
 <details>
+<summary>C++</summary>
+
+<!-- Test mirror: pit/bindings/cpp/test/wiki/pre_trade_pipeline_test.cpp -->
+```cpp
+// Start stage returns either a reject or a deferred request handle.
+openpit::pretrade::StartResult startResult = engine.StartPreTrade(order);
+if (!startResult.Passed()) {
+  for (const openpit::pretrade::Reject& reject : startResult.rejects) {
+    std::cout << "rejected by " << reject.policy << " ["
+              << static_cast<int>(reject.code) << "]: " << reject.reason
+              << ": " << reject.details << '\n';
+  }
+} else {
+  // Keep the request if later code wants to enter the main stage.
+  openpit::pretrade::Request request = std::move(*startResult.request);
+}
+```
+
+</details>
+
+<details>
 <summary>Rust</summary>
 
 <!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
@@ -252,6 +273,29 @@ else:
 </details>
 
 <details>
+<summary>C++</summary>
+
+<!-- Test mirror: pit/bindings/cpp/test/wiki/pre_trade_pipeline_test.cpp -->
+```cpp
+openpit::pretrade::StartResult startResult = engine.StartPreTrade(order);
+// Main stage consumes the deferred request and returns reservation or rejects.
+openpit::pretrade::ExecuteResult executeResult = startResult.request->Execute();
+
+if (executeResult.Passed()) {
+  // Commit only after the caller knows the reservation should become durable.
+  executeResult.reservation->Commit();
+} else {
+  for (const openpit::pretrade::Reject& reject : executeResult.rejects) {
+    std::cout << "rejected by " << reject.policy << " ["
+              << static_cast<int>(reject.code) << "]: " << reject.reason
+              << ": " << reject.details << '\n';
+  }
+}
+```
+
+</details>
+
+<details>
 <summary>Rust</summary>
 
 <!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
@@ -333,6 +377,27 @@ else:
 </details>
 
 <details>
+<summary>C++</summary>
+
+<!-- Test mirror: pit/bindings/cpp/test/wiki/pre_trade_pipeline_test.cpp -->
+```cpp
+// The shortcut runs start stage and main stage as one convenience call.
+openpit::pretrade::ExecuteResult executeResult = engine.ExecutePreTrade(order);
+if (executeResult.Passed()) {
+  // Finalization is still explicit even when the two stages are composed.
+  executeResult.reservation->Commit();
+} else {
+  for (const openpit::pretrade::Reject& reject : executeResult.rejects) {
+    std::cout << "rejected by " << reject.policy << " ["
+              << static_cast<int>(reject.code) << "]: " << reject.reason
+              << ": " << reject.details << '\n';
+  }
+}
+```
+
+</details>
+
+<details>
 <summary>Rust</summary>
 
 <!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
@@ -387,6 +452,20 @@ if len(result.AccountBlocks) > 0 {
 result = engine.apply_execution_report(report=report)
 if result.account_blocks:
     print("halt new orders until the blocked state is cleared")
+```
+
+</details>
+
+<details>
+<summary>C++</summary>
+
+<!-- Test mirror: pit/bindings/cpp/test/wiki/pre_trade_pipeline_test.cpp -->
+```cpp
+// Execution reports feed realized outcomes back into cumulative policy state.
+const openpit::PostTradeResult result = engine.ApplyExecutionReport(report);
+if (!result.accountBlocks.empty()) {
+  std::cout << "halt new orders until the blocked state is cleared" << '\n';
+}
 ```
 
 </details>

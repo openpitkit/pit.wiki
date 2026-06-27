@@ -59,8 +59,8 @@ building.
   funds.
 - **Venue-side shortfall modelling** — manager-set `held` adjustments may go
   negative to reflect funds encumbered outside the engine.
-- **Three-binding parity** — identical behaviour and examples across Rust, Go,
-  and Python.
+- **Binding parity** — identical behaviour and examples across Go, Python,
+  C++, and Rust.
 
 ## What It Controls
 
@@ -331,6 +331,56 @@ result.reservation.commit()
 
 </details>
 
+<details><summary>C++</summary>
+
+<!-- Test mirror: pit/bindings/cpp/test/wiki/spot_funds_test.cpp -->
+```cpp
+#include <cassert>
+
+namespace policies = openpit::pretrade::policies;
+namespace aa = openpit::accountadjustment;
+using openpit::param::AccountId;
+using openpit::param::AdjustmentAmount;
+using openpit::param::PositionSize;
+using openpit::param::Price;
+using openpit::param::Quantity;
+
+// Limit-only spot funds: register first in the policy list.
+openpit::EngineBuilder builder(openpit::SyncPolicy::None);
+policies::SpotFundsPolicy{}.AddTo(builder);
+openpit::Engine engine = builder.Build();
+
+const AccountId accountId = AccountId::FromUint64(99224416);
+
+// Seed 10000 USD of available funds through the account-adjustment pipeline.
+aa::AccountAdjustment seed;
+aa::BalanceOperation balanceOp;
+balanceOp.asset = ::openpit::param::Asset("USD");
+seed.operation = aa::Operation::OfBalance(std::move(balanceOp));
+aa::Amount seedAmount;
+seedAmount.balance =
+    AdjustmentAmount::OfAbsolute(PositionSize::FromString("10000"));
+seed.amount = std::move(seedAmount);
+
+const openpit::AdjustmentResult seedResult = engine.ApplyAccountAdjustment(
+    accountId, std::vector<aa::AccountAdjustment>{seed});
+assert(seedResult.Passed());
+
+// Buy 10 AAPL @ 200 holds 2000 USD; available drops to 8000.
+openpit::model::Order order = openpit::model::Order::Limit(
+    openpit::model::Instrument("AAPL", "USD"), accountId,
+    openpit::model::Side::Buy,
+    openpit::model::TradeAmount::OfQuantity(Quantity::FromString("10")),
+    Price::FromString("200"));
+
+openpit::pretrade::ExecuteResult result = engine.ExecutePreTrade(order);
+if (result.Passed()) {
+  result.reservation->Commit();
+}
+```
+
+</details>
+
 <details><summary>Rust</summary>
 
 <!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
@@ -557,6 +607,75 @@ order = openpit.Order(
 result = engine.execute_pre_trade(order=order)
 assert result.ok
 result.reservation.commit()
+```
+
+</details>
+
+<details><summary>C++</summary>
+
+<!-- Test mirror: pit/bindings/cpp/test/wiki/spot_funds_test.cpp -->
+```cpp
+#include <cassert>
+
+namespace md = openpit::marketdata;
+namespace policies = openpit::pretrade::policies;
+namespace aa = openpit::accountadjustment;
+using openpit::param::AccountId;
+using openpit::param::AdjustmentAmount;
+using openpit::param::PositionSize;
+using openpit::param::Price;
+using openpit::param::Quantity;
+
+// The engine builder fixes the sync mode; the market-data service is built to
+// match so the policy can read live quotes for market-order pricing.
+openpit::EngineBuilder builder(openpit::SyncPolicy::None);
+
+// A shared market-data service feeds the policy's market-order pricing. It must
+// outlive the engine, which prices each market order from its live quotes.
+md::Service marketData =
+    md::Builder::FromEngineSyncPolicy(md::QuoteTtl::Infinite(),
+                                      openpit::SyncPolicy::None)
+        .Build();
+const openpit::model::Instrument aapl("AAPL", "USD");
+const md::RegisterResult registration = marketData.Register(aapl);
+assert(registration.status == md::RegisterStatus::Ok);
+assert(registration.instrumentId.has_value());
+const md::InstrumentId aaplId = registration.instrumentId.value();
+assert(marketData.Push(aaplId, md::Quote().WithMark(Price::FromString("200"))) ==
+       md::RegisterStatus::Ok);
+
+// Spot funds with market orders enabled at 1500 bps worst-case slippage,
+// priced from the quote mark.
+policies::SpotFundsPolicy{}
+    .WithMarketOrders(marketData.Get(), 1500)
+    .PricingSource(policies::SpotFundsPricingSource::Mark)
+    .AddTo(builder);
+openpit::Engine engine = builder.Build();
+
+const AccountId accountId = AccountId::FromUint64(99224416);
+aa::AccountAdjustment seed;
+aa::BalanceOperation balanceOp;
+balanceOp.asset = ::openpit::param::Asset("USD");
+seed.operation = aa::Operation::OfBalance(std::move(balanceOp));
+aa::Amount seedAmount;
+seedAmount.balance =
+    AdjustmentAmount::OfAbsolute(PositionSize::FromString("10000"));
+seed.amount = std::move(seedAmount);
+
+assert(engine
+           .ApplyAccountAdjustment(accountId,
+                                   std::vector<aa::AccountAdjustment>{seed})
+           .Passed());
+
+// Market buy (no price): priced at mark 200 + 15% = 230 per unit worst case.
+openpit::model::Order order = openpit::model::Order::Market(
+    aapl, accountId, openpit::model::Side::Buy,
+    openpit::model::TradeAmount::OfQuantity(Quantity::FromString("5")));
+
+openpit::pretrade::ExecuteResult result = engine.ExecutePreTrade(order);
+if (result.Passed()) {
+  result.reservation->Commit();
+}
 ```
 
 </details>

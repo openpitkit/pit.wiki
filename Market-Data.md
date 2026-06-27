@@ -166,6 +166,7 @@ if !ok || resolved.String() != aaplID.String() {
 <details>
 <summary>Python</summary>
 
+<!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: pit/bindings/python/tests/integration/test_examples_market_data.py -->
 ```python
 import types
@@ -207,6 +208,64 @@ assert quote.bid == openpit.param.Price("149.5")
 
 # resolve recovers the id from the instrument name.
 assert service.resolve(aapl) == aapl_id
+```
+
+</details>
+
+<details>
+<summary>C++</summary>
+
+<!-- Test mirror: pit/bindings/cpp/test/wiki/market_data_test.cpp -->
+```cpp
+#include <cassert>
+
+namespace md = openpit::marketdata;
+using openpit::param::AccountGroupId;
+using openpit::param::AccountId;
+using openpit::param::Price;
+
+// A reading account that belongs to no group: resolution falls through to the
+// default bucket. Service::Get accepts any object exposing
+// `std::optional<AccountGroupId> AccountGroup() const`; in policy code this is
+// usually the pre-trade context. Here we use a no-group stub.
+struct NoGroupInfo {
+  std::optional<AccountGroupId> AccountGroup() const { return std::nullopt; }
+};
+
+// The engine builder fixes the sync mode; the market-data service derives it
+// via the engine-builder path. A no-sync engine yields a no-sync,
+// single-threaded service whose locks are a free no-op.
+md::Service service =
+    md::Builder::FromEngineSyncPolicy(md::QuoteTtl::Infinite(),
+                                      openpit::SyncPolicy::None)
+        .Build();
+
+const openpit::model::Instrument aapl("AAPL", "USD");
+const md::RegisterResult registration = service.Register(aapl);
+assert(registration.status == md::RegisterStatus::Ok);
+assert(registration.instrumentId.has_value());
+const md::InstrumentId aaplId = registration.instrumentId.value();
+
+// Publish a full snapshot into the default ("everyone-else") bucket.
+const Price mark = Price::FromString("150");
+const Price bid = Price::FromString("149.5");
+const Price ask = Price::FromString("150.5");
+assert(service.Push(aaplId,
+                    md::Quote().WithMark(mark).WithBid(bid).WithAsk(ask)) ==
+       md::RegisterStatus::Ok);
+
+// Read for an account with no group: the lookup falls through to the default
+// bucket. Pass any AccountInfo; in policy code this is usually the pre-trade
+// context. Here we use a no-group stub.
+const AccountId accountId = AccountId::FromUint64(1);
+const std::optional<md::Quote> quote =
+    service.Find(aaplId, accountId, NoGroupInfo{},
+                 md::QuoteResolution::AccountThenGroupThenDefault);
+assert(quote.has_value());
+assert(quote->Mark() == mark && quote->Bid() == bid);
+
+// Resolve recovers the id from the instrument name.
+assert(service.Resolve(aapl) == aaplId);
 ```
 
 </details>
@@ -302,6 +361,7 @@ if !gotMark.Equal(mark) {
 <details>
 <summary>Python</summary>
 
+<!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: pit/bindings/python/tests/integration/test_examples_market_data.py -->
 ```python
 group_id = openpit.param.AccountGroupId.from_int(7)
@@ -326,6 +386,46 @@ quote = service.get(
     openpit.marketdata.QuoteResolution.ACCOUNT_ONLY,
 )
 assert quote.mark == openpit.param.Price("150")
+```
+
+</details>
+
+<details>
+<summary>C++</summary>
+
+<!-- Test mirror: pit/bindings/cpp/test/wiki/market_data_test.cpp -->
+```cpp
+#include <cassert>
+
+namespace md = openpit::marketdata;
+using openpit::param::AccountGroupId;
+using openpit::param::AccountId;
+using openpit::param::Price;
+
+md::Service service =
+    md::Builder::FromEngineSyncPolicy(md::QuoteTtl::Infinite(),
+                                      openpit::SyncPolicy::None)
+        .Build();
+const md::RegisterResult registration =
+    service.Register(openpit::model::Instrument("AAPL", "USD"));
+assert(registration.status == md::RegisterStatus::Ok);
+assert(registration.instrumentId.has_value());
+const md::InstrumentId aaplId = registration.instrumentId.value();
+
+const Price mark = Price::FromString("150");
+const AccountGroupId groupId = AccountGroupId::FromUint32(7);
+
+// Fan out to two accounts and one group simultaneously.
+assert(service.PushFor(
+           aaplId, md::Quote().WithMark(mark),
+           {AccountId::FromUint64(10), AccountId::FromUint64(11)},
+           {groupId}) == md::RegisterStatus::Ok);
+
+// Read back for account 10 under AccountOnly - hits the per-account bucket.
+const std::optional<md::Quote> quote =
+    service.Find(aaplId, AccountId::FromUint64(10), NoGroupInfo{},
+                 md::QuoteResolution::AccountOnly);
+assert(quote.has_value() && quote->Mark() == mark);
 ```
 
 </details>
@@ -442,6 +542,7 @@ if !gotAsk.Equal(ask) {
 <details>
 <summary>Python</summary>
 
+<!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: pit/bindings/python/tests/integration/test_examples_market_data.py -->
 ```python
 import types
@@ -475,6 +576,51 @@ quote = service.get(
 assert quote.mark == openpit.param.Price("105")
 assert quote.bid == openpit.param.Price("99")
 assert quote.ask == openpit.param.Price("101")
+```
+
+</details>
+
+<details>
+<summary>C++</summary>
+
+<!-- Test mirror: pit/bindings/cpp/test/wiki/market_data_test.cpp -->
+```cpp
+#include <cassert>
+
+namespace md = openpit::marketdata;
+using openpit::param::AccountId;
+using openpit::param::Price;
+
+md::Service service =
+    md::Builder::FromEngineSyncPolicy(md::QuoteTtl::Infinite(),
+                                      openpit::SyncPolicy::None)
+        .Build();
+const md::RegisterResult registration =
+    service.Register(openpit::model::Instrument("AAPL", "USD"));
+assert(registration.status == md::RegisterStatus::Ok);
+assert(registration.instrumentId.has_value());
+const md::InstrumentId aaplId = registration.instrumentId.value();
+
+const Price bid = Price::FromString("99");
+const Price ask = Price::FromString("101");
+assert(service.Push(aaplId, md::Quote()
+                                 .WithMark(Price::FromString("100"))
+                                 .WithBid(bid)
+                                 .WithAsk(ask)) == md::RegisterStatus::Ok);
+
+// Patch only the mark; bid and ask are preserved.
+const Price newMark = Price::FromString("105");
+assert(service.PushPatch(aaplId, md::Quote().WithMark(newMark)) ==
+       md::RegisterStatus::Ok);
+
+const AccountId accountId = AccountId::FromUint64(1);
+const std::optional<md::Quote> quote =
+    service.Find(aaplId, accountId, NoGroupInfo{},
+                 md::QuoteResolution::AccountThenGroupThenDefault);
+assert(quote.has_value());
+assert(quote->Mark() == newMark);
+assert(quote->Bid() == bid);
+assert(quote->Ask() == ask);
 ```
 
 </details>
@@ -588,6 +734,7 @@ if got, _ := quote.Mark().Get(); !got.Equal(recovered) {
 <details>
 <summary>Python</summary>
 
+<!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: pit/bindings/python/tests/integration/test_examples_market_data.py -->
 ```python
 import types
@@ -630,6 +777,49 @@ assert (
     )
     is not None
 )
+```
+
+</details>
+
+<details>
+<summary>C++</summary>
+
+<!-- Test mirror: pit/bindings/cpp/test/wiki/market_data_test.cpp -->
+```cpp
+#include <cassert>
+
+namespace md = openpit::marketdata;
+using openpit::param::AccountId;
+using openpit::param::Price;
+
+md::Service service =
+    md::Builder::FromEngineSyncPolicy(md::QuoteTtl::Infinite(),
+                                      openpit::SyncPolicy::None)
+        .Build();
+const md::RegisterResult registration =
+    service.Register(openpit::model::Instrument("AAPL", "USD"));
+assert(registration.status == md::RegisterStatus::Ok);
+assert(registration.instrumentId.has_value());
+const md::InstrumentId aaplId = registration.instrumentId.value();
+
+const AccountId accountId = AccountId::FromUint64(1);
+assert(service.Push(aaplId, md::Quote().WithMark(Price::FromString("200"))) ==
+       md::RegisterStatus::Ok);
+
+// Clear hides the quote but keeps the instrument registered.
+service.Clear(aaplId);
+assert(!service
+            .Find(aaplId, accountId, NoGroupInfo{},
+                  md::QuoteResolution::AccountThenGroupThenDefault)
+            .has_value());
+
+// Pushing again restores a quote for the same id.
+assert(service.Push(aaplId, md::Quote().WithMark(Price::FromString("210"))) ==
+       md::RegisterStatus::Ok);
+assert(service
+           .Find(aaplId, accountId, NoGroupInfo{},
+                 md::QuoteResolution::AccountThenGroupThenDefault)
+           .has_value());
 ```
 
 </details>

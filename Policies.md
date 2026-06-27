@@ -117,6 +117,21 @@ workloads where each account is pinned to one processing chain.
 
 </details>
 
+<details><summary>C++</summary>
+
+- `openpit::EngineBuilder(openpit::SyncPolicy::Full)`
+- `openpit::EngineBuilder(openpit::SyncPolicy::None)`
+- `openpit::EngineBuilder(openpit::SyncPolicy::Account)`
+
+The sync policy is a constructor argument on `openpit::EngineBuilder`; the SDK
+does not impose a default. Prefer `SyncPolicy::None` for a single-threaded
+embedding with zero synchronization overhead. Use `SyncPolicy::Full` only when
+the engine handle is actually shared across threads concurrently, and
+`SyncPolicy::Account` for sharded sequential workloads where each account is
+pinned to one processing chain.
+
+</details>
+
 <details><summary>Rust</summary>
 
 - `Engine::builder::<OrderOperation, (), ()>().full_sync()`
@@ -252,6 +267,20 @@ engine = (
 
 </details>
 
+<details><summary>C++</summary>
+
+<!-- Test mirror: pit/bindings/cpp/test/wiki/policies_test.cpp -->
+```cpp
+namespace policies = openpit::pretrade::policies;
+
+openpit::EngineBuilder builder(openpit::SyncPolicy::None);
+// Limit-only mode: no market-data service handle.
+builder.Add(policies::SpotFundsPolicy{});
+const openpit::Engine engine = builder.Build();
+```
+
+</details>
+
 <details><summary>Rust</summary>
 
 <!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
@@ -337,6 +366,19 @@ engine = (
     )
     .build()
 )
+```
+
+</details>
+
+<details><summary>C++</summary>
+
+<!-- Test mirror: pit/bindings/cpp/test/wiki/policies_test.cpp -->
+```cpp
+namespace policies = openpit::pretrade::policies;
+
+openpit::EngineBuilder builder(openpit::SyncPolicy::None);
+builder.Add(policies::OrderValidationPolicy{});
+const openpit::Engine engine = builder.Build();
 ```
 
 </details>
@@ -455,6 +497,21 @@ engine = (
     )
     .build()
 )
+```
+
+</details>
+
+<details><summary>C++</summary>
+
+<!-- Test mirror: pit/bindings/cpp/test/wiki/policies_test.cpp -->
+```cpp
+namespace policies = openpit::pretrade::policies;
+
+openpit::EngineBuilder builder(openpit::SyncPolicy::None);
+builder.Add(policies::RateLimitPolicy{}.BrokerBarrier(
+    policies::RateLimitBrokerBarrier(policies::RateLimit(
+        /*maxOrders=*/100, /*windowNanoseconds=*/1'000'000'000))));
+const openpit::Engine engine = builder.Build();
 ```
 
 </details>
@@ -624,6 +681,27 @@ engine = (
 
 </details>
 
+<details><summary>C++</summary>
+
+<!-- Test mirror: pit/bindings/cpp/test/wiki/policies_test.cpp -->
+```cpp
+namespace policies = openpit::pretrade::policies;
+
+const openpit::param::Quantity maxQty = openpit::param::Quantity::FromString("100");
+const openpit::param::Volume maxNotional = openpit::param::Volume::FromString("50000");
+
+openpit::EngineBuilder builder(openpit::SyncPolicy::None);
+builder.Add(
+    policies::OrderSizeLimitPolicy{}
+        .AssetBarrier(policies::OrderSizeAssetBarrier(
+            policies::OrderSizeLimit(maxQty, maxNotional), "USD"))
+        .BrokerBarrier(policies::OrderSizeBrokerBarrier(
+            policies::OrderSizeLimit(maxQty, maxNotional))));
+const openpit::Engine engine = builder.Build();
+```
+
+</details>
+
 <details><summary>Rust</summary>
 
 <!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
@@ -772,6 +850,24 @@ engine = (
     )
     .build()
 )
+```
+
+</details>
+
+<details><summary>C++</summary>
+
+<!-- Test mirror: pit/bindings/cpp/test/wiki/policies_test.cpp -->
+```cpp
+namespace policies = openpit::pretrade::policies;
+
+policies::PnlBoundsBrokerBarrier barrier("USD");
+barrier.lowerBound = openpit::param::Pnl::FromString("-1000");
+barrier.upperBound = openpit::param::Pnl::FromString("500");
+
+openpit::EngineBuilder builder(openpit::SyncPolicy::None);
+builder.Add(
+    policies::PnlBoundsKillSwitchPolicy{}.BrokerBarrier(std::move(barrier)));
+const openpit::Engine engine = builder.Build();
 ```
 
 </details>

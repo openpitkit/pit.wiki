@@ -102,6 +102,7 @@ if got, _ := quote.Mark().Get(); !got.Equal(fresh) {
 <details>
 <summary>Python</summary>
 
+<!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: pit/bindings/python/tests/integration/test_examples_market_data.py -->
 ```python
 import time
@@ -141,6 +142,68 @@ assert read() is None
 # A fresh push restores visibility.
 service.push(aapl_id, openpit.marketdata.Quote(mark="205"))
 assert read() is not None
+```
+
+</details>
+
+<details>
+<summary>C++</summary>
+
+<!-- Test mirror: pit/bindings/cpp/test/wiki/market_data_ttl_test.cpp -->
+```cpp
+#include "openpit/account_id.hpp"
+#include "openpit/marketdata.hpp"
+#include "openpit/model.hpp"
+#include "openpit/param.hpp"
+
+#include <cassert>
+#include <chrono>
+#include <optional>
+#include <thread>
+
+namespace md = openpit::marketdata;
+using openpit::param::AccountGroupId;
+using openpit::param::AccountId;
+using openpit::param::Price;
+
+// AccountInfo for a reading account that belongs to no group.
+struct NoGroupInfo {
+  [[nodiscard]] std::optional<AccountGroupId> AccountGroup() const {
+    return std::nullopt;
+  }
+};
+
+// A 50 ms service-wide lifetime: quotes older than that read as absent.
+md::Service service =
+    md::Builder(md::QuoteTtl::Within(std::chrono::milliseconds(50)))
+        .NoSync()
+        .Build();
+
+const md::RegisterResult registration =
+    service.Register(openpit::model::Instrument("AAPL", "USD"));
+assert(registration.status == md::RegisterStatus::Ok);
+assert(registration.instrumentId.has_value());
+const md::InstrumentId aaplId = registration.instrumentId.value();
+
+const AccountId accountId = AccountId::FromUint64(1);
+
+auto read = [&]() -> std::optional<md::Quote> {
+  return service.Find(aaplId, accountId, NoGroupInfo{},
+                      md::QuoteResolution::AccountThenGroupThenDefault);
+};
+
+assert(service.Push(aaplId, md::Quote().WithMark(Price::FromString("200"))) ==
+       md::RegisterStatus::Ok);
+assert(read().has_value());
+
+// After the lifetime elapses the quote reads as absent.
+std::this_thread::sleep_for(std::chrono::milliseconds(80));
+assert(!read().has_value());
+
+// A fresh push restores visibility.
+assert(service.Push(aaplId, md::Quote().WithMark(Price::FromString("205"))) ==
+       md::RegisterStatus::Ok);
+assert(read().has_value());
 ```
 
 </details>

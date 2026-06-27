@@ -16,15 +16,21 @@ Public architecture of OpenPit and its integration model.
 - `Domain values`: prices, quantities, pnl, cash flow, volume, side, leverage
   Go: `openpit/param`
   Python: `openpit.param`
+  C++: `openpit::param`
   Rust: `openpit::param`
+  C: `OpenPitParam*` value handles and structs
 - `Core entities`: order, execution report, account adjustment, instrument, engine
   Go: package root `openpit`
   Python: package root and `openpit.core`
+  C++: `openpit::model` and `openpit::Engine`
   Rust: crate root and `openpit::core`
+  C: `OpenPitOrder`, `OpenPitExecutionReport`, and `OpenPitEngine`
 - `Pre-trade pipeline`: policies, rejects, requests, reservations, reports
   Go: `openpit/pretrade`
   Python: `openpit.pretrade`
+  C++: `openpit::pretrade`
   Rust: `openpit::pretrade`
+  C: `OpenPitPretrade*` handles and functions
 
 ## Engine
 
@@ -53,6 +59,15 @@ Current engine behavior:
 OpenPit currently exposes public integration models for orders, execution reports,
 and non-trading account adjustments:
 
+- C++ exposes fixed model value types and client-payload adapter templates:
+  `openpit::model::Order`, `openpit::model::ExecutionReport`, and
+  `openpit::pretrade::StartPolicyAdapter` /
+  `openpit::pretrade::PolicyAdapter`. Adapter policies choose an explicit
+  cast mode so dynamic-boundary checks are visible at the call site.
+- Go exposes fixed public model records plus generic policy interfaces for
+  caller-defined payloads.
+- Python exposes fixed public record models:
+  `openpit.Order`, `openpit.ExecutionReport`, and `openpit.AccountAdjustment`.
 - Rust can evaluate caller-defined order and execution-report types directly
   when they implement the required capability traits. Order traits include
   `HasTradeAmount`, `HasOrderPrice`, `HasInstrument`, and `HasSide`. Report
@@ -60,13 +75,13 @@ and non-trading account adjustments:
   only the traits they actually use, so a policy that only inspects trade
   amount and price requires `O: HasTradeAmount + HasOrderPrice` and is
   compatible with any order type that provides those two capabilities.
-- Python exposes fixed public record models:
-  `openpit.Order`, `openpit.ExecutionReport`, and `openpit.AccountAdjustment`.
+- C exposes POD views and opaque handles for ABI-stable embedders.
 
-Both SDKs use the same staged flow and the same standard reject shape.
+All SDKs use the same staged flow and the same standard reject shape.
 
-Rust-specific guidance for manual trait implementations and derive-based
-wrapper composition is documented in [Custom Rust Types](Custom-Rust-Types).
+Language-specific custom-payload guidance is documented in the corresponding
+custom-type pages, for example [Custom Cpp Types](Custom-Cpp-Types) and
+[Custom Rust Types](Custom-Rust-Types).
 
 ## Two-Stage Pipeline
 

@@ -68,6 +68,36 @@ Policies can register:
 
 - `Mutation(commit=callable, rollback=callable)`
 
+### C++ Interface
+
+C++ has no single policy base class. A policy is any handler object that exposes
+a `Name()` plus zero or more stage hooks, detected at compile time; an absent
+hook is registered as null and treated as "accept by default":
+
+- start stage: `std::optional<Reject> CheckPreTradeStart(const Order&) const` -
+  return a `Reject` or `std::nullopt`
+- main stage: `void PerformPreTradeCheck(const Context&, tx::Mutations&, Result&, PolicyDecision&) const` -
+  report zero or more rejects through `PushReject(decision, ...)`, and optionally
+  register mutations or push lock prices / outcomes into the collectors
+- post-trade: `std::vector<accounts::AccountBlock> ApplyExecutionReport(const PostTradeContext&, const ExecutionReport&, PostTradeAdjustments&) const` -
+  return the account blocks to raise, optionally pushing group-tagged outcomes
+- account adjustment: `PolicyDecision ApplyAccountAdjustment(const accountadjustment::Context&, param::AccountId, const accountadjustment::AccountAdjustment&, tx::Mutations&, AccountOutcomes&) const` -
+  validate one adjustment, optionally registering mutations and pushing outcomes
+
+The handler is wrapped in an adapter that fixes the cast mode and the concrete
+order/report types:
+
+- `StartPolicyAdapterWithSafeSlowArgType<Policy, Order, Report>` and
+  `PolicyAdapterWithSafeSlowArgType<Policy, Order, Report>` - recover the typed
+  order/report from the context with a checked cast, turning a payload mismatch
+  into a value reject;
+- the `...WithUnsafeFastArgType` variants skip the check on SDK-controlled paths.
+
+The adapter is registered through `openpit::pretrade::CustomPolicy<Adapter>` on
+the `EngineBuilder`. Hooks run under the engine and must never let an exception
+escape across the C ABI boundary; business outcomes are returned as `Reject` /
+`PolicyDecision` values, not thrown.
+
 ### Rust Interface
 
 Rust exposes a unified trait for custom policies and caller-defined order
@@ -286,6 +316,122 @@ class NotionalCapPolicy(openpit.pretrade.Policy):
     ) -> openpit.pretrade.PostTradeResult | None:
         _ = ctx, report
         return None
+```
+
+</details>
+
+<details>
+<summary>C++</summary>
+
+<!-- Test mirror: pit/bindings/cpp/test/wiki/policy_api_test.cpp -->
+```cpp
+// Computes settlement notional from a per-unit price and an instrument
+// quantity (notional = price * quantity), crossing the exact-decimal C ABI so
+// the result is bit-for-bit identical across language bindings. Returns
+// nullopt when the engine reports the multiplication as a value error, which
+// the caller turns into an explicit reject rather than an exception.
+[[nodiscard]] std::optional<Volume> CalculateNotional(const Price& price,
+                                                      const Quantity& quantity) {
+  OpenPitParamVolume raw{};
+  OpenPitParamError* error = nullptr;
+  if (!openpit_param_price_calculate_volume(price.Raw(), quantity.Raw(), &raw,
+                                            &error)) {
+    if (error != nullptr) {
+      openpit_destroy_param_error(error);
+    }
+    return std::nullopt;
+  }
+  return Volume::FromRaw(raw);
+}
+
+class NotionalCapPolicy {
+ public:
+  // Policy-local config: reject any order above this absolute notional.
+  explicit NotionalCapPolicy(Volume maxAbsNotional)
+      : m_maxAbsNotional(maxAbsNotional) {}
+
+  [[nodiscard]] std::string_view Name() const noexcept {
+    return "NotionalCapPolicy";
+  }
+
+  void PerformPreTradeCheck(const openpit::model::Order& order,
+                            const Context& context,
+                            openpit::tx::Mutations& mutations, Result& result,
+                            PolicyDecision& decision) const {
+    static_cast<void>(context);
+    static_cast<void>(mutations);
+    static_cast<void>(result);
+    if (!order.operation.has_value()) {
+      PushReject(decision,
+                 Reject(std::string(Name()), RejectScope::Order,
+                        RejectCode::MissingRequiredField,
+                        "required order field missing", "operation is not set"));
+      return;
+    }
+    const openpit::model::OrderOperation& operation = *order.operation;
+
+    // Translate the public order surface into one number that this policy can
+    // reason about: requested notional.
+    if (!operation.tradeAmount.has_value()) {
+      PushReject(decision, Reject(std::string(Name()), RejectScope::Order,
+                                  RejectCode::MissingRequiredField,
+                                  "required order field missing",
+                                  "trade_amount is not set"));
+      return;
+    }
+    const openpit::model::TradeAmount& tradeAmount = *operation.tradeAmount;
+
+    // A volume trade amount is already the notional; a quantity trade amount
+    // must be priced into a notional (notional = price * quantity).
+    std::optional<Volume> requestedNotional = tradeAmount.AsVolume();
+    if (!requestedNotional.has_value()) {
+      const std::optional<Quantity> quantity = tradeAmount.AsQuantity();
+      if (!operation.price.has_value()) {
+        PushReject(decision,
+                   Reject(std::string(Name()), RejectScope::Order,
+                          RejectCode::OrderValueCalculationFailed,
+                          "order value calculation failed",
+                          "price not provided for evaluating notional"));
+        return;
+      }
+      requestedNotional = CalculateNotional(*operation.price, *quantity);
+      if (!requestedNotional.has_value()) {
+        PushReject(decision,
+                   Reject(std::string(Name()), RejectScope::Order,
+                          RejectCode::OrderValueCalculationFailed,
+                          "order value calculation failed",
+                          "price and quantity could not be used to evaluate "
+                          "notional"));
+        return;
+      }
+    }
+
+    if (*requestedNotional > m_maxAbsNotional) {
+      // Business validation failures should become explicit rejects.
+      PushReject(decision,
+                 Reject(std::string(Name()), RejectScope::Order,
+                        RejectCode::RiskLimitExceeded, "strategy cap exceeded",
+                        "requested notional " + requestedNotional->ToString() +
+                            ", max allowed: " + m_maxAbsNotional.ToString()));
+      return;
+    }
+
+    // This policy only validates. It does not reserve mutable state.
+  }
+
+  [[nodiscard]] std::vector<openpit::accounts::AccountBlock> ApplyExecutionReport(
+      const openpit::pretrade::PostTradeContext& context,
+      const openpit::ExecutionReport& report,
+      openpit::pretrade::PostTradeAdjustments& adjustments) const {
+    static_cast<void>(context);
+    static_cast<void>(report);
+    static_cast<void>(adjustments);
+    return {};
+  }
+
+ private:
+  Volume m_maxAbsNotional;
+};
 ```
 
 </details>
@@ -594,6 +740,66 @@ class ReserveThenValidatePolicy(openpit.pretrade.Policy):
     ) -> openpit.pretrade.PostTradeResult | None:
         _ = ctx, report
         return None
+```
+
+</details>
+
+<details>
+<summary>C++</summary>
+
+<!-- Test mirror: pit/bindings/cpp/test/wiki/policy_api_test.cpp -->
+```cpp
+class ReserveThenValidatePolicy {
+ public:
+  ReserveThenValidatePolicy() = default;
+
+  [[nodiscard]] std::string_view Name() const noexcept {
+    return "ReserveThenValidatePolicy";
+  }
+
+  void PerformPreTradeCheck(const openpit::model::Order& order,
+                            const Context& context,
+                            openpit::tx::Mutations& mutations, Result& result,
+                            PolicyDecision& decision) const {
+    static_cast<void>(order);
+    static_cast<void>(context);
+    static_cast<void>(mutations);
+    static_cast<void>(result);
+
+    // Pretend that this request needs a temporary reservation of 100. We apply
+    // it eagerly because downstream logic wants to observe the tentative state
+    // immediately.
+    const Volume prevReserved = m_reserved;
+    const Volume nextReserved = Volume::FromString("100");
+    m_reserved = nextReserved;
+
+    if (m_reserved > m_limit) {
+      // The decision is rejected, so the engine will not apply this request:
+      // restore the previous state before returning the reject.
+      m_reserved = prevReserved;
+      PushReject(decision,
+                 Reject(std::string(Name()), RejectScope::Order,
+                        RejectCode::RiskLimitExceeded,
+                        "temporary reservation exceeds limit",
+                        "reserved " + nextReserved.ToString() +
+                            ", limit: " + m_limit.ToString()));
+    }
+  }
+
+  [[nodiscard]] std::vector<openpit::accounts::AccountBlock> ApplyExecutionReport(
+      const openpit::pretrade::PostTradeContext& context,
+      const openpit::ExecutionReport& report,
+      openpit::pretrade::PostTradeAdjustments& adjustments) const {
+    static_cast<void>(context);
+    static_cast<void>(report);
+    static_cast<void>(adjustments);
+    return {};
+  }
+
+ private:
+  mutable Volume m_reserved = Volume::FromString("0");
+  Volume m_limit = Volume::FromString("50");
+};
 ```
 
 </details>
@@ -924,6 +1130,91 @@ execute_result.reservation.commit()
 
 </details>
 
+### C++ Custom Models
+
+C++ custom models derive from `openpit::model::Order` or
+`openpit::model::ExecutionReport` and add project-specific fields. A typed
+policy receives the concrete type through the SafeSlow adapter, which recovers
+it from the context order with a checked cast; the adapter then drives the
+engine builder through `openpit::pretrade::CustomPolicy`.
+
+<details>
+<summary>C++</summary>
+
+<!-- Test mirror: pit/bindings/cpp/test/wiki/policy_api_test.cpp -->
+```cpp
+// StrategyOrder carries project-specific metadata alongside the standard order.
+struct StrategyOrder : public openpit::model::Order {
+  std::string strategyTag;
+};
+
+// StrategyReport carries project-specific metadata alongside the standard
+// report.
+struct StrategyReport : public openpit::model::ExecutionReport {
+  std::string venueExecId;
+};
+
+// StrategyTagPolicy rejects orders from blocked strategy tags.
+class StrategyTagPolicy {
+ public:
+  [[nodiscard]] std::string_view Name() const noexcept {
+    return "StrategyTagPolicy";
+  }
+
+  [[nodiscard]] std::optional<Reject> CheckPreTradeStart(
+      const StrategyOrder& order) const {
+    if (order.strategyTag == "blocked") {
+      return Reject(std::string(Name()), RejectScope::Order,
+                    RejectCode::ComplianceRestriction, "strategy blocked",
+                    "strategy tag \"" + order.strategyTag + "\" is not allowed");
+    }
+    return std::nullopt;
+  }
+
+  [[nodiscard]] std::vector<openpit::accounts::AccountBlock> ApplyExecutionReport(
+      const openpit::pretrade::PostTradeContext& context,
+      const StrategyReport& report,
+      openpit::pretrade::PostTradeAdjustments& adjustments) const {
+    static_cast<void>(context);
+    static_cast<void>(report);
+    static_cast<void>(adjustments);
+    return {};
+  }
+};
+
+using StrategyStartAdapter =
+    openpit::pretrade::StartPolicyAdapterWithSafeSlowArgType<StrategyTagPolicy,
+                                                             StrategyOrder,
+                                                             StrategyReport>;
+
+CustomPolicy<StrategyStartAdapter> policy(
+    "StrategyTagPolicy", StrategyStartAdapter{StrategyTagPolicy{}});
+
+openpit::EngineBuilder builder(openpit::SyncPolicy::Full);
+builder.Add(policy);
+openpit::Engine engine = builder.Build();
+
+StrategyOrder order;
+openpit::model::OrderOperation op;
+op.instrument = openpit::model::Instrument("AAPL", "USD");
+op.accountId = openpit::param::AccountId::FromUint64(99224416);
+op.side = openpit::model::Side::Buy;
+op.tradeAmount =
+    openpit::model::TradeAmount::OfQuantity(Quantity::FromString("10"));
+op.price = Price::FromString("25");
+order.operation = std::move(op);
+order.strategyTag = "alpha";
+
+openpit::pretrade::StartResult start = engine.StartPreTrade(order);
+ASSERT_TRUE(start.Passed());
+
+openpit::pretrade::ExecuteResult execute = start.request->Execute();
+ASSERT_TRUE(execute.Passed());
+execute.reservation->Commit();
+```
+
+</details>
+
 ### Rust Custom Models
 
 Rust uses capability traits (`Has*`) and can compose `OrderOperation` with
@@ -962,6 +1253,10 @@ rollback/commit closure to block on a deferred failure.
   using `openpit::pretrade::{AccountBlock, RejectCode}`.
 - Go: the account-adjustment context exposes the same facility; block through the
   context handle with an `AccountBlock` carrying `reject.CodeAccountBlocked`.
+- C++: `context.AccountControl()` is a `std::optional<accounts::AccountControl>`
+  in the pre-trade context and always engaged in the account-adjustment context.
+  Block with
+  `context.AccountControl()->Block(accounts::AccountBlock(RejectCode::AccountBlocked, policy, reason, details))`.
 
 ### Example: Block an Account from an Adjustment Callback
 
@@ -1031,6 +1326,70 @@ assert blocked.rejects[0].code == openpit.pretrade.RejectCode.ACCOUNT_BLOCKED
 
 </details>
 
+In C++ the account-adjustment hook receives an `accountadjustment::Context`
+whose `AccountControl()` is always present. The policy records the kill switch
+through it; the outcome is the same as the other bindings: once the account is
+blocked, every later start stage for it is rejected with `ACCOUNT_BLOCKED`,
+without involving any policy start-check.
+
+<details>
+<summary>C++</summary>
+
+<!-- Test mirror: pit/bindings/cpp/test/wiki/policy_api_test.cpp -->
+```cpp
+// BlockOnAdjustmentPolicy blocks the adjusted account from its callback.
+class BlockOnAdjustmentPolicy {
+ public:
+  [[nodiscard]] std::string_view Name() const noexcept {
+    return "BlockOnAdjustmentPolicy";
+  }
+
+  [[nodiscard]] openpit::pretrade::PolicyDecision ApplyAccountAdjustment(
+      const openpit::accountadjustment::Context& context,
+      openpit::param::AccountId accountId,
+      const openpit::accountadjustment::AccountAdjustment& adjustment,
+      openpit::tx::Mutations& mutations,
+      openpit::pretrade::AccountOutcomes& outcomes) const {
+    static_cast<void>(accountId);
+    static_cast<void>(adjustment);
+    static_cast<void>(mutations);
+    static_cast<void>(outcomes);
+    // The adjustment context always exposes the account-block facility.
+    context.AccountControl()->Block(openpit::accounts::AccountBlock(
+        openpit::pretrade::RejectCode::AccountBlocked, std::string(Name()),
+        "blocked via account control",
+        "custom policy blocked the account from a callback"));
+    return {};  // Accept the adjustment; the block is the side effect.
+  }
+};
+
+openpit::EngineBuilder builder(openpit::SyncPolicy::None);
+openpit::pretrade::CustomPolicy<BlockOnAdjustmentPolicy> policy(
+    "BlockOnAdjustmentPolicy", BlockOnAdjustmentPolicy{});
+builder.Add(policy);
+openpit::Engine engine = builder.Build();
+
+const openpit::param::AccountId accountId =
+    openpit::param::AccountId::FromUint64(99224416);
+
+// Driving an adjustment triggers the block.
+openpit::accountadjustment::BalanceOperation balanceOp;
+balanceOp.asset = Asset("USD");
+openpit::accountadjustment::AccountAdjustment adjustment;
+adjustment.operation =
+    openpit::accountadjustment::Operation::OfBalance(std::move(balanceOp));
+const openpit::AdjustmentResult adjustmentResult = engine.ApplyAccountAdjustment(
+    accountId,
+    std::vector<openpit::accountadjustment::AccountAdjustment>{adjustment});
+
+// A later order on the same account is rejected with ACCOUNT_BLOCKED, without
+// any start-check involvement.
+openpit::pretrade::StartResult blocked =
+    engine.StartPreTrade(AccountOrder(99224416));
+```
+
+</details>
+
 ## Post-Trade Context
 
 The post-trade hook `apply execution report` receives a **post-trade context**
@@ -1041,6 +1400,7 @@ report's account.
 - Go: `ApplyExecutionReport(ctx pretrade.PostTradeContext, report, adjustments)`.
 - Python: `apply_execution_report(self, ctx: openpit.pretrade.PostTradeContext, report)`.
 - Rust: `apply_execution_report(&self, ctx: &PostTradeContext<..>, report: &R)`.
+- C++: `ApplyExecutionReport(const pretrade::PostTradeContext&, const R&, pretrade::PostTradeAdjustments&)`.
 
 Unlike the pre-trade and account-adjustment contexts, the post-trade context
 carries no `account control` handle: a post-trade kill switch is reported

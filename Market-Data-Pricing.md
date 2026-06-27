@@ -219,6 +219,89 @@ assert rejected.rejects[0].code == openpit.pretrade.RejectCode.MARK_PRICE_UNAVAI
 </details>
 
 <details>
+<summary>C++</summary>
+
+<!-- Test mirror: pit/bindings/cpp/test/wiki/market_data_pricing_test.cpp -->
+```cpp
+#include <cassert>
+
+// A shared market-data service feeds the policy's market-order pricing.
+openpit::EngineBuilder builder(openpit::SyncPolicy::None);
+openpit::marketdata::Service marketData =
+    openpit::marketdata::Builder::FromEngineSyncPolicy(
+        openpit::marketdata::QuoteTtl::Infinite(), openpit::SyncPolicy::None)
+        .Build();
+const openpit::model::Instrument aapl("AAPL", "USD");
+const openpit::marketdata::RegisterResult registration =
+    marketData.Register(aapl);
+assert(registration.status == openpit::marketdata::RegisterStatus::Ok);
+assert(registration.instrumentId.has_value());
+const openpit::marketdata::InstrumentId aaplId =
+    registration.instrumentId.value();
+assert(marketData.Push(aaplId,
+                       openpit::marketdata::Quote()
+                           .WithMark(openpit::param::Price::FromString("200"))
+                           .WithBid(
+                               openpit::param::Price::FromString("199.5"))
+                           .WithAsk(
+                               openpit::param::Price::FromString("200.5"))) ==
+       openpit::marketdata::RegisterStatus::Ok);
+
+// Price from the top of book; AAPL overrides the global 100 bps slippage to
+// zero, so a buy is priced exactly at the ask.
+openpit::pretrade::policies::SpotFundsOverride aaplOverride(aaplId.Raw());
+aaplOverride.slippageBps = 0;
+openpit::pretrade::policies::SpotFundsPolicy{}
+    .WithMarketOrders(marketData.Get(), 100)
+    .PricingSource(openpit::pretrade::policies::SpotFundsPricingSource::BookTop)
+    .Override(aaplOverride)
+    .AddTo(builder);
+openpit::Engine engine = builder.Build();
+
+const openpit::param::AccountId accountId =
+    openpit::param::AccountId::FromUint64(99224416);
+openpit::accountadjustment::AccountAdjustment seed;
+openpit::accountadjustment::BalanceOperation balanceOp;
+balanceOp.asset = openpit::param::Asset("USD");
+seed.operation =
+    openpit::accountadjustment::Operation::OfBalance(std::move(balanceOp));
+openpit::accountadjustment::Amount seedAmount;
+seedAmount.balance = openpit::param::AdjustmentAmount::OfAbsolute(
+    openpit::param::PositionSize::FromString("1000"));
+seed.amount = std::move(seedAmount);
+assert(engine
+           .ApplyAccountAdjustment(
+               accountId,
+               std::vector<openpit::accountadjustment::AccountAdjustment>{seed})
+           .Passed());
+
+auto marketBuy = [&]() {
+  return openpit::model::Order::Market(
+      aapl, accountId, openpit::model::Side::Buy,
+      openpit::model::TradeAmount::OfQuantity(
+          openpit::param::Quantity::FromString("1")));
+};
+
+// Market buy (no price): priced at the ask 200.5, which the balance covers.
+openpit::pretrade::ExecuteResult first = engine.ExecutePreTrade(marketBuy());
+assert(first.Passed());
+first.reservation->Commit();
+
+// Replace with a mark-only quote: bid and ask are gone, so BookTop can no
+// longer price a buy and the next market order is rejected.
+assert(marketData.Push(aaplId,
+                       openpit::marketdata::Quote().WithMark(
+                           openpit::param::Price::FromString("215"))) ==
+       openpit::marketdata::RegisterStatus::Ok);
+openpit::pretrade::ExecuteResult second = engine.ExecutePreTrade(marketBuy());
+assert(!second.Passed());
+assert(second.rejects[0].code ==
+       openpit::pretrade::RejectCode::MarkPriceUnavailable);
+```
+
+</details>
+
+<details>
 <summary>Rust</summary>
 
 <!-- Test mirror: pit/crates/openpit/tests/examples_market_data.rs -->

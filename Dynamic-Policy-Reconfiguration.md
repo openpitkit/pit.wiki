@@ -1,4 +1,4 @@
-<!-- markdownlint-disable MD010 MD033 -->
+<!-- markdownlint-disable MD010 MD013 MD033 -->
 # Dynamic Policy Reconfiguration
 
 **Retune a policy while the engine is running, without rebuilding it.**
@@ -29,6 +29,8 @@ you want to retune:
 - **Go**: `engine.Configure().RateLimit(name, broker, assets, accounts,
   accountAssets)`.
 - **Python**: `engine.configure().rate_limit(name, broker=...)`.
+- **C++**: `engine.Configure().RateLimit(name, broker, assets, accounts,
+  accountAssets)`.
 - **Rust**: `engine.configure().rate_limit(name, |settings| ...)`.
 
 The same surface exposes `pnl bounds killswitch`, `order size limit`, and
@@ -45,6 +47,9 @@ calls use a missing value to mean "leave unchanged":
 - **Python**: `broker=None` leaves the broker barrier unchanged; pass
   `clear_broker=True` to remove it. `broker` and `clear_broker=True` cannot be
   provided together.
+- **C++**: `std::nullopt` leaves an axis unchanged; pass an engaged
+  `std::optional` to replace it. For vector axes, an engaged empty vector clears
+  that axis.
 - **Rust**: call `settings.set_broker(None)` inside the configure closure.
 
 `initial pnl` is mandatory only when constructing a P&L account barrier, where
@@ -73,7 +78,8 @@ A retune fails without touching the live settings when the name is unknown, the
 named policy has a different settings type than the call targets, or the new
 values fail validation. The failure surfaces as the language's idiomatic error
 type (a `*configure.Error` in Go, `PolicyConfigureError` carrying a
-`ConfigureErrorKind` in Python, and `ConfigureError` in Rust).
+`ConfigureErrorKind` in Python, `openpit::ConfigureError` in C++, and
+`ConfigureError` in Rust).
 
 ## Retune a Built-in Policy
 
@@ -195,6 +201,45 @@ engine.configure().rate_limit(
 execute_result = engine.execute_pre_trade(order=order)
 assert not execute_result.ok
 assert execute_result.rejects[0].reason == "rate limit exceeded: broker barrier"
+```
+
+</details>
+
+<details><summary>C++</summary>
+
+<!-- Test mirror: bindings/cpp/test/wiki/dynamic_policy_reconfiguration_test.cpp -->
+```cpp
+namespace policies = openpit::pretrade::policies;
+
+// Register the rate-limit policy through the builder so the engine keeps a
+// handle to its settings; built-in policies are configurable by name.
+openpit::EngineBuilder builder(openpit::SyncPolicy::None);
+builder.Add(
+    policies::RateLimitPolicy{}.BrokerBarrier(policies::RateLimitBrokerBarrier(
+        policies::RateLimit(/*maxOrders=*/5,
+                            /*windowNanoseconds=*/60'000'000'000))));
+openpit::Engine engine = builder.Build();
+
+// The generous limit of 5 admits the first three orders.
+for (int i = 0; i < 3; ++i) {
+  openpit::pretrade::ExecuteResult result = engine.ExecutePreTrade(order);
+  if (result.Passed()) {
+    result.reservation->Commit();
+  }
+}
+
+// Tighten the broker limit to 2 at runtime, without rebuilding the engine.
+// Built-in policies register under their type name (RateLimitPolicyName).
+engine.Configure().RateLimit(
+    policies::RateLimitPolicyName,
+    policies::RateLimitBrokerBarrier(policies::RateLimit(
+        /*maxOrders=*/2, /*windowNanoseconds=*/60'000'000'000)));
+
+// The next order would have passed under the old limit of 5; the new limit
+// of 2 rejects it, proving the live policy reads the retuned value.
+const openpit::pretrade::ExecuteResult rejected =
+    engine.ExecutePreTrade(order);
+std::cout << rejected.rejects[0].reason << "\n";
 ```
 
 </details>
@@ -396,6 +441,45 @@ engine.configure().set_account_pnl(
 execute_result = engine.execute_pre_trade(order=order)
 assert not execute_result.ok
 assert execute_result.rejects[0].reason == "pnl kill switch triggered: broker barrier"
+```
+
+</details>
+
+<details><summary>C++</summary>
+
+<!-- Test mirror: bindings/cpp/test/wiki/dynamic_policy_reconfiguration_test.cpp -->
+```cpp
+namespace policies = openpit::pretrade::policies;
+
+const openpit::param::AccountId account =
+    openpit::param::AccountId::FromUint64(99224416);
+
+// Register the kill-switch policy through the builder so the engine keeps a
+// handle to its accumulator; built-in policies are configurable by name.
+openpit::EngineBuilder builder(openpit::SyncPolicy::None);
+policies::PnlBoundsBrokerBarrier barrier{"USD"};
+barrier.lowerBound = openpit::param::Pnl::FromString("-100");
+builder.Add(policies::PnlBoundsKillSwitchPolicy{}.BrokerBarrier(barrier));
+openpit::Engine engine = builder.Build();
+
+// With no P&L history the order passes against the lower bound of -100.
+openpit::pretrade::ExecuteResult first = engine.ExecutePreTrade(order);
+if (first.Passed()) {
+  first.reservation->Commit();
+}
+
+// Force-set the account's accumulated P&L to -150 USD, below the bound.
+// Built-in policies register under their type name
+// (PnlBoundsKillSwitchPolicyName).
+engine.Configure().SetAccountPnl(
+    policies::PnlBoundsKillSwitchPolicyName, account, "USD",
+    openpit::param::Pnl::FromString("-150"));
+
+// The next order for that account breaches the lower bound and is rejected;
+// the breach also latches an engine-level block on the account.
+const openpit::pretrade::ExecuteResult rejected =
+    engine.ExecutePreTrade(order);
+std::cout << rejected.rejects[0].reason << "\n";
 ```
 
 </details>
@@ -604,6 +688,71 @@ engine.configure().spot_funds(
 result = engine.execute_pre_trade(order=order)
 assert not result.ok
 assert result.rejects[0].reason == "spot funds insufficient"
+```
+
+</details>
+
+<details><summary>C++</summary>
+
+<!-- Test mirror: bindings/cpp/test/wiki/dynamic_policy_reconfiguration_test.cpp -->
+```cpp
+namespace aa = openpit::accountadjustment;
+namespace policies = openpit::pretrade::policies;
+using openpit::param::AccountId;
+using openpit::param::AdjustmentAmount;
+using openpit::param::PositionSize;
+using openpit::param::Price;
+using openpit::param::Quantity;
+
+openpit::EngineBuilder builder(openpit::SyncPolicy::None);
+builder.Add(policies::SpotFundsPolicy{});
+openpit::Engine engine = builder.Build();
+
+const AccountId account = AccountId::FromUint64(99224416);
+// Seed 1 000 USD - not enough for 10 AAPL @ 200 (= 2 000 notional).
+aa::AccountAdjustment seed;
+aa::BalanceOperation balanceOp;
+balanceOp.asset = "USD";
+seed.operation = aa::Operation::OfBalance(std::move(balanceOp));
+aa::Amount seedAmount;
+seedAmount.balance =
+    AdjustmentAmount::OfAbsolute(PositionSize::FromString("1000"));
+seed.amount = std::move(seedAmount);
+
+const openpit::AdjustmentResult seedResult =
+    engine.ApplyAccountAdjustment(account,
+                                  std::vector<aa::AccountAdjustment>{seed});
+if (!seedResult.Passed()) {
+  return;
+}
+
+openpit::model::Order order;
+openpit::model::OrderOperation op;
+op.instrument = openpit::model::Instrument("AAPL", "USD");
+op.accountId = account;
+op.side = openpit::model::Side::Buy;
+op.tradeAmount =
+    openpit::model::TradeAmount::OfQuantity(Quantity::FromString("10"));
+op.price = Price::FromString("200");
+order.operation = std::move(op);
+
+// Default Enforce: 2 000 notional exceeds 1 000 available - rejected.
+openpit::pretrade::ExecuteResult rejected = engine.ExecutePreTrade(order);
+std::cout << rejected.rejects[0].reason << "\n";
+
+// Switch to TrackOnly: the same order now passes and reserves against deficit.
+engine.Configure().SpotFundsGlobalLimitMode(
+    policies::SpotFundsPolicyName, policies::SpotFundsLimitMode::TrackOnly);
+openpit::pretrade::ExecuteResult accepted = engine.ExecutePreTrade(order);
+if (accepted.Passed()) {
+  accepted.reservation->Commit();  // available: 1 000 - 2 000 = -1 000
+}
+
+// Restore Enforce: available is negative - still rejected.
+engine.Configure().SpotFundsGlobalLimitMode(
+    policies::SpotFundsPolicyName, policies::SpotFundsLimitMode::Enforce);
+rejected = engine.ExecutePreTrade(order);
+std::cout << rejected.rejects[0].reason << "\n";
 ```
 
 </details>
@@ -862,6 +1011,74 @@ engine.configure().spot_funds(
 result = engine.execute_pre_trade(order=order)
 assert not result.ok
 assert result.rejects[0].reason == "spot funds insufficient"
+```
+
+</details>
+
+<details><summary>C++</summary>
+
+<!-- Test mirror: bindings/cpp/test/wiki/dynamic_policy_reconfiguration_test.cpp -->
+```cpp
+namespace aa = openpit::accountadjustment;
+namespace policies = openpit::pretrade::policies;
+using openpit::param::AccountId;
+using openpit::param::AdjustmentAmount;
+using openpit::param::PositionSize;
+using openpit::param::Price;
+using openpit::param::Quantity;
+
+openpit::EngineBuilder builder(openpit::SyncPolicy::None);
+builder.Add(policies::SpotFundsPolicy{});
+openpit::Engine engine = builder.Build();
+
+const AccountId account = AccountId::FromUint64(99224416);
+// Seed 1 000 USD - not enough for 10 AAPL @ 200 (= 2 000 notional).
+aa::AccountAdjustment seed;
+aa::BalanceOperation balanceOp;
+balanceOp.asset = "USD";
+seed.operation = aa::Operation::OfBalance(std::move(balanceOp));
+aa::Amount seedAmount;
+seedAmount.balance =
+    AdjustmentAmount::OfAbsolute(PositionSize::FromString("1000"));
+seed.amount = std::move(seedAmount);
+
+const openpit::AdjustmentResult seedResult =
+    engine.ApplyAccountAdjustment(account,
+                                  std::vector<aa::AccountAdjustment>{seed});
+if (!seedResult.Passed()) {
+  return;
+}
+
+openpit::model::Order order;
+openpit::model::OrderOperation op;
+op.instrument = openpit::model::Instrument("AAPL", "USD");
+op.accountId = account;
+op.side = openpit::model::Side::Buy;
+op.tradeAmount =
+    openpit::model::TradeAmount::OfQuantity(Quantity::FromString("10"));
+op.price = Price::FromString("200");
+order.operation = std::move(op);
+
+// Global Enforce: under-funded buy is rejected.
+openpit::pretrade::ExecuteResult rejected = engine.ExecutePreTrade(order);
+std::cout << rejected.rejects[0].reason << "\n";
+
+// Pin this account to TrackOnly: per-account override wins over global
+// Enforce.
+engine.Configure().SpotFundsAccountLimitMode(
+    policies::SpotFundsPolicyName, account,
+    policies::SpotFundsLimitMode::TrackOnly);
+openpit::pretrade::ExecuteResult accepted = engine.ExecutePreTrade(order);
+if (accepted.Passed()) {
+  // Reservation recorded despite insufficient funds.
+  accepted.reservation->Commit();
+}
+
+// Clear the per-account override: cascade falls back to global Enforce.
+engine.Configure().SpotFundsAccountLimitMode(
+    policies::SpotFundsPolicyName, account, std::nullopt);
+rejected = engine.ExecutePreTrade(order);
+std::cout << rejected.rejects[0].reason << "\n";
 ```
 
 </details>

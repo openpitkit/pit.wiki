@@ -5,7 +5,9 @@ OpenPit ships public SDKs for:
 
 - Go [module `go.openpit.dev/openpit`](https://go.openpit.dev/openpit)
 - Python [package `openpit`](https://pypi.org/project/openpit/)
+- C++ [`OpenPit::openpit` CMake target](https://github.com/openpitkit/pit)
 - Rust [crate `openpit`](https://crates.io/crates/openpit)
+- C [API header and docs](https://github.com/openpitkit/pit/blob/main/docs/c-api/index.md)
 
 All SDKs follow the same operational flow:
 
@@ -30,6 +32,23 @@ go get go.openpit.dev/openpit
 
 ```bash
 pip install openpit
+```
+
+### C++
+
+The C++ binding is a CMake target. Pull it in with `FetchContent` and link the
+`OpenPit::openpit` alias; the prebuilt runtime is resolved automatically.
+
+```cmake
+include(FetchContent)
+FetchContent_Declare(
+  openpit
+  GIT_REPOSITORY https://github.com/openpitkit/pit.git
+  SOURCE_SUBDIR  bindings/cpp
+)
+FetchContent_MakeAvailable(openpit)
+
+target_link_libraries(my_app PRIVATE OpenPit::openpit)
 ```
 
 ### Rust
@@ -220,6 +239,7 @@ func main() {
 <details>
 <summary>Python</summary>
 
+<!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: pit/bindings/python/tests/integration/test_examples_readme.py -->
 ```python
 import datetime
@@ -348,6 +368,120 @@ result = engine.apply_execution_report(report=report)
 # been determined in advance that all subsequent requests will be rejected if
 # the account status does not change.
 assert not result.account_blocks
+```
+
+</details>
+
+<details>
+<summary>C++</summary>
+
+<!-- Test mirror: pit/bindings/cpp/test/wiki/getting_started_test.cpp -->
+```cpp
+#include <openpit/openpit.hpp>
+#include <openpit/pretrade/policies.hpp>
+
+#include <iostream>
+
+namespace policies = openpit::pretrade::policies;
+using openpit::param::Asset;
+using openpit::param::Fee;
+using openpit::param::Pnl;
+using openpit::param::Price;
+using openpit::param::Quantity;
+using openpit::param::Volume;
+
+int main() {
+  const Quantity maxQty = Quantity::FromString("500");
+  const Volume maxNotional = Volume::FromString("100000");
+
+  // 1. Build the engine (one time at the platform initialization).
+  openpit::EngineBuilder builder(openpit::SyncPolicy::None);
+
+  builder.Add(policies::OrderValidationPolicy{});
+
+  policies::PnlBoundsBrokerBarrier pnlBarrier{"USD"};
+  pnlBarrier.lowerBound = Pnl::FromString("-1000");
+  builder.Add(policies::PnlBoundsKillSwitchPolicy{}.BrokerBarrier(pnlBarrier));
+
+  builder.Add(
+      policies::RateLimitPolicy{}.BrokerBarrier(policies::RateLimitBrokerBarrier(
+          policies::RateLimit(/*maxOrders=*/100,
+                              /*windowNanoseconds=*/1'000'000'000))));
+
+  builder.Add(
+      policies::OrderSizeLimitPolicy{}
+          .BrokerBarrier(policies::OrderSizeBrokerBarrier(
+              policies::OrderSizeLimit(maxQty, maxNotional)))
+          .AssetBarrier(policies::OrderSizeAssetBarrier(
+              policies::OrderSizeLimit(maxQty, maxNotional), "USD")));
+
+  const openpit::Engine engine = builder.Build();
+
+  // 3. Check an order.
+  openpit::model::Order order = openpit::model::Order::Limit(
+      openpit::model::Instrument("AAPL", "USD"),
+      openpit::param::AccountId::FromUint64(99224416),
+      openpit::model::Side::Buy,
+      openpit::model::TradeAmount::OfQuantity(Quantity::FromString("100")),
+      Price::FromString("185"));
+
+  openpit::pretrade::StartResult start = engine.StartPreTrade(order);
+  if (!start.Passed()) {
+    for (const openpit::pretrade::Reject& r : start.rejects) {
+      std::cout << "rejected by " << r.policy << " [" << static_cast<int>(r.code)
+                << "]: " << r.reason << " (" << r.details << ")\n";
+    }
+    return 0;
+  }
+  openpit::pretrade::Request request = std::move(*start.request);
+
+  // 4. Quick, lightweight checks were performed during the start stage. The
+  // system state has not yet changed (except controls that must observe every
+  // request). Before the heavy-duty checks, other work on the request can be
+  // performed simply by holding the request object.
+
+  // 5. Real pre-trade and risk control.
+  openpit::pretrade::ExecuteResult executed = request.Execute();
+
+  // Optional shortcut for the same two-stage flow:
+  // openpit::pretrade::ExecuteResult executed = engine.ExecutePreTrade(order);
+
+  if (!executed.Passed()) {
+    for (const openpit::pretrade::Reject& r : executed.rejects) {
+      std::cout << "rejected by " << r.policy << " [" << static_cast<int>(r.code)
+                << "]: " << r.reason << " (" << r.details << ")\n";
+    }
+    return 0;
+  }
+  openpit::pretrade::Reservation reservation = std::move(*executed.reservation);
+
+  // 6. If the request is successfully sent to the venue, it must be committed.
+  // The rollback must be called otherwise to revert all performed reservations.
+  reservation.Commit();
+
+  // 7. The order goes to the venue and returns with an execution report.
+  openpit::model::ExecutionReport report;
+  openpit::model::ExecutionReportOperation reportOp;
+  reportOp.instrument = openpit::model::Instrument("AAPL", "USD");
+  reportOp.accountId = openpit::param::AccountId::FromUint64(99224416);
+  reportOp.side = openpit::model::Side::Buy;
+  report.operation = std::move(reportOp);
+
+  openpit::model::FinancialImpact impact;
+  impact.pnl = Pnl::FromString("-50");
+  impact.fee = Fee::FromString("3.4");
+  report.financialImpact = std::move(impact);
+
+  const openpit::PostTradeResult result = engine.ApplyExecutionReport(report);
+
+  // 8. After each execution report is applied, the system may report that it
+  // has been determined in advance that all subsequent requests will be
+  // rejected if the account status does not change.
+  if (!result.accountBlocks.empty()) {
+    std::cout << "halt new orders until the blocked state is cleared\n";
+  }
+  return 0;
+}
 ```
 
 </details>
@@ -549,6 +683,27 @@ else:
 </details>
 
 <details>
+<summary>C++</summary>
+
+<!-- Test mirror: pit/bindings/cpp/test/wiki/getting_started_test.cpp -->
+```cpp
+// The shortcut runs start stage and main stage as one convenience call.
+openpit::pretrade::ExecuteResult executed = engine.ExecutePreTrade(order);
+if (executed.Passed()) {
+  // Finalization is still explicit even when the two stages are composed.
+  executed.reservation->Commit();
+} else {
+  for (const openpit::pretrade::Reject& reject : executed.rejects) {
+    std::cerr << "rejected by " << reject.policy << " ["
+              << static_cast<int>(reject.code) << "]: " << reject.reason << " ("
+              << reject.details << ")\n";
+  }
+}
+```
+
+</details>
+
+<details>
 <summary>Rust</summary>
 
 <!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
@@ -649,6 +804,36 @@ execute_result.reservation.commit()
 </details>
 
 <details>
+<summary>C++</summary>
+
+<!-- Test mirror: pit/bindings/cpp/test/wiki/getting_started_test.cpp -->
+```cpp
+openpit::pretrade::StartResult start = engine.StartPreTrade(order);
+if (!start.Passed()) {
+  for (const openpit::pretrade::Reject& reject : start.rejects) {
+    std::cerr << "rejected by " << reject.policy << " ["
+              << static_cast<int>(reject.code) << "]: " << reject.reason << " ("
+              << reject.details << ")\n";
+  }
+  return;
+}
+
+openpit::pretrade::ExecuteResult executed = start.request->Execute();
+if (!executed.Passed()) {
+  for (const openpit::pretrade::Reject& reject : executed.rejects) {
+    std::cerr << "rejected by " << reject.policy << " ["
+              << static_cast<int>(reject.code) << "]: " << reject.reason << " ("
+              << reject.details << ")\n";
+  }
+  return;
+}
+
+executed.reservation->Commit();
+```
+
+</details>
+
+<details>
 <summary>Rust</summary>
 
 <!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
@@ -717,6 +902,20 @@ if len(result.AccountBlocks) > 0 {
 result = engine.apply_execution_report(report=report)
 if result.account_blocks:
     print("halt new orders until the blocked state is cleared")
+```
+
+</details>
+
+<details>
+<summary>C++</summary>
+
+<!-- Test mirror: pit/bindings/cpp/test/wiki/getting_started_test.cpp -->
+```cpp
+// Execution reports feed realized outcomes back into cumulative policy state.
+const openpit::PostTradeResult result = engine.ApplyExecutionReport(report);
+if (!result.accountBlocks.empty()) {
+  std::cerr << "halt new orders until the blocked state is cleared\n";
+}
 ```
 
 </details>

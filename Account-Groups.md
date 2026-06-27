@@ -74,7 +74,8 @@ constructors:
   names the default group.
 
 Construction reflects the failure in each language: Rust returns a `Result`
-(`AccountGroupId::from_u32(7)?`), Go returns `(AccountGroupID, error)`, and
+(`AccountGroupId::from_u32(7)?`), Go returns `(AccountGroupID, error)`,
+C++ throws `openpit::Error` (`AccountGroupId::FromUint32(7)`), and
 Python raises on the reserved value.
 
 Use exactly one constructor family per runtime state: mixing a hashed
@@ -90,6 +91,7 @@ another group. The constant is exposed per language:
 - Rust: `openpit::param::DEFAULT_ACCOUNT_GROUP` (alias `AccountGroupId::DEFAULT`);
 - Go: `param.DefaultAccountGroup`;
 - Python: `openpit.param.DEFAULT_ACCOUNT_GROUP`;
+- C++: `openpit::param::DefaultAccountGroup`;
 - C: `OPENPIT_DEFAULT_ACCOUNT_GROUP`.
 
 The default is a real, addressable id (callers may key per-group settings on it),
@@ -191,6 +193,42 @@ assert engine.accounts().group_of(openpit.param.AccountId.from_int(99)) is None
 # Removing the group is atomic too: every listed account must be a member.
 engine.accounts().unregister_group(accounts, hedge_book)
 assert engine.accounts().group_of(openpit.param.AccountId.from_int(10)) is None
+```
+
+</details>
+
+<details>
+<summary>C++</summary>
+
+<!-- Test mirror: pit/bindings/cpp/test/wiki/account_groups_test.cpp -->
+```cpp
+openpit::EngineBuilder builder(openpit::SyncPolicy::Full);
+builder.Add(openpit::pretrade::policies::OrderValidationPolicy{});
+openpit::Engine engine = builder.Build();
+
+// Group two accounts under one compact identifier.
+openpit::accounts::Accounts accounts = engine.Accounts();
+const openpit::param::AccountGroupId hedgeBook =
+    openpit::param::AccountGroupId::FromUint32(7);
+const std::vector<openpit::param::AccountId> members = {
+    openpit::param::AccountId::FromUint64(10),
+    openpit::param::AccountId::FromUint64(11),
+};
+if (auto err = accounts.RegisterGroup(members, hedgeBook)) {
+  // handle err->message on conflict
+}
+
+// Membership is readable by id, without enumerating the accounts.
+std::optional<openpit::param::AccountGroupId> group =
+    accounts.GroupOf(openpit::param::AccountId::FromUint64(10));
+assert(group.has_value() && *group == hedgeBook);  // true 7
+group = accounts.GroupOf(openpit::param::AccountId::FromUint64(99));
+assert(!group.has_value());                        // false
+
+// Removing the group is atomic too: every listed account must be a member.
+if (auto err = accounts.UnregisterGroup(members, hedgeBook)) {
+  // handle err->message on conflict
+}
 ```
 
 </details>

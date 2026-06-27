@@ -96,6 +96,25 @@ else:
 
 </details>
 
+<details><summary>C++</summary>
+
+<!-- Test mirror: pit/bindings/cpp/test/wiki/non_mutating_dry_run_test.cpp -->
+```cpp
+const openpit::pretrade::DryRunReport report =
+    engine.ExecutePreTradeDryRun(order);
+if (report.Passed()) {
+  std::cout << "order would be admitted\n";
+} else {
+  for (const openpit::pretrade::Reject& reject : report.Rejects()) {
+    std::cout << "would reject by " << reject.policy << " ["
+              << static_cast<int>(reject.code) << "]: " << reject.reason
+              << " (" << reject.details << ")\n";
+  }
+}
+```
+
+</details>
+
 <details><summary>Rust</summary>
 
 <!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
@@ -161,6 +180,26 @@ else:
     result = engine.execute_pre_trade(order=order)
     if result:
         result.reservation.commit()
+```
+
+</details>
+
+<details><summary>C++</summary>
+
+<!-- Test mirror: pit/bindings/cpp/test/wiki/non_mutating_dry_run_test.cpp -->
+```cpp
+// Probe without spending any budget or creating any reservation.
+const openpit::pretrade::DryRunReport probe =
+    engine.ExecutePreTradeDryRun(order);
+if (!probe.Passed()) {
+  return;  // would have been rejected - skip the real call
+}
+
+// The real call now runs with fresh state; the probe had no effect.
+openpit::pretrade::ExecuteResult result = engine.ExecutePreTrade(order);
+if (result.Passed()) {
+  result.reservation->Commit();
+}
 ```
 
 </details>
@@ -306,6 +345,53 @@ class MyCountingPolicy(openpit.pretrade.Policy):
         order: openpit.Order,
     ) -> openpit.pretrade.Rejects:
         return ()  # read-only: no increment
+```
+
+</details>
+
+<details><summary>C++</summary>
+
+Define `CheckPreTradeStartDryRun` or `PerformPreTradeCheckDryRun` on the
+handler type passed to `CustomPolicy<Handler>`. Hooks that are absent fall back
+to their normal counterparts.
+
+<!-- Test mirror: pit/bindings/cpp/test/wiki/non_mutating_dry_run_test.cpp -->
+```cpp
+class MyCountingPolicy {
+ public:
+  explicit MyCountingPolicy(std::uint64_t* count) : m_count(count) {}
+
+  [[nodiscard]] std::optional<openpit::pretrade::Reject> CheckPreTradeStart(
+      const openpit::Order& order) const {
+    static_cast<void>(order);
+    ++*m_count;  // side effect: spends the real counter budget
+    return std::nullopt;
+  }
+
+  void PerformPreTradeCheck(const openpit::pretrade::Context& context,
+                            openpit::pretrade::PolicyDecision& decision) const {
+    static_cast<void>(context);
+    static_cast<void>(decision);
+  }
+
+  // CheckPreTradeStartDryRun is the read-only variant: no counter increment.
+  [[nodiscard]] std::optional<openpit::pretrade::Reject>
+  CheckPreTradeStartDryRun(const openpit::Order& order) const {
+    static_cast<void>(order);
+    return std::nullopt;  // read current state without spending the budget
+  }
+
+  // PerformPreTradeCheckDryRun is the read-only variant.
+  void PerformPreTradeCheckDryRun(
+      const openpit::pretrade::Context& context,
+      openpit::pretrade::PolicyDecision& decision) const {
+    static_cast<void>(context);
+    static_cast<void>(decision);
+  }
+
+ private:
+  std::uint64_t* m_count;
+};
 ```
 
 </details>

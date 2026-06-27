@@ -200,6 +200,61 @@ assert usd.absolute == openpit.param.PositionSize(15000)
 
 </details>
 
+<details><summary>C++</summary>
+
+<!-- Test mirror: pit/bindings/cpp/test/wiki/balance_reconciliation_test.cpp -->
+```cpp
+#include "openpit/account_adjustment.hpp"
+#include "openpit/engine.hpp"
+#include "openpit/param.hpp"
+#include "openpit/pretrade/pretrade.hpp"
+
+#include <cassert>
+
+namespace aa = openpit::accountadjustment;
+namespace param = openpit::param;
+namespace policies = openpit::pretrade::policies;
+
+openpit::EngineBuilder builder(openpit::SyncPolicy::None);
+builder.Add(policies::SpotFundsPolicy{});
+openpit::Engine engine = builder.Build();
+
+const param::AccountId accountId = param::AccountId::FromUint64(99224416);
+
+auto seed = [](const char* amount) {
+    aa::AccountAdjustment adj;
+    aa::BalanceOperation op;
+    op.asset = param::Asset("USD");
+    adj.operation = aa::Operation::OfBalance(op);
+    aa::Amount amountGroup;
+    amountGroup.balance =
+        param::AdjustmentAmount::OfAbsolute(param::PositionSize::FromString(amount));
+    adj.amount = amountGroup;
+    return adj;
+};
+
+// First seed: available USD goes from 0 to 10000.
+const openpit::AdjustmentResult firstResult = engine.ApplyAccountAdjustment(
+    accountId, std::vector<aa::AccountAdjustment>{seed("10000")});
+assert(firstResult.Passed());
+const aa::OutcomeAmount& firstUSD =
+    *firstResult.accountAdjustmentOutcomes[0].entry.balance;
+assert(firstUSD.delta == param::PositionSize::FromString("10000"));
+assert(firstUSD.absolute == param::PositionSize::FromString("10000"));
+
+// Second seed: available USD goes from 10000 to 15000.
+const openpit::AdjustmentResult secondResult = engine.ApplyAccountAdjustment(
+    accountId, std::vector<aa::AccountAdjustment>{seed("15000")});
+assert(secondResult.Passed());
+const aa::OutcomeAmount& secondUSD =
+    *secondResult.accountAdjustmentOutcomes[0].entry.balance;
+// delta is the change to add to your own ledger; absolute is just a snapshot.
+assert(secondUSD.delta == param::PositionSize::FromString("5000"));
+assert(secondUSD.absolute == param::PositionSize::FromString("15000"));
+```
+
+</details>
+
 <details><summary>Rust</summary>
 
 <!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->

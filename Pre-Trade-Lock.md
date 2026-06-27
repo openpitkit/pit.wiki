@@ -27,8 +27,8 @@ deterministically, across process restarts, across machines.
 - **Tiny on the wire.** The format emits no field names, no map keys, no struct
   tags — a default-only lock with one price is nine bytes of JSON, six of
   MessagePack. It costs almost nothing to store one per working order.
-- **Same contract in every language.** Rust, Go, and Python expose the identical
-  lifecycle and serialization surface.
+- **Same contract in every language.** Rust, Go, Python, and C++ expose the
+  identical lifecycle and serialization surface.
 
 ## What the Lock Carries
 
@@ -264,6 +264,97 @@ assert not post.account_blocks
 
 </details>
 
+<details><summary>C++</summary>
+
+<!-- Test mirror: pit/bindings/cpp/test/wiki/pre_trade_lock_test.cpp -->
+```cpp
+#include <cassert>
+
+// Limit-only spot funds: the lock price is required to reconcile fills.
+openpit::EngineBuilder builder(openpit::SyncPolicy::None);
+openpit::pretrade::policies::SpotFundsPolicy{}.AddTo(builder);
+openpit::Engine engine = builder.Build();
+
+const openpit::param::AccountId accountId =
+    openpit::param::AccountId::FromUint64(99224416);
+
+// Seed 10000 USD so the buy can be reserved.
+openpit::accountadjustment::AccountAdjustment seed;
+openpit::accountadjustment::BalanceOperation balanceOp;
+balanceOp.asset = openpit::param::Asset("USD");
+seed.operation =
+    openpit::accountadjustment::Operation::OfBalance(std::move(balanceOp));
+openpit::accountadjustment::Amount seedAmount;
+seedAmount.balance = openpit::param::AdjustmentAmount::OfAbsolute(
+    openpit::param::PositionSize::FromString("10000"));
+seed.amount = std::move(seedAmount);
+
+assert(engine
+           .ApplyAccountAdjustment(
+               accountId,
+               std::vector<openpit::accountadjustment::AccountAdjustment>{seed})
+           .Passed());
+
+// Buy 10 AAPL @ 200 holds 2000 USD and records the lock price (200).
+openpit::model::Order order = openpit::model::Order::Limit(
+    openpit::model::Instrument("AAPL", "USD"), accountId,
+    openpit::model::Side::Buy,
+    openpit::model::TradeAmount::OfQuantity(
+        openpit::param::Quantity::FromString("10")),
+    openpit::param::Price::FromString("200"));
+
+openpit::pretrade::ExecuteResult result = engine.ExecutePreTrade(order);
+assert(result.Passed());
+
+// Persist the lock with its built-in JSON serialization before committing.
+openpit::pretrade::PreTradeLock lock(
+    openpit_pretrade_pre_trade_reservation_get_lock(
+        result.reservation->Get()));
+const std::string payload = lock.ToJson();
+result.reservation->Commit();
+
+// --- After a process restart, rebuild the lock from your store. ---
+openpit::pretrade::PreTradeLock restored =
+    openpit::pretrade::PreTradeLock::FromJson(payload);
+
+// The final fill must carry the restored lock so the policy reconciles the
+// 2000 USD it held against the real fill instead of blocking the account.
+// Keep the instrument alive so its string views remain valid for the call.
+const openpit::model::Instrument fillInstrument("AAPL", "USD");
+OpenPitExecutionReport raw{};
+raw.operation.is_set = true;
+raw.operation.value.instrument = fillInstrument.Raw();
+raw.operation.value.account_id.value = accountId.Raw();
+raw.operation.value.account_id.is_set = true;
+raw.operation.value.side = OpenPitParamSide_Buy;
+raw.fill.is_set = true;
+raw.fill.value.last_trade.is_set = true;
+raw.fill.value.last_trade.value.price =
+    openpit::param::Price::FromString("200").Raw();
+raw.fill.value.last_trade.value.quantity =
+    openpit::param::Quantity::FromString("10").Raw();
+raw.fill.value.leaves_quantity.is_set = true;
+raw.fill.value.leaves_quantity.value =
+    openpit::param::Quantity::FromString("0").Raw();
+raw.fill.value.lock = restored.Get();
+raw.fill.value.is_final.is_set = true;
+raw.fill.value.is_final.value = true;
+
+OpenPitPretradeAccountBlockList* blocks = nullptr;
+OpenPitAccountAdjustmentOutcomeList* fillOutcomes = nullptr;
+OpenPitSharedString* error = nullptr;
+openpit_engine_apply_execution_report(engine.Get(), &raw, &blocks,
+                                      &fillOutcomes, &error);
+if (blocks != nullptr) {
+  openpit_pretrade_destroy_account_block_list(blocks);
+}
+if (fillOutcomes != nullptr) {
+  openpit_destroy_account_adjustment_outcome_list(fillOutcomes);
+}
+```
+
+</details>
+
 <details><summary>Rust</summary>
 
 <!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
@@ -402,6 +493,11 @@ works — JSON (the canonical FFI exchange format), MessagePack, CBOR, and other
   in-process representation used on execution reports.
 - **Python** — `lock.to_json()` / `Lock.from_json(text)`, `lock.to_msgpack()` /
   `Lock.from_msgpack(data)`, `lock.to_cbor()` / `Lock.from_cbor(data)`.
+- **C++** — `lock.ToJson()` / `PreTradeLock::FromJson(text)`,
+  `lock.ToMsgpack()` / `PreTradeLock::FromMsgpack(bytes)`,
+  `lock.ToCbor()` / `PreTradeLock::FromCbor(bytes)`. The in-process
+  binary-stable layout is available as `lock.ToRaw()` /
+  `PreTradeLock::FromRaw(bytes)`.
 - **Rust** — with the `serde` feature, the lock implements `Serialize` and
   `Deserialize`, so `serde_json::to_string(&lock)` (or any serde format) works.
 
@@ -414,6 +510,9 @@ those entries later:
   `pretrade.NewLockFromEntries(entries)` rebuilds it.
 - **Python** — `lock.entries()` returns `(policy_group_id, price)` tuples;
   `openpit.pretrade.Lock(entries)` rebuilds it.
+- **C++** — `lock.Entries()` returns `std::vector<LockEntry>` where each entry
+  carries `policyGroupId` and `price`; `PreTradeLock::PushMany(entries)`
+  rebuilds a lock from those entries.
 - **Rust** — `lock.entries()` yields `(PolicyGroupId, Price)`;
   `PreTradeLock::from_entries(...)` (or `.collect()`) rebuilds it. This is the
   path shown in the Rust example above, and it needs no feature flag.
