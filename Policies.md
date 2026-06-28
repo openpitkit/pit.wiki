@@ -230,6 +230,9 @@ page. To keep your own ledger aligned with the funds the policy moves, see
 
 - Rejects orders whose cost exceeds `available` plus `held` funds
 - Prices market orders from a [market data](Market-Data) bundle when configured
+- Optionally blocks an account when its engine-computed realized PnL moves
+  outside a configured bound on the account-currency axis - see
+  [Spot Funds - Self-Computed PnL Kill Switch](Spot-Funds#self-computed-pnl-kill-switch)
 
 Required fields to populate:
 
@@ -769,7 +772,9 @@ Both barriers are checked on every order; the broker barrier is checked first.
 <!-- markdownlint-enable MD013 -->
 
 At least one bound must be set. The constructor does not validate bound signs or
-the order of `lower bound` <= `upper bound`.
+the order of `lower bound` <= `upper bound`. Bounds are exclusive: equality
+with a configured lower or upper bound is accepted; only values below the lower
+bound or above the upper bound breach.
 
 P&L accumulation uses the `account id` from the execution report (not from the
 original order). Each report contributes `pnl + fee` to the accumulated total.
@@ -903,6 +908,15 @@ let engine = builder.pre_trade(policy).build()?;
 ```
 
 </details>
+
+> **Two PnL kill switches.** This standalone policy trusts an externally
+> supplied realized-PnL figure and watches it on the **settlement-asset** axis,
+> with a scalar fee added to the accumulated total and no FX involved.
+> `SpotFundsPolicy` offers a second kill switch that instead computes realized
+> PnL from the fills it already reconciles, on the **account-currency** axis,
+> with a structured fee and an FX fail-safe. See
+> [Spot Funds - Two Ways to Watch PnL](Spot-Funds#two-ways-to-watch-pnl) to
+> choose between them.
 
 ## Custom Policy API
 
