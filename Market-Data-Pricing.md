@@ -249,10 +249,10 @@ assert(marketData.Push(aaplId,
 
 // Price from the top of book; AAPL overrides the global 100 bps slippage to
 // zero, so a buy is priced exactly at the ask.
-openpit::pretrade::policies::SpotFundsOverride aaplOverride(aaplId.Raw());
+openpit::pretrade::policies::SpotFundsOverride aaplOverride(aaplId);
 aaplOverride.slippageBps = 0;
 openpit::pretrade::policies::SpotFundsPolicy{}
-    .WithMarketOrders(marketData.Get(), 100)
+    .WithMarketOrders(marketData, 100)
     .PricingSource(openpit::pretrade::policies::SpotFundsPricingSource::BookTop)
     .Override(aaplOverride)
     .AddTo(builder);
@@ -262,7 +262,7 @@ const openpit::param::AccountId accountId =
     openpit::param::AccountId::FromUint64(99224416);
 openpit::accountadjustment::AccountAdjustment seed;
 openpit::accountadjustment::BalanceOperation balanceOp;
-balanceOp.asset = openpit::param::Asset("USD");
+balanceOp.asset = "USD";
 seed.operation =
     openpit::accountadjustment::Operation::OfBalance(std::move(balanceOp));
 openpit::accountadjustment::Amount seedAmount;

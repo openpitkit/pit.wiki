@@ -358,7 +358,7 @@ const AccountId accountId = AccountId::FromUint64(99224416);
 // Seed 10000 USD of available funds through the account-adjustment pipeline.
 aa::AccountAdjustment seed;
 aa::BalanceOperation balanceOp;
-balanceOp.asset = ::openpit::param::Asset("USD");
+balanceOp.asset = "USD";
 seed.operation = aa::Operation::OfBalance(std::move(balanceOp));
 aa::Amount seedAmount;
 seedAmount.balance =
@@ -650,7 +650,7 @@ assert(marketData.Push(aaplId, md::Quote().WithMark(Price::FromString("200"))) =
 // Spot funds with market orders enabled at 1500 bps worst-case slippage,
 // priced from the quote mark.
 policies::SpotFundsPolicy{}
-    .WithMarketOrders(marketData.Get(), 1500)
+    .WithMarketOrders(marketData, 1500)
     .PricingSource(policies::SpotFundsPricingSource::Mark)
     .AddTo(builder);
 openpit::Engine engine = builder.Build();
@@ -658,7 +658,7 @@ openpit::Engine engine = builder.Build();
 const AccountId accountId = AccountId::FromUint64(99224416);
 aa::AccountAdjustment seed;
 aa::BalanceOperation balanceOp;
-balanceOp.asset = ::openpit::param::Asset("USD");
+balanceOp.asset = "USD";
 seed.operation = aa::Operation::OfBalance(std::move(balanceOp));
 aa::Amount seedAmount;
 seedAmount.balance =
@@ -912,8 +912,30 @@ engine = (
 
 <details><summary>C++</summary>
 
-C++ support for the self-computed PnL kill switch is upcoming; the binding for
-this feature does not exist yet.
+<!-- Test mirror: pit/bindings/cpp/test/wiki/spot_funds_test.cpp -->
+```cpp
+namespace policies = openpit::pretrade::policies;
+using openpit::param::AccountId;
+using openpit::param::Pnl;
+
+const AccountId accountId = AccountId::FromUint64(99224416);
+
+// The PnL kill switch is a distinct spot-funds builder entry point; it
+// produces the same SpotFundsPolicy, registered under the same name.
+policies::SpotFundsPnlBoundsBarrier global("USD");
+global.lowerBound = Pnl::FromString("-1000");
+
+policies::SpotFundsPnlBoundsBarrier accountBarrier("USD");
+accountBarrier.lowerBound = Pnl::FromString("-250");
+
+openpit::EngineBuilder builder(openpit::SyncPolicy::None);
+builder.Add(policies::SpotFundsPnlBoundsKillSwitchPolicy{}
+                .GlobalBarrier(std::move(global))
+                .AccountBarrier(policies::SpotFundsPnlBoundsAccountBarrier(
+                    accountId, std::move(accountBarrier),
+                    Pnl::FromString("0"))));
+openpit::Engine engine = builder.Build();
+```
 
 </details>
 
@@ -1091,8 +1113,25 @@ engine.configure().set_spot_funds_account_pnl(
 
 <details><summary>C++</summary>
 
-C++ support for the self-computed PnL kill switch is upcoming; the binding for
-this feature does not exist yet.
+<!-- Test mirror: pit/bindings/cpp/test/wiki/spot_funds_test.cpp -->
+```cpp
+namespace policies = openpit::pretrade::policies;
+using openpit::param::AccountId;
+using openpit::param::Pnl;
+
+const AccountId accountId = AccountId::FromUint64(99224416);
+
+// Retune the account-currency PnL barriers; live accumulated PnL is untouched.
+policies::SpotFundsPnlBoundsBarrier global("USD");
+global.lowerBound = Pnl::FromString("-500");
+engine.Configure().SpotFundsPnlBoundsKillSwitch(
+    policies::SpotFundsPolicyName,
+    std::vector<policies::SpotFundsPnlBoundsBarrier>{std::move(global)});
+
+// Force-set the live accumulated PnL for one (account, account currency).
+engine.Configure().SetSpotFundsAccountPnl(
+    policies::SpotFundsPolicyName, accountId, "USD", Pnl::FromString("-120"));
+```
 
 </details>
 
