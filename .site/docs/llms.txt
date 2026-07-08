@@ -1,0 +1,45 @@
+# OpenPit Wiki
+
+> Documentation for Pit (Pre-trade Integrity Toolkit), an embeddable pre-trade
+> risk toolkit for trading systems.
+
+## Start Here
+
+- [Getting Started](https://wiki.openpit.dev/Getting-Started/): install the SDK
+  and run a first end-to-end engine flow.
+- [Architecture](https://wiki.openpit.dev/Architecture/): public integration
+  model and SDK surfaces.
+- [Pre-trade Pipeline](https://wiki.openpit.dev/Pre-trade-Pipeline/):
+  admission lifecycle, result handling, and reservation semantics.
+
+## Core Concepts
+
+- [Domain Types](https://wiki.openpit.dev/Domain-Types/): strongly typed
+  prices, quantities, identifiers, and exact decimal values.
+- [Policies](https://wiki.openpit.dev/Policies/): built-in controls, stage
+  behavior, synchronization, and the policy catalog.
+- [Policy API](https://wiki.openpit.dev/Policy-API/): custom policy callbacks
+  and language-specific interfaces.
+- [Reject Codes](https://wiki.openpit.dev/Reject-Codes/): stable business
+  reject codes and their timing.
+- [Storage](https://wiki.openpit.dev/Storage/): synchronization-aware policy
+  state storage.
+- [Threading Contract](https://wiki.openpit.dev/Threading-Contract/): handle
+  threading guarantees for each synchronization mode.
+
+## Operational Topics
+
+- [Spot Funds](https://wiki.openpit.dev/Spot-Funds/): per-account funds checks,
+  reservations, and holdings lifecycle.
+- [Pre-Trade Lock](https://wiki.openpit.dev/Pre-Trade-Lock/): persisted
+  reservation lock data used for reconciliation.
+- [Non-Mutating Dry-Run](https://wiki.openpit.dev/Non-Mutating-Dry-Run/):
+  probe pre-trade outcomes without changing engine state.
+- [Dynamic Policy Reconfiguration][dynamic-reconfig]: retune built-in policy
+  settings while the engine is running.
+- [Market Data](https://wiki.openpit.dev/Market-Data/): shared quote cache,
+  quote buckets, and read/write API.
+- [Account Adjustments](https://wiki.openpit.dev/Account-Adjustments/):
+  non-trade adjustment batches and rollback behavior.
+
+[dynamic-reconfig]: https://wiki.openpit.dev/Dynamic-Policy-Reconfiguration/

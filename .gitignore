@@ -1,1 +1,7 @@
 .DS_Store
+.site/.cache/
+.site/.generated/
+.site/.venv/
+.site/site/
+.site/**/__pycache__/
+.site/**/*.py[cod]
