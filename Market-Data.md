@@ -213,6 +213,56 @@ assert service.resolve(aapl) == aapl_id
 </details>
 
 <details>
+<summary>JavaScript</summary>
+
+<!-- Test mirror: pit/bindings/js/tests/examples_market_data.test.ts -->
+```ts
+import { Engine } from "@openpit/engine";
+import { Quote, QuoteTtl } from "@openpit/engine/marketdata";
+import { Instrument, Price } from "@openpit/engine/param";
+
+// The engine spawns no threads; each call runs on the caller's thread.
+// See Threading-Contract for the full model.
+const service = Engine.builder().marketData(QuoteTtl.infinite()).build();
+
+// register returns an InstrumentId; read its numeric value so the same id can
+// be reused across calls (the id reads on every push and get below).
+const aaplId = service.register(new Instrument("AAPL", "USD")).value;
+
+// Publish a full snapshot into the default ("everyone-else") bucket.
+service.push(aaplId, new Quote({ mark: "150", bid: "149.5", ask: "150.5" }));
+
+// Read for an account with no group: the lookup falls through to the default
+// bucket. accountInfo is any object exposing an `accountGroup` getter; in
+// policy code this is usually the pre-trade context. Here we use a plain
+// stand-in. The resolution accepts a wire string.
+const accountId = 1;
+const accountInfo = { accountGroup: null };
+const quote = service.get(
+  aaplId,
+  accountId,
+  accountInfo,
+  "ACCOUNT_THEN_GROUP_THEN_DEFAULT",
+);
+if (quote === undefined) {
+  throw new Error("quote must be present");
+}
+if (!quote.mark!.equals(Price.fromString("150"))) {
+  throw new Error("unexpected mark");
+}
+if (!quote.bid!.equals(Price.fromString("149.5"))) {
+  throw new Error("unexpected bid");
+}
+
+// resolve recovers the id from the instrument name.
+if (service.resolve(new Instrument("AAPL", "USD"))!.value !== aaplId) {
+  throw new Error("unexpected resolve result");
+}
+```
+
+</details>
+
+<details>
 <summary>C++</summary>
 
 <!-- Test mirror: pit/bindings/cpp/test/wiki/market_data_test.cpp -->
@@ -386,6 +436,36 @@ quote = service.get(
     openpit.marketdata.QuoteResolution.ACCOUNT_ONLY,
 )
 assert quote.mark == openpit.param.Price("150")
+```
+
+</details>
+
+<details>
+<summary>JavaScript</summary>
+
+<!-- Test mirror: pit/bindings/js/tests/examples_market_data.test.ts -->
+```ts
+import { Engine } from "@openpit/engine";
+import { Quote, QuoteTtl } from "@openpit/engine/marketdata";
+import { Instrument, Price } from "@openpit/engine/param";
+
+const service = Engine.builder().marketData(QuoteTtl.infinite()).build();
+const aaplId = service.register(new Instrument("AAPL", "USD")).value;
+
+const groupId = 7;
+
+// Fan out to two accounts and one group simultaneously.
+service.pushFor(aaplId, new Quote({ mark: "150" }), [10, 11], [groupId]);
+
+// Read back for account 10 under ACCOUNT_ONLY - hits the per-account bucket.
+const accountInfo = { accountGroup: null };
+const quote = service.get(aaplId, 10, accountInfo, "ACCOUNT_ONLY");
+if (quote === undefined) {
+  throw new Error("quote must be present for account 10");
+}
+if (!quote.mark!.equals(Price.fromString("150"))) {
+  throw new Error("unexpected mark for account 10");
+}
 ```
 
 </details>
@@ -576,6 +656,43 @@ quote = service.get(
 assert quote.mark == openpit.param.Price("105")
 assert quote.bid == openpit.param.Price("99")
 assert quote.ask == openpit.param.Price("101")
+```
+
+</details>
+
+<details>
+<summary>JavaScript</summary>
+
+<!-- Test mirror: pit/bindings/js/tests/examples_market_data.test.ts -->
+```ts
+import { Engine } from "@openpit/engine";
+import { Quote, QuoteTtl } from "@openpit/engine/marketdata";
+import { Instrument, Price } from "@openpit/engine/param";
+
+const service = Engine.builder().marketData(QuoteTtl.infinite()).build();
+const aaplId = service.register(new Instrument("AAPL", "USD")).value;
+
+service.push(aaplId, new Quote({ mark: "100", bid: "99", ask: "101" }));
+
+// Patch only the mark; bid and ask are preserved.
+service.pushPatch(aaplId, new Quote({ mark: "105" }));
+
+const accountInfo = { accountGroup: null };
+const quote = service.get(
+  aaplId,
+  1,
+  accountInfo,
+  "ACCOUNT_THEN_GROUP_THEN_DEFAULT",
+)!;
+if (!quote.mark!.equals(Price.fromString("105"))) {
+  throw new Error("unexpected mark after patch");
+}
+if (!quote.bid!.equals(Price.fromString("99"))) {
+  throw new Error("bid must be preserved after patch");
+}
+if (!quote.ask!.equals(Price.fromString("101"))) {
+  throw new Error("ask must be preserved after patch");
+}
 ```
 
 </details>
@@ -777,6 +894,38 @@ assert (
     )
     is not None
 )
+```
+
+</details>
+
+<details>
+<summary>JavaScript</summary>
+
+<!-- Test mirror: pit/bindings/js/tests/examples_market_data.test.ts -->
+```ts
+import { Engine } from "@openpit/engine";
+import { Quote, QuoteTtl } from "@openpit/engine/marketdata";
+import { Instrument } from "@openpit/engine/param";
+
+const service = Engine.builder().marketData(QuoteTtl.infinite()).build();
+const aaplId = service.register(new Instrument("AAPL", "USD")).value;
+
+const accountInfo = { accountGroup: null };
+const read = () => service.get(aaplId, 1, accountInfo, "ACCOUNT_THEN_GROUP_THEN_DEFAULT");
+
+service.push(aaplId, new Quote({ mark: "200" }));
+
+// clear hides the quote but keeps the instrument registered.
+service.clear(aaplId);
+if (read() !== undefined) {
+  throw new Error("quote must be absent after clear");
+}
+
+// Pushing again restores a quote for the same id.
+service.push(aaplId, new Quote({ mark: "210" }));
+if (read() === undefined) {
+  throw new Error("quote must be present after recovery push");
+}
 ```
 
 </details>

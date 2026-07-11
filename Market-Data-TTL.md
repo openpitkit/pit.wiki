@@ -147,6 +147,70 @@ assert read() is not None
 </details>
 
 <details>
+<summary>JavaScript</summary>
+
+<!-- Test mirror: pit/bindings/js/tests/examples_market_data.test.ts -->
+```ts
+import { Engine } from "@openpit/engine";
+import {
+  QuoteExpired,
+  QuoteResolution,
+  QuoteTtl,
+} from "@openpit/engine/marketdata";
+
+// A 50 ms service-wide lifetime: getOrErr distinguishes expired quotes.
+const service = Engine.builder()
+  .marketData(QuoteTtl.within(50))
+  .build();
+const aaplId = service.register({
+  underlyingAsset: "AAPL",
+  settlementAsset: "USD",
+}).value;
+
+const accountId = 1;
+// A reading account with no group: any object exposing an `accountGroup` getter.
+const accountInfo = { accountGroup: null };
+const read = () =>
+  service.getOrErr(
+    aaplId,
+    accountId,
+    accountInfo,
+    QuoteResolution.ACCOUNT_THEN_GROUP_THEN_DEFAULT(),
+  );
+
+service.push(aaplId, { mark: "200" });
+const fresh = read();
+
+// After the lifetime elapses, QuoteExpired preserves the stale snapshot.
+await new Promise<void>((resolve) => setTimeout(resolve, 80));
+
+let expiredMark: string | undefined;
+try {
+  read();
+  throw new Error("the stale quote must expire");
+} catch (error) {
+  if (!(error instanceof QuoteExpired)) {
+    throw error;
+  }
+  expiredMark = error.quote.mark?.toString();
+}
+
+// A fresh push restores visibility.
+service.push(aaplId, { mark: "205" });
+const restored = read();
+
+if (
+  fresh.mark?.toString() !== "200" ||
+  expiredMark !== "200" ||
+  restored.mark?.toString() !== "205"
+) {
+  throw new Error("unexpected quote freshness result");
+}
+```
+
+</details>
+
+<details>
 <summary>C++</summary>
 
 <!-- Test mirror: pit/bindings/cpp/test/wiki/market_data_ttl_test.cpp -->

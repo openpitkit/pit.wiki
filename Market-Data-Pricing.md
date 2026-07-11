@@ -51,7 +51,8 @@ if err := marketData.Push(
 }
 
 // Price from the top of book; AAPL overrides the global 100 bps slippage to
-// zero, so a buy is priced exactly at the ask.
+// zero, so a buy is priced exactly at the ask. An instrument-level override
+// leaves the account and group ids unset.
 engine, err := eb.
     Builtin(
         policies.BuildSpotFunds().
@@ -214,6 +215,78 @@ market_data.push(aapl_id, openpit.marketdata.Quote(mark="215"))
 rejected = engine.execute_pre_trade(order=market_buy())
 assert not rejected.ok
 assert rejected.rejects[0].code == openpit.pretrade.RejectCode.MARK_PRICE_UNAVAILABLE
+```
+
+</details>
+
+<details>
+<summary>JavaScript</summary>
+
+<!-- Test mirror: pit/bindings/js/tests/examples_market_data.test.ts -->
+```ts
+import { Engine } from "@openpit/engine";
+import { QuoteTtl } from "@openpit/engine/marketdata";
+import { TradeAmount } from "@openpit/engine/param";
+import { type OrderInit } from "@openpit/engine/model";
+import { AdjustmentAmount } from "@openpit/engine/param";
+import {
+  buildSpotFunds,
+  SpotFundsOverride,
+} from "@openpit/engine/pretrade/policies";
+
+const builder = Engine.builder();
+
+// A shared market-data service feeds the policy's market-order pricing.
+const marketData = builder.marketData(QuoteTtl.infinite()).build();
+const aaplId = marketData.register({
+  underlyingAsset: "AAPL",
+  settlementAsset: "USD",
+}).value;
+marketData.push(aaplId, { mark: "200", bid: "199.5", ask: "200.5" });
+
+// Price from the top of book; AAPL overrides the global 100 bps slippage to
+// zero, so a buy is priced exactly at the ask.
+const engine = builder
+  .builtin(
+    buildSpotFunds().marketData(marketData, 100, "BookTop", [
+      new SpotFundsOverride(aaplId, null, null, 0),
+    ]),
+  )
+  .build();
+
+const accountId = 99224416;
+engine.applyAccountAdjustment(accountId, [
+  {
+    operation: { asset: "USD" },
+    amount: { balance: AdjustmentAmount.absolute("1000") },
+  },
+]);
+
+const marketBuy = (): OrderInit => ({
+  operation: {
+    underlyingAsset: "AAPL",
+    settlementAsset: "USD",
+    accountId,
+    side: "BUY",
+    tradeAmount: TradeAmount.quantity("1"),
+  },
+});
+
+const passed = engine.executePreTrade(marketBuy());
+if (!passed.ok) {
+  throw new Error("market buy must pass with a complete book quote");
+}
+const reservation = passed.reservation;
+if (reservation === undefined) {
+  throw new Error("accepted execute result is missing its reservation");
+}
+reservation.commit();
+
+marketData.push(aaplId, { mark: "215" });
+const rejected = engine.executePreTrade(marketBuy());
+if (rejected.ok || rejected.rejects[0]?.code !== "MarkPriceUnavailable") {
+  throw new Error("BookTop must reject a quote without bid and ask");
+}
 ```
 
 </details>

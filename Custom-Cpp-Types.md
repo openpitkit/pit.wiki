@@ -60,35 +60,39 @@ signature, so a policy implements only the hooks it needs:
   optionally push group-tagged outcomes into the collector.
 <!-- markdownlint-enable MD013 -->
 
-Callbacks run on the engine hot path and must not let exceptions escape across
-the C ABI boundary. Rejects are values, not exceptions; in `SafeSlow` mode a
-payload type mismatch is itself reported as a value reject (see below).
+Callbacks run on the engine hot path. `CustomPolicy` catches an exception in the
+C trampoline and the invoking C++ method rethrows it after the native call
+returns, so no exception crosses the C ABI. Exceptions represent API failures;
+rejects remain values. In `SafeSlow` mode, an order payload mismatch is reported
+as a value reject (see below).
 
 ## Step 1 - define the custom payload types
 
-Derive the project order type from `openpit::Order` and the report type from
-`openpit::ExecutionReport`, then add the project fields. Financial fields use
-the `openpit::param` value types, never `double`.
+Derive the project types from the concrete `openpit::model::Order` and
+`openpit::model::ExecutionReport` models, then add the project fields. The
+concrete bases already implement the polymorphic `EngineRaw()` contract, so the
+engine can consume the standard fields while the adapter recovers the project
+type. Financial fields use the `openpit::param` value types, never `double`.
 
 <!-- Test mirror: pit/bindings/cpp/test/wiki/custom_cpp_types_test.cpp -->
 ```cpp
-// A desk order carries the standard model order plus a strategy tag the
-// engine model does not own.
-struct StrategyOrder : public openpit::Order {
-  openpit::model::Order base;
+// A desk order carries the standard model fields plus a strategy tag the
+// engine does not own. The inherited EngineRaw() submits the standard view.
+struct StrategyOrder : public openpit::model::Order {
   std::string strategyTag;
 };
 
-// A desk report carries the standard model report plus the venue execution id.
-struct StrategyReport : public openpit::ExecutionReport {
-  openpit::model::ExecutionReport base;
+// A desk report carries the standard model fields plus the venue execution id.
+// Its inherited EngineRaw() lets ApplyExecutionReport preserve the dynamic
+// type.
+struct StrategyReport : public openpit::model::ExecutionReport {
   std::string venueExecId;
 };
 ```
 
-The embedded `openpit::model::Order` keeps the standard groups (operation,
-margin, position) available through `base`; `Raw()` on it produces the C ABI
-view the engine consumes when the order is submitted.
+The inherited model keeps the standard groups (operation, margin, position,
+financial impact, and fill details) on the same object as the project fields.
+Its `EngineRaw()` override produces the C ABI view consumed by the engine.
 
 ## Step 2 - write the typed policy
 
@@ -99,6 +103,9 @@ receives the concrete client type directly - no cast in the policy body.
 ```cpp
 class StrategyTagPolicy {
  public:
+  explicit StrategyTagPolicy(std::shared_ptr<std::string> appliedVenueExecId)
+      : m_appliedVenueExecId(std::move(appliedVenueExecId)) {}
+
   [[nodiscard]] std::string_view Name() const noexcept {
     return "StrategyTagPolicy";
   }
@@ -117,10 +124,11 @@ class StrategyTagPolicy {
   }
 
   // Main stage: push a reject into the decision; an empty decision accepts.
-  void PerformPreTradeCheck(const StrategyOrder& order, const Context& context,
-                            openpit::tx::Mutations& mutations,
-                            openpit::pretrade::Result& result,
-                            openpit::pretrade::PolicyDecision& decision) const {
+  void PerformPreTradeCheck(
+      const StrategyOrder& order,
+      const openpit::pretrade::Context& context,
+      openpit::tx::Mutations& mutations, openpit::pretrade::Result& result,
+      openpit::pretrade::PolicyDecision& decision) const {
     static_cast<void>(context);
     static_cast<void>(mutations);
     static_cast<void>(result);
@@ -132,16 +140,20 @@ class StrategyTagPolicy {
     }
   }
 
-  // Post-trade: return the account blocks to raise; an empty vector trips none.
-  [[nodiscard]] std::vector<openpit::accounts::AccountBlock> ApplyExecutionReport(
+  // Post-trade: typed metadata arrives next to the normalized standard fields.
+  [[nodiscard]] std::vector<openpit::accounts::AccountBlock>
+  ApplyExecutionReport(
       const openpit::pretrade::PostTradeContext& context,
       const StrategyReport& report,
       openpit::pretrade::PostTradeAdjustments& adjustments) const {
     static_cast<void>(context);
-    static_cast<void>(report);
     static_cast<void>(adjustments);
+    *m_appliedVenueExecId = report.venueExecId;
     return {};
   }
+
+ private:
+  std::shared_ptr<std::string> m_appliedVenueExecId;
 };
 ```
 
@@ -151,21 +163,20 @@ The adapter templates wrap the client policy and expose the callback signatures
 the engine drives. They downcast the polymorphic `openpit::Order` /
 `openpit::ExecutionReport` reference back to the client type. There is
 intentionally no default cast strategy - the policy author chooses one
-explicitly through the convenience aliases.
+explicitly through the convenience aliases. `PolicyAdapter` is the unified
+wrapper for a policy with a main hook: it also forwards any start, dry-run,
+post-trade, and account-adjustment hooks implemented by that same policy
+instance. `StartPolicyAdapter` remains available for start-only policies.
 
 <!-- Test mirror: pit/bindings/cpp/test/wiki/custom_cpp_types_test.cpp -->
 ```cpp
 // SafeSlow: the adapter uses dynamic_cast and produces a deterministic
 // type-mismatch reject (start/main stage) or no account blocks (report stage)
 // when the arriving payload is not the client type. Safe default at the boundary.
-using StrategyMainAdapter =
+using StrategyAdapter =
     openpit::pretrade::PolicyAdapterWithSafeSlowArgType<StrategyTagPolicy,
                                                         StrategyOrder,
                                                         StrategyReport>;
-using StrategyStartAdapter =
-    openpit::pretrade::StartPolicyAdapterWithSafeSlowArgType<StrategyTagPolicy,
-                                                             StrategyOrder,
-                                                             StrategyReport>;
 ```
 
 ### `SafeSlow` versus `UnsafeFast`
@@ -176,7 +187,7 @@ you.
 <!-- markdownlint-disable MD013 -->
 | Mode | Cast | Order mismatch | Report mismatch | Use when |
 | --- | --- | --- | --- | --- |
-| `CastMode::SafeSlow` | `dynamic_cast` | deterministic type-mismatch reject | callback returns `false` | dynamic boundaries; safe default |
+| `CastMode::SafeSlow` | `dynamic_cast` | deterministic type-mismatch reject | empty account-block list; hook not called | dynamic boundaries; safe default |
 | `CastMode::UnsafeFast` | `static_cast` | undefined behavior | undefined behavior | closed systems with compile-time payload pairing |
 <!-- markdownlint-enable MD013 -->
 
@@ -189,7 +200,7 @@ behavior rather than a reject:
 ```cpp
 // UnsafeFast: direct static_cast, no runtime type check. A mismatched payload
 // is undefined behavior, so this is only for closed, statically paired wiring.
-using StrategyMainAdapterFast =
+using StrategyAdapterFast =
     openpit::pretrade::PolicyAdapterWithUnsafeFastArgType<StrategyTagPolicy,
                                                           StrategyOrder,
                                                           StrategyReport>;
@@ -204,23 +215,24 @@ least registration completes.
 
 <!-- Test mirror: pit/bindings/cpp/test/wiki/custom_cpp_types_test.cpp -->
 ```cpp
+const auto appliedVenueExecId = std::make_shared<std::string>();
 openpit::EngineBuilder builder(openpit::SyncPolicy::None);
 
 // The CustomPolicy adopts the adapter (which owns the client policy) and wires
 // the detected hooks into the C ABI custom-policy vtable.
-openpit::pretrade::CustomPolicy<StrategyMainAdapter> mainPolicy(
-    "StrategyTagPolicy", StrategyMainAdapter{StrategyTagPolicy{}});
-builder.Add(mainPolicy);
+openpit::pretrade::CustomPolicy<StrategyAdapter> policy(
+    "StrategyTagPolicy",
+    StrategyAdapter{StrategyTagPolicy{appliedVenueExecId}});
+builder.Add(policy);
 
 const openpit::Engine engine = builder.Build();
 ```
 
-## Step 5 - submit a custom order
+## Step 5 - submit custom models
 
-The engine pre-trade entry points still take an `openpit::model::Order`, built
-from the embedded `base` of the custom payload, so the C ABI view is the
-standard one. The policy callbacks, in contrast, receive the full client type
-recovered by the adapter.
+The engine accepts the derived order and execution report directly. Their
+inherited `EngineRaw()` implementations supply the standard C ABI views, while
+the adapter recovers the original dynamic types for policy callbacks.
 
 <!-- Test mirror: pit/bindings/cpp/test/wiki/custom_cpp_types_test.cpp -->
 ```cpp
@@ -232,15 +244,43 @@ op.side = openpit::model::Side::Buy;
 op.tradeAmount = openpit::model::TradeAmount::OfQuantity(
     openpit::param::Quantity::FromString("1"));
 op.price = openpit::param::Price::FromString("100");
-order.base.operation = std::move(op);
+order.operation = std::move(op);
 order.strategyTag = "alpha";
 
-// The standard model view drives the pipeline; the policy still sees the typed
-// StrategyOrder through the adapter.
-openpit::pretrade::ExecuteResult result = engine.ExecutePreTrade(order.base);
+// Submit the typed order; inherited EngineRaw() supplies the standard view,
+// while the adapter preserves the StrategyOrder dynamic type.
+openpit::pretrade::ExecuteResult result = engine.ExecutePreTrade(order);
 if (result.Passed()) {
   result.reservation->Commit();
 }
+
+StrategyOrder blockedOrder = order;
+blockedOrder.strategyTag = "blocked";
+const openpit::pretrade::StartResult blocked =
+    engine.StartPreTrade(std::move(blockedOrder));
+assert(!blocked.Passed());
+assert(blocked.rejects.front().code ==
+       openpit::pretrade::RejectCode::ComplianceRestriction);
+
+StrategyOrder missingTagOrder = order;
+missingTagOrder.strategyTag.clear();
+const openpit::pretrade::ExecuteResult missingTag =
+    engine.ExecutePreTrade(std::move(missingTagOrder));
+assert(!missingTag.Passed());
+assert(missingTag.rejects.front().code ==
+       openpit::pretrade::RejectCode::MissingRequiredField);
+
+StrategyReport report;
+openpit::model::ExecutionReportOperation reportOp;
+reportOp.instrument = openpit::model::Instrument("AAPL", "USD");
+reportOp.accountId = openpit::param::AccountId::FromUint64(1);
+reportOp.side = openpit::model::Side::Buy;
+report.operation = std::move(reportOp);
+report.venueExecId = "EX-1";
+
+const openpit::PostTradeResult post = engine.ApplyExecutionReport(report);
+assert(post.accountBlocks.empty());
+assert(*appliedVenueExecId == "EX-1");
 ```
 
 ## Lifecycle and Payload Contract
@@ -255,9 +295,15 @@ The custom payload type and the policy object follow the SDK ownership rules:
   them. The payload reference handed to a callback is valid only for that call -
   do not retain it. The same holds for the `Context`, which is non-owning and
   callback-scoped.
-- Callbacks must not throw across the C ABI boundary. `SafeSlow` already turns a
-  payload type mismatch into a value reject instead of an exception; keep any
-  other failure on the value-reject channel as well.
+- `StartPreTrade(order)` copies an lvalue or moves an rvalue into the deferred
+  request, preserving its concrete type until `Request::Execute()`. Type-erased
+  code passes a `std::shared_ptr<const openpit::Order>` explicitly; the request
+  retains that owner, so execution never depends on caller lifetime.
+- Callback exceptions are captured inside the C trampoline and rethrown from
+  the invoking C++ engine method after the native call returns. Use that channel
+  for API failures; use `Reject` / `PolicyDecision` for expected business
+  outcomes. `SafeSlow` already turns an order payload mismatch into a value
+  reject and skips a mismatched report hook.
 
 ## Why a Polymorphic Base Instead of One Record
 

@@ -5,6 +5,7 @@ OpenPit ships public SDKs for:
 
 - Go [module `go.openpit.dev/openpit`](https://go.openpit.dev/openpit)
 - Python [package `openpit`](https://pypi.org/project/openpit/)
+- JavaScript / TypeScript [package `@openpit/engine`](https://www.npmjs.com/package/@openpit/engine)
 - C++ [`OpenPit::openpit` CMake target](https://github.com/openpitkit/pit)
 - Rust [crate `openpit`](https://crates.io/crates/openpit)
 - C [API header and docs](https://github.com/openpitkit/pit/blob/main/docs/c-api/index.md)
@@ -33,6 +34,17 @@ go get go.openpit.dev/openpit
 ```bash
 pip install openpit
 ```
+
+### JavaScript / TypeScript
+
+```bash
+npm install @openpit/engine
+```
+
+Node.js 18 and later load the packaged Node WebAssembly build. Browser and edge
+bundles use the base64-inlined WebAssembly build, so they do not need `fetch`,
+`fs`, or a separately hosted `.wasm` file. Both runtimes initialize
+synchronously on import for the common path.
 
 ### C++
 
@@ -373,6 +385,136 @@ assert not result.account_blocks
 </details>
 
 <details>
+<summary>JavaScript</summary>
+
+<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+```ts
+import { Engine } from "@openpit/engine";
+import { TradeAmount } from "@openpit/engine/param";
+import {
+  type ExecutionReportInit,
+  type OrderInit,
+} from "@openpit/engine/model";
+import {
+  buildOrderSizeLimit,
+  buildOrderValidation,
+  buildPnlBoundsKillswitch,
+  buildRateLimit,
+  OrderSizeAssetBarrier,
+  OrderSizeBrokerBarrier,
+  OrderSizeLimit,
+  PnlBoundsBrokerBarrier,
+  RateLimit,
+  RateLimitBrokerBarrier,
+} from "@openpit/engine/pretrade/policies";
+
+// 1. Build the engine (one time at the platform initialization). The WASM
+// engine is single-threaded and has no user-selectable sync mode. The first
+// builtin() advances the staged builder to the ready builder; the rest register
+// in place.
+const ready = Engine.builder().builtin(buildOrderValidation());
+
+ready.builtin(
+  buildPnlBoundsKillswitch().brokerBarriers([
+    new PnlBoundsBrokerBarrier("USD", "-1000", undefined),
+  ]),
+);
+
+ready.builtin(
+  buildRateLimit().brokerBarrier(
+    new RateLimitBrokerBarrier(new RateLimit(100, 1000)),
+  ),
+);
+
+ready.builtin(
+  buildOrderSizeLimit()
+    .brokerBarrier(
+      new OrderSizeBrokerBarrier(new OrderSizeLimit("500", "100000")),
+    )
+    .assetBarriers([
+      new OrderSizeAssetBarrier(new OrderSizeLimit("500", "100000"), "USD"),
+    ]),
+);
+
+const engine = ready.build();
+
+// 3. Check an order. Scalars accept plain values (the account id as a number,
+// the price as a decimal string); the order is an object literal.
+const order: OrderInit = {
+  operation: {
+    underlyingAsset: "AAPL",
+    settlementAsset: "USD",
+    accountId: 99224416,
+    side: "BUY",
+    tradeAmount: TradeAmount.quantity("100"),
+    price: "185",
+  },
+};
+
+const start = engine.startPreTrade(order);
+if (!start.ok) {
+  const reasons = start.rejects
+    .map((r) => `${r.policy} [${r.code}]: ${r.reason} (${r.details})`)
+    .join(", ");
+  throw new Error(reasons);
+}
+
+// 4. Quick, lightweight checks were performed during the start stage. The
+// system state has not yet changed. Before the heavy-duty checks, other work on
+// the request can be performed by holding the request object.
+
+// 5. Real pre-trade and risk control.
+const request = start.request;
+if (request === undefined) {
+  throw new Error("accepted start result is missing its request");
+}
+const execute = request.execute();
+if (!execute.ok) {
+  const reasons = execute.rejects
+    .map((r) => `${r.policy} [${r.code}]: ${r.reason} (${r.details})`)
+    .join(", ");
+  throw new Error(reasons);
+}
+
+// Optional shortcut for the same two-stage flow:
+// const execute = engine.executePreTrade(order);
+
+// 6. If the request is successfully sent to the venue, commit; roll back
+// otherwise to revert all performed reservations.
+const reservation = execute.reservation;
+if (reservation === undefined) {
+  throw new Error("accepted execute result is missing its reservation");
+}
+try {
+  // sendOrderToVenue(order);
+  reservation.commit();
+} catch (err) {
+  reservation.rollback();
+  throw err;
+}
+
+// 7. The order goes to the venue and returns with an execution report.
+const report: ExecutionReportInit = {
+  operation: {
+    underlyingAsset: "AAPL",
+    settlementAsset: "USD",
+    accountId: 99224416,
+    side: "BUY",
+  },
+  financialImpact: { pnl: "-50", fee: "3.4" },
+};
+
+const result = engine.applyExecutionReport(report);
+
+// 8. A non-empty accountBlocks means a kill switch has fired for the account.
+if (result.accountBlocks.length > 0) {
+  console.log("halt new orders until the blocked state is cleared");
+}
+```
+
+</details>
+
+<details>
 <summary>C++</summary>
 
 <!-- Test mirror: pit/bindings/cpp/test/wiki/getting_started_test.cpp -->
@@ -683,6 +825,48 @@ else:
 </details>
 
 <details>
+<summary>JavaScript</summary>
+
+<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+```ts
+import { Engine } from "@openpit/engine";
+import { TradeAmount } from "@openpit/engine/param";
+import { type OrderInit } from "@openpit/engine/model";
+import { buildOrderValidation } from "@openpit/engine/pretrade/policies";
+
+const engine = Engine.builder().builtin(buildOrderValidation()).build();
+const order: OrderInit = {
+  operation: {
+    underlyingAsset: "AAPL",
+    settlementAsset: "USD",
+    accountId: 99224416,
+    side: "BUY",
+    tradeAmount: TradeAmount.quantity("100"),
+    price: "185",
+  },
+};
+
+// The shortcut runs start stage and main stage as one convenience call.
+const execute = engine.executePreTrade(order);
+if (execute.ok) {
+  // Finalization is still explicit even when the two stages are composed.
+  const reservation = execute.reservation;
+  if (reservation === undefined) {
+    throw new Error("accepted execute result is missing its reservation");
+  }
+  reservation.commit();
+} else {
+  for (const reject of execute.rejects) {
+    console.log(
+      `rejected by ${reject.policy} [${reject.code}]: ${reject.reason}: ${reject.details}`,
+    );
+  }
+}
+```
+
+</details>
+
+<details>
 <summary>C++</summary>
 
 <!-- Test mirror: pit/bindings/cpp/test/wiki/getting_started_test.cpp -->
@@ -804,6 +988,57 @@ execute_result.reservation.commit()
 </details>
 
 <details>
+<summary>JavaScript</summary>
+
+<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+```ts
+import { Engine } from "@openpit/engine";
+import { TradeAmount } from "@openpit/engine/param";
+import { type OrderInit } from "@openpit/engine/model";
+import { buildOrderValidation } from "@openpit/engine/pretrade/policies";
+
+const engine = Engine.builder().builtin(buildOrderValidation()).build();
+const order: OrderInit = {
+  operation: {
+    underlyingAsset: "AAPL",
+    settlementAsset: "USD",
+    accountId: 99224416,
+    side: "BUY",
+    tradeAmount: TradeAmount.quantity("100"),
+    price: "185",
+  },
+};
+
+const start = engine.startPreTrade(order);
+if (!start.ok) {
+  const reasons = start.rejects
+    .map((r) => `${r.policy} [${r.code}]: ${r.reason}: ${r.details}`)
+    .join(", ");
+  throw new Error(reasons);
+}
+
+const request = start.request;
+if (request === undefined) {
+  throw new Error("accepted start result is missing its request");
+}
+const execute = request.execute();
+if (!execute.ok) {
+  const reasons = execute.rejects
+    .map((r) => `${r.policy} [${r.code}]: ${r.reason}: ${r.details}`)
+    .join(", ");
+  throw new Error(reasons);
+}
+
+const reservation = execute.reservation;
+if (reservation === undefined) {
+  throw new Error("accepted execute result is missing its reservation");
+}
+reservation.commit();
+```
+
+</details>
+
+<details>
 <summary>C++</summary>
 
 <!-- Test mirror: pit/bindings/cpp/test/wiki/getting_started_test.cpp -->
@@ -902,6 +1137,35 @@ if len(result.AccountBlocks) > 0 {
 result = engine.apply_execution_report(report=report)
 if result.account_blocks:
     print("halt new orders until the blocked state is cleared")
+```
+
+</details>
+
+<details>
+<summary>JavaScript</summary>
+
+<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+```ts
+import { Engine } from "@openpit/engine";
+import { type ExecutionReportInit } from "@openpit/engine/model";
+import { buildOrderValidation } from "@openpit/engine/pretrade/policies";
+
+const engine = Engine.builder().builtin(buildOrderValidation()).build();
+const report: ExecutionReportInit = {
+  operation: {
+    underlyingAsset: "AAPL",
+    settlementAsset: "USD",
+    accountId: 99224416,
+    side: "BUY",
+  },
+  financialImpact: { pnl: "-50", fee: "3.4" },
+};
+
+// Execution reports feed realized outcomes back into cumulative policy state.
+const result = engine.applyExecutionReport(report);
+if (result.accountBlocks.length > 0) {
+  console.log("halt new orders until the blocked state is cleared");
+}
 ```
 
 </details>

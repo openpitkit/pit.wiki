@@ -334,6 +334,54 @@ result.reservation.commit()
 
 </details>
 
+<details><summary>JavaScript</summary>
+
+<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+```ts
+import { Engine } from "@openpit/engine";
+import { type AccountAdjustmentInit, type OrderInit } from "@openpit/engine/model";
+import { AdjustmentAmount, TradeAmount } from "@openpit/engine/param";
+import { buildSpotFunds } from "@openpit/engine/pretrade/policies";
+
+// Limit-only spot funds: register first in the policy list.
+const engine = Engine.builder().builtin(buildSpotFunds()).build();
+
+const accountId = 99224416;
+
+// Seed 10000 USD of available funds through the account-adjustment pipeline.
+const seed: AccountAdjustmentInit = {
+  operation: { asset: "USD" },
+  amount: { balance: AdjustmentAmount.absolute("10000") },
+};
+const seedResult = engine.applyAccountAdjustment(accountId, [seed]);
+if (!seedResult.ok) {
+  throw new Error("unexpected rejects");
+}
+
+// Buy 10 AAPL @ 200 holds 2000 USD; available drops to 8000.
+const order: OrderInit = {
+  operation: {
+    underlyingAsset: "AAPL",
+    settlementAsset: "USD",
+    accountId,
+    side: "BUY",
+    tradeAmount: TradeAmount.quantity("10"),
+    price: "200",
+  },
+};
+const result = engine.executePreTrade(order);
+if (!result.ok) {
+  throw new Error("unexpected post-trade rejects");
+}
+const reservation = result.reservation;
+if (reservation === undefined) {
+  throw new Error("accepted execute result is missing its reservation");
+}
+reservation.commit();
+```
+
+</details>
+
 <details><summary>C++</summary>
 
 <!-- Test mirror: pit/bindings/cpp/test/wiki/spot_funds_test.cpp -->
@@ -614,6 +662,64 @@ result.reservation.commit()
 
 </details>
 
+<details><summary>JavaScript</summary>
+
+<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+```ts
+import { Engine } from "@openpit/engine";
+import { Quote, QuoteTtl } from "@openpit/engine/marketdata";
+import { type AccountAdjustmentInit, type OrderInit } from "@openpit/engine/model";
+import {
+  AdjustmentAmount,
+  Instrument,
+  TradeAmount,
+} from "@openpit/engine/param";
+import { buildSpotFunds } from "@openpit/engine/pretrade/policies";
+
+const builder = Engine.builder();
+
+// A shared market-data service feeds the policy's market-order pricing.
+const marketData = builder.marketData(QuoteTtl.infinite()).build();
+const aapl = new Instrument("AAPL", "USD");
+const aaplId = marketData.register(aapl);
+marketData.push(aaplId, new Quote({ mark: "200" }));
+
+// Spot funds with market orders enabled at 1500 bps worst-case slippage,
+// priced from the quote mark.
+const engine = builder
+  .builtin(buildSpotFunds().marketData(marketData, 1500, "Mark", undefined))
+  .build();
+
+const accountId = 99224416;
+const seed: AccountAdjustmentInit = {
+  operation: { asset: "USD" },
+  amount: { balance: AdjustmentAmount.absolute("10000") },
+};
+engine.applyAccountAdjustment(accountId, [seed]);
+
+// Market buy (no price): priced at mark 200 + 15% = 230 per unit worst case.
+const order: OrderInit = {
+  operation: {
+    underlyingAsset: "AAPL",
+    settlementAsset: "USD",
+    accountId,
+    side: "BUY",
+    tradeAmount: TradeAmount.quantity("5"),
+  },
+};
+const result = engine.executePreTrade(order);
+if (!result.ok) {
+  throw new Error("unexpected post-trade rejects");
+}
+const reservation = result.reservation;
+if (reservation === undefined) {
+  throw new Error("accepted execute result is missing its reservation");
+}
+reservation.commit();
+```
+
+</details>
+
 <details><summary>C++</summary>
 
 <!-- Test mirror: pit/bindings/cpp/test/wiki/spot_funds_test.cpp -->
@@ -823,6 +929,11 @@ cascade, most specific wins:
 | Account | The specific account and account currency | Global and group |
 <!-- markdownlint-enable MD013 MD060 -->
 
+P&L control is optional: an ordinary Spot Funds policy starts with zero P&L
+barriers and does not evaluate realized P&L. The dedicated P&L builder enables
+the axis at construction and requires at least one barrier. A registered
+ordinary `SpotFundsPolicy` can instead receive its first barrier at runtime.
+
 Only account barriers accept an `initial pnl` seed, consumed once at
 construction to resume from a previously accumulated value. Global and
 account-group barriers carry no seed.
@@ -910,6 +1021,40 @@ engine = (
 
 </details>
 
+<details><summary>JavaScript</summary>
+
+<!-- Test mirror: pit/bindings/js/tests/configure.test.ts -->
+```ts
+import { Engine } from "@openpit/engine";
+import {
+  buildSpotFundsPnlBoundsKillswitch,
+  SpotFundsPnlBoundsAccountBarrier,
+  SpotFundsPnlBoundsBarrier,
+} from "@openpit/engine/pretrade/policies";
+
+const accountId = 99_224_416n;
+
+// The PnL kill switch is a distinct spot-funds builder entry point; it
+// produces the same SpotFundsPolicy, registered under the same name.
+const engine = Engine.builder()
+  .builtin(
+    buildSpotFundsPnlBoundsKillswitch()
+      .globalBarriers([new SpotFundsPnlBoundsBarrier("USD", "-1000", undefined)])
+      .accountBarriers([
+        new SpotFundsPnlBoundsAccountBarrier(
+          accountId,
+          "USD",
+          "0",
+          "-250",
+          undefined,
+        ),
+      ]),
+  )
+  .build();
+```
+
+</details>
+
 <details><summary>C++</summary>
 
 <!-- Test mirror: pit/bindings/cpp/test/wiki/spot_funds_test.cpp -->
@@ -964,12 +1109,11 @@ let usd = Asset::new("USD")?;
 
 // The bounds cascade lives in SpotFundsSettings. A global loss barrier of
 // -1000 USD, plus a tighter per-account barrier that seeds 0 accumulated PnL.
-let mut settings = SpotFundsSettings::new(0, SpotFundsPricingSource::Mark, [])?;
-settings.set_pnl_global_barriers([SpotFundsPnlBoundsBarrier {
+let global_barrier = SpotFundsPnlBoundsBarrier {
     account_currency: usd.clone(),
     lower_bound: Some(Pnl::from_str("-1000")?),
     upper_bound: None,
-}])?;
+};
 let account_barrier = SpotFundsPnlBoundsAccountBarrier {
     barrier: SpotFundsPnlBoundsBarrier {
         account_currency: usd,
@@ -979,7 +1123,11 @@ let account_barrier = SpotFundsPnlBoundsAccountBarrier {
     account_id: account,
     initial_pnl: Pnl::from_str("0")?,
 };
-let settings = settings.with_initial_pnl_account_barriers([account_barrier])?;
+let settings = SpotFundsSettings::new(0, SpotFundsPricingSource::Mark, [])?.with_pnl_barriers(
+    [global_barrier],
+    [],
+    [account_barrier],
+)?;
 
 let builder = Engine::builder::<OrderOperation, SpotReport, SpotAdjustment>().full_sync();
 let policy = SpotFundsPolicy::<FullSync, FullSync>::new(
@@ -1033,7 +1181,11 @@ its PnL contribution; the debit against the fee-asset balance never needs FX.
 ### Runtime Reconfiguration
 
 Barriers are runtime-tunable through the [Configurator](Dynamic-Policy-Reconfiguration).
-Replacing barriers retunes bounds only - it **never resets the accumulator**.
+An omitted axis is unchanged; a supplied iterable replaces that axis wholesale,
+and a supplied empty iterable clears it. Clearing every axis returns Spot Funds
+to zero P&L barriers (P&L control off); supplying a barrier to an ordinary
+Spot Funds policy enables P&L control from zero. Replacing barriers retunes
+bounds only - it **never resets the accumulator**.
 The live accumulated PnL is re-evaluated against the new bounds on the next
 fill; if the current value is already outside a tightened bound, the next fill
 that leaves the accumulated value outside the bound trips the switch.
@@ -1107,6 +1259,51 @@ engine.configure().set_spot_funds_account_pnl(
     account_currency=openpit.param.Asset("USD"),
     pnl=openpit.param.Pnl(-120),
 )
+```
+
+</details>
+
+<details><summary>JavaScript</summary>
+
+<!-- Test mirror: pit/bindings/js/tests/configure.test.ts -->
+```ts
+import { Engine } from "@openpit/engine";
+import {
+  buildSpotFundsPnlBoundsKillswitch,
+  SpotFundsPnlBoundsAccountBarrierUpdate,
+  SpotFundsPnlBoundsBarrier,
+  SpotFundsPnlBoundsKillswitchBuilder,
+} from "@openpit/engine/pretrade/policies";
+
+const accountId = 99_224_416n;
+const engine = Engine.builder()
+  .builtin(
+    buildSpotFundsPnlBoundsKillswitch().globalBarriers([
+      new SpotFundsPnlBoundsBarrier("USD", "-1000", undefined),
+    ]),
+  )
+  .build();
+
+// Retune the account-currency PnL barriers; live accumulated PnL is untouched.
+engine.configure().spotFundsPnlBoundsKillswitch(
+  SpotFundsPnlBoundsKillswitchBuilder.NAME,
+  {
+    globalBarriers: [new SpotFundsPnlBoundsBarrier("USD", "-500", undefined)],
+    accountBarriers: [
+      new SpotFundsPnlBoundsAccountBarrierUpdate(accountId, "USD", "-250", "250"),
+    ],
+  },
+);
+
+// Force-set the live accumulated PnL for one (account, account currency).
+engine.configure().setSpotFundsAccountPnl(
+  SpotFundsPnlBoundsKillswitchBuilder.NAME,
+  {
+    account: accountId,
+    accountCurrency: "USD",
+    pnl: "-120",
+  },
+);
 ```
 
 </details>

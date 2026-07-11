@@ -163,6 +163,48 @@ else:
 </details>
 
 <details>
+<summary>JavaScript</summary>
+
+<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+```ts
+import { Engine } from "@openpit/engine";
+import { TradeAmount } from "@openpit/engine/param";
+import { type OrderInit } from "@openpit/engine/model";
+import { buildOrderValidation } from "@openpit/engine/pretrade/policies";
+
+const engine = Engine.builder().builtin(buildOrderValidation()).build();
+const order: OrderInit = {
+  operation: {
+    underlyingAsset: "AAPL",
+    settlementAsset: "USD",
+    accountId: 99224416,
+    side: "BUY",
+    tradeAmount: TradeAmount.quantity("100"),
+    price: "185",
+  },
+};
+
+// Start stage returns either rejects or a deferred request handle.
+const start = engine.startPreTrade(order);
+if (!start.ok) {
+  for (const reject of start.rejects) {
+    console.log(
+      `rejected by ${reject.policy} [${reject.code}]: ${reject.reason}: ${reject.details}`,
+    );
+  }
+} else {
+  // Keep the request object if later code wants to enter the main stage.
+  const request = start.request;
+  if (request === undefined) {
+    throw new Error("accepted start result is missing its request");
+  }
+  void request;
+}
+```
+
+</details>
+
+<details>
 <summary>C++</summary>
 
 <!-- Test mirror: pit/bindings/cpp/test/wiki/pre_trade_pipeline_test.cpp -->
@@ -273,6 +315,55 @@ else:
 </details>
 
 <details>
+<summary>JavaScript</summary>
+
+<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+```ts
+import { Engine } from "@openpit/engine";
+import { TradeAmount } from "@openpit/engine/param";
+import { type OrderInit } from "@openpit/engine/model";
+import { buildOrderValidation } from "@openpit/engine/pretrade/policies";
+
+const engine = Engine.builder().builtin(buildOrderValidation()).build();
+const order: OrderInit = {
+  operation: {
+    underlyingAsset: "AAPL",
+    settlementAsset: "USD",
+    accountId: 99224416,
+    side: "BUY",
+    tradeAmount: TradeAmount.quantity("100"),
+    price: "185",
+  },
+};
+const start = engine.startPreTrade(order);
+const request = start.request;
+if (request === undefined) {
+  throw new Error("start stage must accept the order");
+}
+
+// Main stage consumes the deferred request and returns a reservation or
+// rejects.
+const execute = request.execute();
+
+if (execute.ok) {
+  // Commit only after the caller knows the reservation should become durable.
+  const reservation = execute.reservation;
+  if (reservation === undefined) {
+    throw new Error("accepted execute result is missing its reservation");
+  }
+  reservation.commit();
+} else {
+  for (const reject of execute.rejects) {
+    console.log(
+      `rejected by ${reject.policy} [${reject.code}]: ${reject.reason}: ${reject.details}`,
+    );
+  }
+}
+```
+
+</details>
+
+<details>
 <summary>C++</summary>
 
 <!-- Test mirror: pit/bindings/cpp/test/wiki/pre_trade_pipeline_test.cpp -->
@@ -377,6 +468,48 @@ else:
 </details>
 
 <details>
+<summary>JavaScript</summary>
+
+<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+```ts
+import { Engine } from "@openpit/engine";
+import { TradeAmount } from "@openpit/engine/param";
+import { type OrderInit } from "@openpit/engine/model";
+import { buildOrderValidation } from "@openpit/engine/pretrade/policies";
+
+const engine = Engine.builder().builtin(buildOrderValidation()).build();
+const order: OrderInit = {
+  operation: {
+    underlyingAsset: "AAPL",
+    settlementAsset: "USD",
+    accountId: 99224416,
+    side: "BUY",
+    tradeAmount: TradeAmount.quantity("100"),
+    price: "185",
+  },
+};
+
+// The shortcut runs start stage and main stage as one convenience call.
+const execute = engine.executePreTrade(order);
+if (execute.ok) {
+  // Finalization is still explicit even when the two stages are composed.
+  const reservation = execute.reservation;
+  if (reservation === undefined) {
+    throw new Error("accepted execute result is missing its reservation");
+  }
+  reservation.commit();
+} else {
+  for (const reject of execute.rejects) {
+    console.log(
+      `rejected by ${reject.policy} [${reject.code}]: ${reject.reason}: ${reject.details}`,
+    );
+  }
+}
+```
+
+</details>
+
+<details>
 <summary>C++</summary>
 
 <!-- Test mirror: pit/bindings/cpp/test/wiki/pre_trade_pipeline_test.cpp -->
@@ -452,6 +585,35 @@ if len(result.AccountBlocks) > 0 {
 result = engine.apply_execution_report(report=report)
 if result.account_blocks:
     print("halt new orders until the blocked state is cleared")
+```
+
+</details>
+
+<details>
+<summary>JavaScript</summary>
+
+<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+```ts
+import { Engine } from "@openpit/engine";
+import { type ExecutionReportInit } from "@openpit/engine/model";
+import { buildOrderValidation } from "@openpit/engine/pretrade/policies";
+
+const engine = Engine.builder().builtin(buildOrderValidation()).build();
+const report: ExecutionReportInit = {
+  operation: {
+    underlyingAsset: "AAPL",
+    settlementAsset: "USD",
+    accountId: 99224416,
+    side: "BUY",
+  },
+  financialImpact: { pnl: "-50", fee: "3.4" },
+};
+
+// Execution reports feed realized outcomes back into cumulative policy state.
+const result = engine.applyExecutionReport(report);
+if (result.accountBlocks.length > 0) {
+  console.log("halt new orders until the blocked state is cleared");
+}
 ```
 
 </details>

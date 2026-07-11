@@ -200,6 +200,39 @@ assert usd.absolute == openpit.param.PositionSize(15000)
 
 </details>
 
+<details><summary>JavaScript</summary>
+
+<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+```ts
+import { Engine } from "@openpit/engine";
+import { type AccountAdjustmentInit } from "@openpit/engine/model";
+import { AdjustmentAmount } from "@openpit/engine/param";
+import { buildSpotFunds } from "@openpit/engine/pretrade/policies";
+
+const engine = Engine.builder().builtin(buildSpotFunds()).build();
+const accountId = 99224416;
+
+// An absolute adjustment sets the available USD to a target level. The amount
+// crosses the boundary as a decimal string.
+const seed = (amount: string): AccountAdjustmentInit => ({
+  operation: { asset: "USD" },
+  amount: { balance: AdjustmentAmount.absolute(amount) },
+});
+
+// First seed: available USD goes from 0 to 10000.
+const first = engine.applyAccountAdjustment(accountId, [seed("10000")]);
+let usd = first.outcomes[0]!.entry.balance!;
+console.log(usd.delta.toString(), usd.absolute.toString()); // => "10000" "10000"
+
+// Second seed: available USD goes from 10000 to 15000.
+const second = engine.applyAccountAdjustment(accountId, [seed("15000")]);
+usd = second.outcomes[0]!.entry.balance!;
+// delta is the change to add to your own ledger; absolute is just a snapshot.
+console.log(usd.delta.toString(), usd.absolute.toString()); // => "5000" "15000"
+```
+
+</details>
+
 <details><summary>C++</summary>
 
 <!-- Test mirror: pit/bindings/cpp/test/wiki/balance_reconciliation_test.cpp -->

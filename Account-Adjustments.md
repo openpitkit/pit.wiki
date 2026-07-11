@@ -177,6 +177,47 @@ assert result.ok
 </details>
 
 <details>
+<summary>JavaScript</summary>
+
+<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+```ts
+import { Engine } from "@openpit/engine";
+import { type AccountAdjustmentInit } from "@openpit/engine/model";
+import { AdjustmentAmount } from "@openpit/engine/param";
+import { buildOrderValidation } from "@openpit/engine/pretrade/policies";
+
+// Build one batch that mixes balance and position adjustments. Each adjustment
+// is a plain object literal; position sizes cross the boundary as decimal
+// strings.
+const accountId = 99224416;
+
+const adjustments: AccountAdjustmentInit[] = [
+  {
+    operation: { asset: "USD" },
+    amount: { balance: AdjustmentAmount.absolute("10000") },
+  },
+  {
+    operation: {
+      underlyingAsset: "SPX",
+      settlementAsset: "USD",
+      collateralAsset: "USD",
+      averageEntryPrice: "95000",
+      mode: "hedged",
+    },
+    amount: { balance: AdjustmentAmount.absolute("-3") },
+  },
+];
+
+// The engine validates the whole batch atomically.
+const engine = Engine.builder()
+  .builtin(buildOrderValidation())
+  .build();
+const result = engine.applyAccountAdjustment(accountId, adjustments);
+```
+
+</details>
+
+<details>
 <summary>C++</summary>
 
 <!-- Test mirror: pit/bindings/cpp/test/wiki/account_adjustments_test.cpp -->
@@ -486,80 +527,283 @@ class CumulativeLimitPolicy(openpit.pretrade.Policy):
 </details>
 
 <details>
+<summary>JavaScript</summary>
+
+<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+```ts
+import { Engine } from "@openpit/engine";
+import { type AccountAdjustmentContext } from "@openpit/engine/accountadjustment";
+import { type AccountAdjustment } from "@openpit/engine/model";
+import {
+  AccountId,
+  AdjustmentAmount,
+  PositionSize,
+} from "@openpit/engine/param";
+import {
+  type Policy,
+  type PolicyAccountAdjustmentResult,
+  type PolicyPreTradeResult,
+  type PolicyReject,
+} from "@openpit/engine/pretrade";
+
+// Tracks cumulative totals per asset, rejects the batch on a limit breach.
+class CumulativeLimitPolicy implements Policy {
+  readonly name = "CumulativeLimitPolicy";
+  private readonly totals = new Map<string, PositionSize>();
+
+  constructor(private readonly maxCumulative: PositionSize) {}
+
+  // The pre-trade hooks are required by the Policy interface; this policy only
+  // acts on the account-adjustment path, so they accept with no contribution.
+  checkPreTradeStart(): Iterable<PolicyReject> {
+    return [];
+  }
+
+  performPreTradeCheck(): PolicyPreTradeResult {
+    return {};
+  }
+
+  applyAccountAdjustment(
+    _ctx: AccountAdjustmentContext,
+    _accountId: AccountId,
+    adjustment: AccountAdjustment,
+  ): PolicyAccountAdjustmentResult {
+    // Use the asset as the aggregation key for the cumulative limit.
+    const operation = adjustment.operation;
+    const assetId =
+      operation !== undefined && "asset" in operation
+        ? (operation.asset ?? "")
+        : "";
+
+    const previous = this.totals.get(assetId);
+    const current = previous ?? PositionSize.fromInt(0n);
+    const balance = adjustment.amount?.balance;
+    if (balance === undefined) {
+      return [];
+    }
+
+    const absolute = balance.asAbsolute;
+    let newTotal: PositionSize;
+    if (absolute !== undefined) {
+      newTotal = absolute;
+    } else {
+      const delta = balance.asDelta;
+      if (delta === undefined) {
+        return [];
+      }
+      newTotal = current.add(delta);
+    }
+
+    // Reject if the limit is breached.
+    if (newTotal.compare(this.maxCumulative) > 0) {
+      return [
+        {
+          code: "RiskLimitExceeded",
+          reason: "cumulative limit exceeded",
+          details: `${assetId}: ${newTotal.toString()} > ${this.maxCumulative.toString()}`,
+          scope: "account",
+        },
+      ];
+    }
+
+    // Apply immediately so later adjustments in the same batch see the updated
+    // total.
+    this.totals.set(assetId, newTotal);
+
+    // Rollback by absolute value - safe in the account-adjustment pipeline
+    // because no external system sees intermediate batch state. Commit is empty:
+    // the state was applied eagerly.
+    return [
+      {
+        commit: () => {},
+        rollback: () => {
+          if (previous === undefined) {
+            this.totals.delete(assetId);
+          } else {
+            this.totals.set(assetId, previous);
+          }
+        },
+      },
+    ];
+  }
+}
+
+// Seed an absolute value, then reject a batch after its first delta was
+// applied. A final delta reaches the limit exactly only if the failed batch
+// rolled its first mutation back.
+const engine = Engine.builder()
+  .preTrade(new CumulativeLimitPolicy(PositionSize.fromString("100")))
+  .build();
+const accountId = 99224416;
+const adjustment = (
+  amount: ReturnType<typeof AdjustmentAmount.absolute>,
+) => ({
+  operation: { asset: "USD" },
+  amount: { balance: amount },
+});
+
+const seed = engine.applyAccountAdjustment(accountId, [
+  adjustment(AdjustmentAmount.absolute("40")),
+]);
+
+const rejected = engine.applyAccountAdjustment(accountId, [
+  adjustment(AdjustmentAmount.delta("30")),
+  adjustment(AdjustmentAmount.delta("40")),
+]);
+
+const afterRollback = engine.applyAccountAdjustment(accountId, [
+  adjustment(AdjustmentAmount.delta("60")),
+]);
+
+if (!seed.ok) {
+  throw new Error("the absolute seed must be accepted");
+}
+if (
+  rejected.ok ||
+  rejected.failedIndex !== 1 ||
+  rejected.rejects[0]?.code !== "RiskLimitExceeded"
+) {
+  throw new Error("the second delta must breach the cumulative limit");
+}
+if (!afterRollback.ok) {
+  throw new Error("the failed batch must roll the first delta back");
+}
+```
+
+</details>
+
+<details>
 <summary>C++</summary>
 
-The C++ binding has no custom account-adjustment policy hook: a host policy
-cannot register per-element rollback inside the engine's account-adjustment
-batch. In C++, enforce a cumulative balance limit by keeping running totals in
-your own ledger, screening the prospective totals *before* calling the engine,
-and relying on the engine's atomic batch semantics for rollback. If the limit
-would be breached, the batch is never submitted and engine state is untouched;
-if a submitted batch is rejected, the engine restores every element of the
-batch as one unit (see [Rollback Safety](#rollback-safety)).
+The C++ account-adjustment callback receives the current adjustment, a mutation
+collector, and an account-outcome collector. Apply policy-local state eagerly so
+later elements in the same batch see it, then register commit and rollback
+callbacks with `tx::Mutations::Push`. If any policy rejects an element, OpenPit
+runs the preceding rollbacks in reverse order and rejects the whole batch.
 
 <!-- Test mirror: pit/bindings/cpp/test/wiki/account_adjustments_test.cpp -->
 ```cpp
-#include <cassert>
+struct CumulativeLimitState {
+  std::map<std::string, openpit::param::PositionSize> totals;
+  std::size_t commits = 0;
+  std::size_t rollbacks = 0;
+};
 
-namespace aa = openpit::accountadjustment;
-namespace param = openpit::param;
-namespace policies = openpit::pretrade::policies;
-
-// Caller-side cumulative limit: the maximum absolute balance any single asset
-// may reach across the adjustments seen so far. Money value types are opaque
-// and carry no arithmetic, so the running totals live in a host-side ledger
-// keyed by asset; the engine still receives exact `param` absolute values.
+// Tracks the last accepted absolute balance per asset. Each accepted element
+// mutates eagerly so the next element in the same batch sees it, then registers
+// commit/rollback callbacks with the engine transaction.
 class CumulativeLimitPolicy {
  public:
-  explicit CumulativeLimitPolicy(std::int64_t maxCumulative)
-      : m_maxCumulative(maxCumulative) {}
+  CumulativeLimitPolicy(
+      openpit::param::PositionSize maxCumulative,
+      std::shared_ptr<CumulativeLimitState> state)
+      : m_maxCumulative(maxCumulative), m_state(std::move(state)) {}
 
-  // Returns true when `asset` may be set to `absoluteUnits`; records the new
-  // total only when it stays within the limit, so a rejected screen leaves the
-  // ledger untouched (rollback by absolute value is safe here).
-  [[nodiscard]] bool Admit(const std::string& asset, std::int64_t absoluteUnits) {
-    if (absoluteUnits > m_maxCumulative) {
-      return false;
+  [[nodiscard]] std::string_view Name() const noexcept {
+    return "CumulativeLimitPolicy";
+  }
+
+  [[nodiscard]] openpit::pretrade::PolicyDecision ApplyAccountAdjustment(
+      const openpit::accountadjustment::Context& context,
+      openpit::param::AccountId accountId,
+      const openpit::accountadjustment::AccountAdjustment& adjustment,
+      openpit::tx::Mutations& mutations,
+      openpit::pretrade::AccountOutcomes& outcomes) const {
+    static_cast<void>(context);
+    static_cast<void>(accountId);
+    static_cast<void>(outcomes);
+
+    const auto* balance =
+        adjustment.operation ? adjustment.operation->AsBalance() : nullptr;
+    if (balance == nullptr || !balance->asset || !adjustment.amount ||
+        !adjustment.amount->balance ||
+        !adjustment.amount->balance->IsAbsolute()) {
+      return {};
     }
-    m_totals[asset] = absoluteUnits;
-    return true;
+
+    const std::string asset = *balance->asset;
+    const openpit::param::PositionSize next =
+        adjustment.amount->balance->Value();
+    if (next > m_maxCumulative) {
+      openpit::pretrade::PolicyDecision decision;
+      decision.Push(openpit::pretrade::Reject(
+          std::string(Name()), openpit::pretrade::RejectScope::Account,
+          openpit::pretrade::RejectCode::RiskLimitExceeded,
+          "cumulative limit exceeded",
+          asset + " absolute balance exceeds the configured limit"));
+      return decision;
+    }
+
+    std::optional<openpit::param::PositionSize> previous;
+    if (const auto it = m_state->totals.find(asset);
+        it != m_state->totals.end()) {
+      previous = it->second;
+    }
+    m_state->totals.insert_or_assign(asset, next);
+
+    const auto state = m_state;
+    mutations.Push(
+        [state] { ++state->commits; },
+        [state, asset, previous] {
+          ++state->rollbacks;
+          if (previous) {
+            state->totals.insert_or_assign(asset, *previous);
+          } else {
+            state->totals.erase(asset);
+          }
+        });
+    return {};
   }
 
  private:
-  std::int64_t m_maxCumulative;
-  std::map<std::string, std::int64_t> m_totals;
+  openpit::param::PositionSize m_maxCumulative;
+  std::shared_ptr<CumulativeLimitState> m_state;
 };
 
-// Build one batch that tops a USD cash balance up to an absolute value.
-const param::AccountId accountId = param::AccountId::FromUint64(99224416);
+[[nodiscard]] openpit::accountadjustment::AccountAdjustment AbsoluteBalance(
+    std::string asset, std::string_view value) {
+  openpit::accountadjustment::BalanceOperation balance;
+  balance.asset = std::move(asset);
 
-CumulativeLimitPolicy limit(/*maxCumulative=*/1'000'000);
+  openpit::accountadjustment::Amount amount;
+  amount.balance = openpit::param::AdjustmentAmount::OfAbsolute(
+      openpit::param::PositionSize::FromString(value));
 
-aa::AccountAdjustment cashAdj;
-{
-  aa::BalanceOperation balance;
-  balance.asset = param::Asset("USD");
-  cashAdj.operation = aa::Operation::OfBalance(std::move(balance));
-  aa::Amount amount;
-  amount.balance =
-      param::AdjustmentAmount::OfAbsolute(param::PositionSize::FromString("10000"));
-  cashAdj.amount = std::move(amount);
+  openpit::accountadjustment::AccountAdjustment adjustment;
+  adjustment.operation =
+      openpit::accountadjustment::Operation::OfBalance(std::move(balance));
+  adjustment.amount = std::move(amount);
+  return adjustment;
 }
 
-// Screen the prospective total before touching the engine.
-assert(limit.Admit("USD", 10000));
-
-const std::vector<aa::AccountAdjustment> adjustments{std::move(cashAdj)};
-
+const auto state = std::make_shared<CumulativeLimitState>();
 openpit::EngineBuilder builder(openpit::SyncPolicy::None);
-builder.Add(policies::OrderValidationPolicy{});
+openpit::pretrade::CustomPolicy<CumulativeLimitPolicy> policy(
+    "CumulativeLimitPolicy",
+    CumulativeLimitPolicy(openpit::param::PositionSize::FromString("1000000"),
+                          state));
+builder.Add(policy);
 const openpit::Engine engine = builder.Build();
 
-// The atomic batch is the rollback: on reject no engine state changes; on
-// accept the result passes.
-const openpit::AdjustmentResult result =
-    engine.ApplyAccountAdjustment(accountId, adjustments);
-assert(result.Passed());
+const openpit::param::AccountId accountId =
+    openpit::param::AccountId::FromUint64(99224416);
+
+const openpit::AdjustmentResult accepted = engine.ApplyAccountAdjustment(
+    accountId, std::vector<openpit::accountadjustment::AccountAdjustment>{
+                   AbsoluteBalance("USD", "100")});
+assert(accepted.Passed());
+assert(state->totals.at("USD").ToString() == "100");
+assert(state->commits == 1);
+
+const openpit::AdjustmentResult rejected = engine.ApplyAccountAdjustment(
+    accountId, std::vector<openpit::accountadjustment::AccountAdjustment>{
+                   AbsoluteBalance("USD", "200"),
+                   AbsoluteBalance("USD", "2000000")});
+assert(!rejected.Passed());
+assert(rejected.batchError->FailedAdjustmentIndex() == 1);
+assert(state->totals.at("USD").ToString() == "100");
+assert(state->commits == 1);
+assert(state->rollbacks == 1);
 ```
 
 </details>

@@ -264,6 +264,73 @@ assert not post.account_blocks
 
 </details>
 
+<details><summary>JavaScript</summary>
+
+<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+```ts
+import { Engine } from "@openpit/engine";
+import { AdjustmentAmount, TradeAmount } from "@openpit/engine/param";
+import { Lock } from "@openpit/engine/pretrade";
+import { buildSpotFunds } from "@openpit/engine/pretrade/policies";
+
+const engine = Engine.builder().builtin(buildSpotFunds()).build();
+const accountId = 99224416;
+
+// Seed 10000 USD so the buy can be reserved.
+engine.applyAccountAdjustment(accountId, [
+  {
+    operation: { asset: "USD" },
+    amount: { balance: AdjustmentAmount.absolute("10000") },
+  },
+]);
+
+// Buy 10 AAPL @ 200 holds 2000 USD and records the lock price (200).
+const result = engine.executePreTrade({
+  operation: {
+    underlyingAsset: "AAPL",
+    settlementAsset: "USD",
+    accountId,
+    side: "BUY",
+    tradeAmount: TradeAmount.quantity("10"),
+    price: "200",
+  },
+});
+
+// Persist the lock with its built-in JSON serialization before committing.
+if (!result.ok) {
+  throw new Error("unexpected rejects");
+}
+const reservation = result.reservation;
+if (reservation === undefined) {
+  throw new Error("accepted execute result is missing its reservation");
+}
+const payload = reservation.lock().toJson();
+reservation.commit();
+
+// --- After a process restart, rebuild the lock from your store. ---
+const restored = Lock.fromJson(payload);
+
+// The final fill must carry the restored lock so the policy reconciles the
+// 2000 USD it held against the real fill instead of blocking the account.
+const post = engine.applyExecutionReport({
+  operation: {
+    underlyingAsset: "AAPL",
+    settlementAsset: "USD",
+    accountId,
+    side: "BUY",
+  },
+  fill: {
+    lastTrade: { price: "200", quantity: "10" },
+    leavesQuantity: "0",
+    lock: restored,
+    isFinal: true,
+  },
+});
+// post.accountBlocks is empty: the restored lock let the policy reconcile.
+```
+
+</details>
+
 <details><summary>C++</summary>
 
 <!-- Test mirror: pit/bindings/cpp/test/wiki/pre_trade_lock_test.cpp -->

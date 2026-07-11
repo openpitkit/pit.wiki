@@ -29,6 +29,7 @@ you want to retune:
 - **Go**: `engine.Configure().RateLimit(name, broker, assets, accounts,
   accountAssets)`.
 - **Python**: `engine.configure().rate_limit(name, broker=...)`.
+- **JavaScript**: `engine.configure().rateLimit(name, { broker: ... })`.
 - **C++**: `engine.Configure().RateLimit(name, broker, assets, accounts,
   accountAssets)`.
 - **Rust**: `engine.configure().rate_limit(name, |settings| ...)`.
@@ -47,6 +48,9 @@ calls use a missing value to mean "leave unchanged":
 - **Python**: `broker=None` leaves the broker barrier unchanged; pass
   `clear_broker=True` to remove it. `broker` and `clear_broker=True` cannot be
   provided together.
+- **JavaScript**: omit `broker` to leave it unchanged; pass
+  `clearBroker: true` to remove it. `broker` and `clearBroker: true` cannot be
+  provided together.
 - **C++**: `std::nullopt` leaves an axis unchanged; pass an engaged
   `std::optional` to replace it. For vector axes, an engaged empty vector clears
   that axis.
@@ -59,6 +63,14 @@ current live accumulated P&L. If tightened bounds are already breached by that
 P&L, subsequent orders fail; otherwise behavior continues normally. To set the
 live accumulator deliberately - instead of retuning the bounds around it - use
 the explicit call in [Force-set Accumulated P&L](#force-set-accumulated-pl).
+
+Spot Funds P&L control is optional. A plain Spot Funds policy starts with zero
+P&L barriers and can receive its first barrier through the runtime configurator.
+For its global, account-group, and account axes, an omitted iterable leaves the
+axis unchanged, a supplied iterable replaces the axis wholesale, and a supplied
+empty iterable clears it. Clearing all three axes disables P&L control again.
+Only the dedicated construction-time Spot Funds P&L builder requires at least
+one barrier.
 
 ### Policy Names
 
@@ -74,12 +86,17 @@ under a fixed name:
 
 ### Error Handling
 
-A retune fails without touching the live settings when the name is unknown, the
-named policy has a different settings type than the call targets, or the new
-values fail validation. The failure surfaces as the language's idiomatic error
-type (a `*configure.Error` in Go, `PolicyConfigureError` carrying a
-`ConfigureErrorKind` in Python, `openpit::ConfigureError` in C++, and
-`ConfigureError` in Rust).
+A retune fails without touching the live settings in four cases: the name is
+unknown, the named policy has a different settings type than the call targets,
+the new values fail validation, or configuration is re-entered from a policy
+configuration callback (`NestedConfiguration`). Each binding reports those
+four kinds through its idiomatic error surface:
+
+- Go: `*configure.Error` and `configure.ErrorKind`.
+- Python: `PolicyConfigureError` and `ConfigureErrorKind`.
+- JS: `PolicyConfigureError` and `ConfigureErrorKind`.
+- C++: `openpit::ConfigureError` and `openpit::ConfigureErrorKind`.
+- Rust: `ConfigureError`.
 
 ## Retune a Built-in Policy
 
@@ -205,9 +222,71 @@ assert execute_result.rejects[0].reason == "rate limit exceeded: broker barrier"
 
 </details>
 
+<details><summary>JavaScript</summary>
+
+<!-- Test mirror: pit/bindings/js/tests/configure.test.ts -->
+```ts
+import { Engine } from "@openpit/engine";
+import { TradeAmount } from "@openpit/engine/param";
+import { type OrderInit } from "@openpit/engine/model";
+import {
+  buildRateLimit,
+  RateLimit,
+  RateLimitBrokerBarrier,
+  RateLimitBuilder,
+} from "@openpit/engine/pretrade/policies";
+
+const order = (): OrderInit => ({
+  operation: {
+    underlyingAsset: "AAPL",
+    settlementAsset: "USD",
+    accountId: 99_224_416n,
+    side: "BUY",
+    tradeAmount: TradeAmount.quantity("1"),
+    price: "100",
+  },
+});
+
+// Register the rate-limit policy through builtin so the engine keeps a
+// handle to its settings; built-in policies are configurable by name.
+const engine = Engine.builder()
+  .builtin(
+    buildRateLimit().brokerBarrier(
+      new RateLimitBrokerBarrier(new RateLimit(5, 60_000)),
+    ),
+  )
+  .build();
+
+// The generous limit of 5 admits the first three orders.
+for (let i = 0; i < 3; i += 1) {
+  const result = engine.executePreTrade(order());
+  if (!result.ok) {
+    throw new Error("unexpected rejects");
+  }
+  const reservation = result.reservation;
+  if (reservation === undefined) {
+    throw new Error("accepted execute result is missing its reservation");
+  }
+  reservation.commit();
+}
+
+// Tighten the broker limit to 2 at runtime, without rebuilding the engine.
+// Built-in policies register under their type name (RateLimitBuilder.NAME).
+engine.configure().rateLimit(RateLimitBuilder.NAME, {
+  broker: new RateLimitBrokerBarrier(new RateLimit(2, 60_000)),
+});
+
+// The next order would have passed under the old limit of 5; the new limit
+// of 2 rejects it, proving the live policy reads the retuned value.
+const rejected = engine.executePreTrade(order());
+console.log(rejected.rejects[0]!.reason); // "rate limit exceeded: broker barrier"
+```
+
+</details>
+
 <details><summary>C++</summary>
 
-<!-- Test mirror: bindings/cpp/test/wiki/dynamic_policy_reconfiguration_test.cpp -->
+<!-- Test mirror: pit/bindings/cpp/test/wiki/dynamic_policy_reconfiguration_test.cpp -->
 ```cpp
 namespace policies = openpit::pretrade::policies;
 
@@ -445,9 +524,71 @@ assert execute_result.rejects[0].reason == "pnl kill switch triggered: broker ba
 
 </details>
 
+<details><summary>JavaScript</summary>
+
+<!-- Test mirror: pit/bindings/js/tests/configure.test.ts -->
+```ts
+import { Engine } from "@openpit/engine";
+import { TradeAmount } from "@openpit/engine/param";
+import { type OrderInit } from "@openpit/engine/model";
+import {
+  buildPnlBoundsKillswitch,
+  PnlBoundsBrokerBarrier,
+  PnlBoundsKillswitchBuilder,
+} from "@openpit/engine/pretrade/policies";
+
+const accountId = 99_224_416n;
+const order = (): OrderInit => ({
+  operation: {
+    underlyingAsset: "AAPL",
+    settlementAsset: "USD",
+    accountId,
+    side: "BUY",
+    tradeAmount: TradeAmount.quantity("1"),
+    price: "100",
+  },
+});
+
+// Register the kill-switch policy through builtin so the engine keeps a
+// handle to its accumulator; built-in policies are configurable by name.
+const engine = Engine.builder()
+  .builtin(
+    buildPnlBoundsKillswitch().brokerBarriers([
+      new PnlBoundsBrokerBarrier("USD", "-100", undefined),
+    ]),
+  )
+  .build();
+
+// With no P&L history the order passes against the lower bound of -100.
+const first = engine.executePreTrade(order());
+if (!first.ok) {
+  throw new Error("unexpected rejects");
+}
+const firstReservation = first.reservation;
+if (firstReservation === undefined) {
+  throw new Error("accepted execute result is missing its reservation");
+}
+firstReservation.commit();
+
+// Force-set the account's accumulated P&L to -150 USD, below the bound.
+// Built-in policies register under their type name (PnlBoundsKillswitchBuilder.NAME).
+engine.configure().setAccountPnl(PnlBoundsKillswitchBuilder.NAME, {
+  account: accountId,
+  settlementAsset: "USD",
+  pnl: "-150",
+});
+
+// The next order for that account breaches the lower bound and is rejected;
+// the breach also latches an engine-level block on the account.
+const rejected = engine.startPreTrade(order());
+console.log(rejected.rejects[0]!.reason); // "pnl kill switch triggered: broker barrier"
+```
+
+</details>
+
 <details><summary>C++</summary>
 
-<!-- Test mirror: bindings/cpp/test/wiki/dynamic_policy_reconfiguration_test.cpp -->
+<!-- Test mirror: pit/bindings/cpp/test/wiki/dynamic_policy_reconfiguration_test.cpp -->
 ```cpp
 namespace policies = openpit::pretrade::policies;
 
@@ -692,9 +833,73 @@ assert result.rejects[0].reason == "spot funds insufficient"
 
 </details>
 
+<details><summary>JavaScript</summary>
+
+<!-- Test mirror: pit/bindings/js/tests/configure.test.ts -->
+```ts
+import { Engine } from "@openpit/engine";
+import { TradeAmount } from "@openpit/engine/param";
+import { type OrderInit } from "@openpit/engine/model";
+import { AdjustmentAmount } from "@openpit/engine/param";
+import {
+  buildSpotFunds,
+  SpotFundsBuilder,
+  SpotFundsLimitMode,
+} from "@openpit/engine/pretrade/policies";
+
+const accountId = 99_224_416n;
+const engine = Engine.builder().builtin(buildSpotFunds()).build();
+
+// Seed 1 000 USD - not enough for 10 AAPL @ 200 (= 2 000 notional).
+engine.applyAccountAdjustment(accountId, [
+  {
+    operation: { asset: "USD" },
+    amount: { balance: AdjustmentAmount.absolute("1000") },
+  },
+]);
+
+const order = (): OrderInit => ({
+  operation: {
+    underlyingAsset: "AAPL",
+    settlementAsset: "USD",
+    accountId,
+    side: "BUY",
+    tradeAmount: TradeAmount.quantity("10"),
+    price: "200",
+  },
+});
+
+// Default Enforce: 2 000 notional exceeds 1 000 available - rejected.
+let result = engine.executePreTrade(order());
+console.log(result.rejects[0]!.reason); // "spot funds insufficient"
+
+// Switch to TrackOnly: the same order now passes and reserves against deficit.
+engine.configure().spotFunds(SpotFundsBuilder.NAME, {
+  globalLimitMode: SpotFundsLimitMode.TrackOnly,
+});
+result = engine.executePreTrade(order());
+if (!result.ok) {
+  throw new Error("unexpected rejects");
+}
+const reservation = result.reservation;
+if (reservation === undefined) {
+  throw new Error("accepted execute result is missing its reservation");
+}
+reservation.commit(); // available: 1 000 - 2 000 = -1 000
+
+// Restore Enforce: available is negative - still rejected.
+engine.configure().spotFunds(SpotFundsBuilder.NAME, {
+  globalLimitMode: SpotFundsLimitMode.Enforce,
+});
+result = engine.executePreTrade(order());
+console.log(result.rejects[0]!.reason); // "spot funds insufficient"
+```
+
+</details>
+
 <details><summary>C++</summary>
 
-<!-- Test mirror: bindings/cpp/test/wiki/dynamic_policy_reconfiguration_test.cpp -->
+<!-- Test mirror: pit/bindings/cpp/test/wiki/dynamic_policy_reconfiguration_test.cpp -->
 ```cpp
 namespace aa = openpit::accountadjustment;
 namespace policies = openpit::pretrade::policies;
@@ -1015,9 +1220,75 @@ assert result.rejects[0].reason == "spot funds insufficient"
 
 </details>
 
+<details><summary>JavaScript</summary>
+
+<!-- Test mirror: pit/bindings/js/tests/configure.test.ts -->
+```ts
+import { Engine } from "@openpit/engine";
+import { TradeAmount } from "@openpit/engine/param";
+import { type OrderInit } from "@openpit/engine/model";
+import { AdjustmentAmount } from "@openpit/engine/param";
+import {
+  buildSpotFunds,
+  SpotFundsBuilder,
+  SpotFundsLimitMode,
+} from "@openpit/engine/pretrade/policies";
+
+const accountId = 99_224_416n;
+const engine = Engine.builder().builtin(buildSpotFunds()).build();
+
+// Seed 1 000 USD - not enough for 10 AAPL @ 200 (= 2 000 notional).
+engine.applyAccountAdjustment(accountId, [
+  {
+    operation: { asset: "USD" },
+    amount: { balance: AdjustmentAmount.absolute("1000") },
+  },
+]);
+
+const order = (): OrderInit => ({
+  operation: {
+    underlyingAsset: "AAPL",
+    settlementAsset: "USD",
+    accountId,
+    side: "BUY",
+    tradeAmount: TradeAmount.quantity("10"),
+    price: "200",
+  },
+});
+
+// Global Enforce: under-funded buy is rejected.
+let result = engine.executePreTrade(order());
+console.log(result.rejects[0]!.reason); // "spot funds insufficient"
+
+// Pin this account to TrackOnly: per-account override wins over global Enforce.
+engine.configure().spotFunds(SpotFundsBuilder.NAME, {
+  accountLimitModes: [
+    { accountId, mode: SpotFundsLimitMode.TrackOnly },
+  ],
+});
+result = engine.executePreTrade(order());
+if (!result.ok) {
+  throw new Error("unexpected rejects");
+}
+const reservation = result.reservation;
+if (reservation === undefined) {
+  throw new Error("accepted execute result is missing its reservation");
+}
+reservation.commit(); // reservation recorded despite insufficient funds
+
+// Clear the per-account override: cascade falls back to global Enforce.
+engine.configure().spotFunds(SpotFundsBuilder.NAME, {
+  accountLimitModes: [{ accountId, mode: null }],
+});
+result = engine.executePreTrade(order());
+console.log(result.rejects[0]!.reason); // "spot funds insufficient"
+```
+
+</details>
+
 <details><summary>C++</summary>
 
-<!-- Test mirror: bindings/cpp/test/wiki/dynamic_policy_reconfiguration_test.cpp -->
+<!-- Test mirror: pit/bindings/cpp/test/wiki/dynamic_policy_reconfiguration_test.cpp -->
 ```cpp
 namespace aa = openpit::accountadjustment;
 namespace policies = openpit::pretrade::policies;

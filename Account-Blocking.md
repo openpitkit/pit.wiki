@@ -124,6 +124,34 @@ accounts.unblock_group(desk)
 </details>
 
 <details>
+<summary>JavaScript</summary>
+
+<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+```ts
+import { Engine } from "@openpit/engine";
+import { buildOrderValidation } from "@openpit/engine/pretrade/policies";
+
+const engine = Engine.builder()
+  .builtin(buildOrderValidation())
+  .build();
+
+const accounts = engine.accounts();
+
+// Block account 99224416 - all subsequent pre-trade orders are rejected.
+accounts.block(99224416, "compliance hold");
+
+// Unblock account 99224416 - pre-trade orders are allowed again.
+accounts.unblock(99224416);
+
+// Block every current and future member of a group in one call.
+const desk = 7;
+accounts.blockGroup(desk, "desk suspended");
+accounts.unblockGroup(desk);
+```
+
+</details>
+
+<details>
 <summary>C++</summary>
 
 <!-- Test mirror: pit/bindings/cpp/test/wiki/account_blocking_test.cpp -->

@@ -117,6 +117,16 @@ workloads where each account is pinned to one processing chain.
 
 </details>
 
+<details><summary>JavaScript</summary>
+
+- `Engine.builder()`
+
+The WebAssembly binding is single-threaded and exposes no user-selectable sync
+mode. One engine instance runs synchronously on the calling thread; use one
+engine per worker or isolate when you need parallelism.
+
+</details>
+
 <details><summary>C++</summary>
 
 - `openpit::EngineBuilder(openpit::SyncPolicy::Full)`
@@ -252,6 +262,18 @@ Rejects:
 - Execution report (fill or cancel) arrives without its lock price
   Code: `MissingRequiredField`, Scope: `account`
 
+<details><summary>Go</summary>
+
+<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+```go
+engine, err := openpit.NewEngineBuilder().
+	NoSync().
+	Builtin(policies.BuildSpotFunds()).
+	Build()
+```
+
+</details>
+
 <details><summary>Python</summary>
 
 <!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
@@ -266,6 +288,19 @@ engine = (
     .builtin(openpit.pretrade.policies.build_spot_funds())
     .build()
 )
+```
+
+</details>
+
+<details><summary>JavaScript</summary>
+
+<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+```ts
+import { Engine } from "@openpit/engine";
+import { buildSpotFunds } from "@openpit/engine/pretrade/policies";
+
+// Limit-only spot funds, registered first in the policy list.
+const engine = Engine.builder().builtin(buildSpotFunds()).build();
 ```
 
 </details>
@@ -369,6 +404,20 @@ engine = (
     )
     .build()
 )
+```
+
+</details>
+
+<details><summary>JavaScript</summary>
+
+<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+```ts
+import { Engine } from "@openpit/engine";
+import { buildOrderValidation } from "@openpit/engine/pretrade/policies";
+
+const engine = Engine.builder()
+  .builtin(buildOrderValidation())
+  .build();
 ```
 
 </details>
@@ -500,6 +549,29 @@ engine = (
     )
     .build()
 )
+```
+
+</details>
+
+<details><summary>JavaScript</summary>
+
+<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+```ts
+import { Engine } from "@openpit/engine";
+import {
+  buildRateLimit,
+  RateLimit,
+  RateLimitBrokerBarrier,
+} from "@openpit/engine/pretrade/policies";
+
+// windowMs is the rolling-window length in milliseconds (1 second here).
+const engine = Engine.builder()
+  .builtin(
+    buildRateLimit().brokerBarrier(
+      new RateLimitBrokerBarrier(new RateLimit(100, 1000)),
+    ),
+  )
+  .build();
 ```
 
 </details>
@@ -684,6 +756,34 @@ engine = (
 
 </details>
 
+<details><summary>JavaScript</summary>
+
+<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+```ts
+import { Engine } from "@openpit/engine";
+import {
+  buildOrderSizeLimit,
+  OrderSizeAssetBarrier,
+  OrderSizeBrokerBarrier,
+  OrderSizeLimit,
+} from "@openpit/engine/pretrade/policies";
+
+// Quantities and notionals cross as decimal strings.
+const engine = Engine.builder()
+  .builtin(
+    buildOrderSizeLimit()
+      .assetBarriers([
+        new OrderSizeAssetBarrier(new OrderSizeLimit("100", "50000"), "USD"),
+      ])
+      .brokerBarrier(
+        new OrderSizeBrokerBarrier(new OrderSizeLimit("10000", "5000000")),
+      ),
+  )
+  .build();
+```
+
+</details>
+
 <details><summary>C++</summary>
 
 <!-- Test mirror: pit/bindings/cpp/test/wiki/policies_test.cpp -->
@@ -855,6 +955,28 @@ engine = (
     )
     .build()
 )
+```
+
+</details>
+
+<details><summary>JavaScript</summary>
+
+<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+```ts
+import { Engine } from "@openpit/engine";
+import {
+  buildPnlBoundsKillswitch,
+  PnlBoundsBrokerBarrier,
+} from "@openpit/engine/pretrade/policies";
+
+// Bounds cross as signed decimal strings; at least one bound must be set.
+const engine = Engine.builder()
+  .builtin(
+    buildPnlBoundsKillswitch().brokerBarriers([
+      new PnlBoundsBrokerBarrier("USD", "-1000", "500"),
+    ]),
+  )
+  .build();
 ```
 
 </details>

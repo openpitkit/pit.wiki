@@ -96,6 +96,41 @@ else:
 
 </details>
 
+<details><summary>JavaScript</summary>
+
+<!-- Test mirror: pit/bindings/js/tests/dry_run.test.ts -->
+```ts
+import { Engine } from "@openpit/engine";
+import { TradeAmount } from "@openpit/engine/param";
+import { type OrderInit } from "@openpit/engine/model";
+import { buildOrderValidation } from "@openpit/engine/pretrade/policies";
+
+const engine = Engine.builder().builtin(buildOrderValidation()).build();
+const order: OrderInit = {
+  operation: {
+    underlyingAsset: "AAPL",
+    settlementAsset: "USD",
+    accountId: 99_224_416n,
+    side: "BUY",
+    tradeAmount: TradeAmount.quantity("1"),
+    price: "100",
+  },
+};
+
+const report = engine.executePreTradeDryRun(order);
+if (report.isPass) {
+  console.log("order would be admitted");
+} else {
+  for (const reject of report.rejects) {
+    console.log(
+      `would reject by ${reject.policy} [${reject.code}]: ${reject.reason}: ${reject.details}`,
+    );
+  }
+}
+```
+
+</details>
+
 <details><summary>C++</summary>
 
 <!-- Test mirror: pit/bindings/cpp/test/wiki/non_mutating_dry_run_test.cpp -->
@@ -180,6 +215,56 @@ else:
     result = engine.execute_pre_trade(order=order)
     if result:
         result.reservation.commit()
+```
+
+</details>
+
+<details><summary>JavaScript</summary>
+
+<!-- Test mirror: pit/bindings/js/tests/dry_run.test.ts -->
+```ts
+import { Engine } from "@openpit/engine";
+import { TradeAmount } from "@openpit/engine/param";
+import { type OrderInit } from "@openpit/engine/model";
+import {
+  buildRateLimit,
+  RateLimit,
+  RateLimitBrokerBarrier,
+} from "@openpit/engine/pretrade/policies";
+
+const engine = Engine.builder()
+  .builtin(
+    buildRateLimit().brokerBarrier(
+      new RateLimitBrokerBarrier(new RateLimit(1, 60_000)),
+    ),
+  )
+  .build();
+const order = (): OrderInit => ({
+  operation: {
+    underlyingAsset: "AAPL",
+    settlementAsset: "USD",
+    accountId: 99_224_416n,
+    side: "BUY",
+    tradeAmount: TradeAmount.quantity("1"),
+    price: "100",
+  },
+});
+
+// Probe without spending any budget or creating any reservation.
+const probe = engine.executePreTradeDryRun(order());
+if (!probe.isPass) {
+  // would have been rejected - skip the real call
+} else {
+  // The real call now runs with fresh state; the probe had no effect.
+  const result = engine.executePreTrade(order());
+  if (result.ok) {
+    const reservation = result.reservation;
+    if (reservation === undefined) {
+      throw new Error("accepted execute result is missing its reservation");
+    }
+    reservation.commit();
+  }
+}
 ```
 
 </details>
@@ -345,6 +430,81 @@ class MyCountingPolicy(openpit.pretrade.Policy):
         order: openpit.Order,
     ) -> openpit.pretrade.Rejects:
         return ()  # read-only: no increment
+```
+
+</details>
+
+<details><summary>JavaScript</summary>
+
+Define `checkPreTradeStartDryRun` or `performPreTradeCheckDryRun` to provide a
+read-only variant of a stateful hook. When either method is absent, the JS
+binding falls back to the corresponding normal hook.
+
+<!-- Test mirror: pit/bindings/js/tests/dry_run.test.ts -->
+```ts
+import { Engine } from "@openpit/engine";
+import { TradeAmount } from "@openpit/engine/param";
+import { type OrderInit } from "@openpit/engine/model";
+import { type Policy } from "@openpit/engine/pretrade";
+
+const counterState: { acceptedOrders: number; limit: number } = {
+  acceptedOrders: 0,
+  limit: 10,
+};
+
+const readOnlyStartPolicy: Policy = {
+  name: "ReadOnlyStartPolicy",
+
+  checkPreTradeStart() {
+    counterState.acceptedOrders += 1;
+    return [];
+  },
+
+  checkPreTradeStartDryRun() {
+    if (counterState.acceptedOrders >= counterState.limit) {
+      return [
+        {
+          code: "RateLimitExceeded",
+          reason: "counter budget exhausted",
+          details: "the read-only start check observed a full counter",
+          scope: "order",
+        },
+      ];
+    }
+    return [];
+  },
+
+  performPreTradeCheck() {
+    return null;
+  },
+};
+
+const engine = Engine.builder().preTrade(readOnlyStartPolicy).build();
+const order: OrderInit = {
+  operation: {
+    underlyingAsset: "AAPL",
+    settlementAsset: "USD",
+    accountId: 99_224_416n,
+    side: "BUY",
+    tradeAmount: TradeAmount.quantity("1"),
+    price: "100",
+  },
+};
+
+const probe = engine.startPreTradeDryRun(order);
+if (!probe.isPass || counterState.acceptedOrders !== 0) {
+  throw new Error("the dry-run start hook must remain read-only");
+}
+
+const real = engine.executePreTrade(order);
+if (!real.ok || Number(counterState.acceptedOrders) !== 1) {
+  throw new Error("the real start hook must apply its side effect");
+}
+const reservation = real.reservation;
+if (reservation === undefined) {
+  throw new Error("accepted execute result is missing its reservation");
+}
+reservation.rollback();
 ```
 
 </details>

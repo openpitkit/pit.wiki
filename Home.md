@@ -26,6 +26,7 @@ directory of the main repository.
 - Project website [openpit.dev](https://openpit.dev/)
 - Go [module `go.openpit.dev/openpit`](https://go.openpit.dev/openpit)
 - Python [package `openpit`](https://pypi.org/project/openpit/)
+- JavaScript / TypeScript [package `@openpit/engine`](https://www.npmjs.com/package/@openpit/engine)
 - C++ [SDK header `<openpit/openpit.hpp>` and docs](https://openpit.dev/cpp-api/)
 - Rust [crate `openpit`](https://crates.io/crates/openpit)
 - C [API header and docs](https://github.com/openpitkit/pit/blob/main/docs/c-api/index.md)
@@ -89,11 +90,15 @@ directory of the main repository.
   policies
 - [Domain Types](Domain-Types): Public value types, meanings, sign conventions,
   and leverage range
-- [Custom Rust Types](Custom-Rust-Types): Manual capability traits and
-  derive-based wrapper composition
 - [Custom Go Types](Custom-Go-Types): Go ClientEngine and typed model composition
+- [Python Custom Models](Policy-API#python-custom-models): Preserve subclass
+  fields through policy callbacks
+- [Custom JS Types](Custom-JS-Types): Typed JavaScript policy examples on the
+  public SDK surface
 - [Custom Cpp Types](Custom-Cpp-Types): C++ typed model composition and
   capability-trait adapters
+- [Custom Rust Types](Custom-Rust-Types): Manual capability traits and
+  derive-based wrapper composition
 - [Async Engine (Go)](Async-Engine): Optional Go helper that turns an
   `AccountSync` engine into a future-based concurrent facade with
   per-account ordering, observer hooks, and graceful or hard stop modes

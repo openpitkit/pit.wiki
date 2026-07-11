@@ -198,6 +198,35 @@ assert engine.accounts().group_of(openpit.param.AccountId.from_int(10)) is None
 </details>
 
 <details>
+<summary>JavaScript</summary>
+
+<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+```ts
+import { Engine } from "@openpit/engine";
+import { buildOrderValidation } from "@openpit/engine/pretrade/policies";
+
+const engine = Engine.builder()
+  .builtin(buildOrderValidation())
+  .build();
+
+// Group two accounts under one compact identifier. Account and group ids cross
+// the boundary as plain numbers.
+const accounts = engine.accounts();
+const hedgeBook = 7;
+accounts.registerGroup([10, 11], hedgeBook);
+
+// Membership is readable by id, without enumerating the accounts.
+console.log(accounts.groupOf(10)?.value); // => 7 (hedgeBook)
+console.log(accounts.groupOf(99)); // => undefined (no group)
+
+// Removing the group is atomic too: every listed account must be a member.
+accounts.unregisterGroup([10, 11], hedgeBook);
+console.log(accounts.groupOf(10)); // => undefined
+```
+
+</details>
+
+<details>
 <summary>C++</summary>
 
 <!-- Test mirror: pit/bindings/cpp/test/wiki/account_groups_test.cpp -->
