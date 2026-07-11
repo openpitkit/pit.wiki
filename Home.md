@@ -21,6 +21,21 @@ constraints that tolerate API evolution during the pre-stable phase.
 End-to-end runnable scenarios live in the [examples](https://github.com/openpitkit/pit/tree/main/examples/)
 directory of the main repository.
 
+## Community And Support
+
+- Ask questions and discuss integration ideas in
+  [GitHub Discussions](https://github.com/openpitkit/pit/discussions).
+- Report confirmed bugs and scoped feature requests in
+  [GitHub Issues](https://github.com/openpitkit/pit/issues).
+- Read the
+  [contribution guide](https://github.com/openpitkit/pit/blob/main/CONTRIBUTING.md)
+  before opening a pull request.
+- Report vulnerabilities privately through the
+  [security policy](https://github.com/openpitkit/pit/blob/main/SECURITY.md).
+- Follow the
+  [Code of Conduct](https://github.com/openpitkit/pit/blob/main/CODE_OF_CONDUCT.md)
+  in community spaces.
+
 ## Current SDKs
 
 - Project website [openpit.dev](https://openpit.dev/)
