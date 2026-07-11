@@ -234,7 +234,7 @@ const param::AccountId accountId = param::AccountId::FromUint64(99224416);
 aa::AccountAdjustment cashAdj;
 {
   aa::BalanceOperation balance;
-  balance.asset = param::Asset("USD");
+  balance.asset = "USD";
   cashAdj.operation = aa::Operation::OfBalance(std::move(balance));
   aa::Amount amount;
   amount.balance =
@@ -246,7 +246,7 @@ aa::AccountAdjustment posAdj;
 {
   aa::PositionOperation position;
   position.instrument = openpit::model::Instrument("SPX", "USD");
-  position.collateralAsset = param::Asset("USD");
+  position.collateralAsset = "USD";
   position.averageEntryPrice = param::Price::FromString("95000");
   position.mode = openpit::model::PositionMode::Hedged;
   posAdj.operation = aa::Operation::OfPosition(std::move(position));
