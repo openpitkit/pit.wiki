@@ -111,8 +111,11 @@ The common record-style surface is:
   attach the order's stored lock so reconciling policies can settle the
   reservation. Omitting it can block the account with `MissingRequiredField`.
 
-`PostTradeResult` `account blocks` is non-empty when at least one
-registered policy reports a blocked state after the report is applied.
+`PostTradeResult` `account blocks` is non-empty when at least one registered
+policy reports a blocked state after the report is applied. Post-trade
+processing is not atomic: account-PnL and account-adjustment outcomes describe
+mutations that are already applied. Consume and propagate both outcome lists
+even when account blocks are present.
 
 ### Example: Handle a Start-Stage Reject
 
@@ -569,6 +572,12 @@ result, err := engine.ApplyExecutionReport(report)
 if err != nil {
   panic(err)
 }
+for _, outcome := range result.AccountPnls {
+  fmt.Printf("account P&L outcome for %v\n", outcome.AccountID)
+}
+for _, outcome := range result.AccountAdjustments {
+  fmt.Printf("account adjustment from group %d\n", outcome.PolicyGroupID)
+}
 if len(result.AccountBlocks) > 0 {
   fmt.Println("halt new orders until the blocked state is cleared")
 }
@@ -583,6 +592,10 @@ if len(result.AccountBlocks) > 0 {
 ```python
 # Execution reports feed realized outcomes back into cumulative policy state.
 result = engine.apply_execution_report(report=report)
+for outcome in result.account_pnls:
+    print(f"account P&L outcome for {outcome.account_id}")
+for outcome in result.account_adjustments:
+    print(f"account adjustment from group {outcome.policy_group_id}")
 if result.account_blocks:
     print("halt new orders until the blocked state is cleared")
 ```
@@ -611,6 +624,12 @@ const report: ExecutionReportInit = {
 
 // Execution reports feed realized outcomes back into cumulative policy state.
 const result = engine.applyExecutionReport(report);
+for (const outcome of result.accountPnls) {
+  console.log(`account P&L outcome for ${outcome.accountId.toString()}`);
+}
+for (const outcome of result.accountAdjustments) {
+  console.log(`account adjustment from group ${outcome.policyGroupId}`);
+}
 if (result.accountBlocks.length > 0) {
   console.log("halt new orders until the blocked state is cleared");
 }
@@ -625,6 +644,13 @@ if (result.accountBlocks.length > 0) {
 ```cpp
 // Execution reports feed realized outcomes back into cumulative policy state.
 const openpit::PostTradeResult result = engine.ApplyExecutionReport(report);
+for (const auto& outcome : result.accountPnls) {
+  std::cout << "account P&L outcome for " << outcome.accountId.Raw() << '\n';
+}
+for (const auto& outcome : result.accountAdjustments) {
+  std::cout << "account adjustment from group "
+            << outcome.policyGroupId.Raw() << '\n';
+}
 if (!result.accountBlocks.empty()) {
   std::cout << "halt new orders until the blocked state is cleared" << '\n';
 }
@@ -639,6 +665,15 @@ if (!result.accountBlocks.empty()) {
 ```rust
 // Execution reports feed realized outcomes back into cumulative policy state.
 let result = engine.apply_execution_report(&report);
+for outcome in &result.account_pnls {
+    eprintln!("account P&L outcome for {}", outcome.account_id);
+}
+for outcome in &result.account_adjustments {
+    eprintln!(
+        "account adjustment from group {}",
+        outcome.policy_group_id.value()
+    );
+}
 if !result.account_blocks.is_empty() {
     eprintln!("halt new orders until the blocked state is cleared");
 }

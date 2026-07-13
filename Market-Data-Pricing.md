@@ -89,7 +89,7 @@ seed, _ := model.NewAccountAdjustmentFromValues(model.AccountAdjustmentValues{
         }),
     ),
 })
-if _, _, err := engine.ApplyAccountAdjustment(
+if _, err := engine.ApplyAccountAdjustment(
     accountID, []model.AccountAdjustment{seed},
 ); err != nil {
     panic(err)
@@ -409,7 +409,9 @@ use openpit::{
 
 type SpotReport = WithExecutionReportOperation<WithExecutionReportFillDetails<()>>;
 type SpotAdjustment = WithAccountAdjustmentAmount<
-    WithAccountAdjustmentBounds<WithAccountAdjustmentBalanceOperation<()>>,
+    WithAccountAdjustmentBounds<
+        WithAccountAdjustmentBalanceOperation<openpit::AccountAdjustmentAmount>,
+    >,
 >;
 
 let builder = Engine::builder::<OrderOperation, SpotReport, SpotAdjustment>().full_sync();
@@ -451,11 +453,10 @@ let account = AccountId::from_u64(99224416);
 let seed = WithAccountAdjustmentAmount {
     inner: WithAccountAdjustmentBounds {
         inner: WithAccountAdjustmentBalanceOperation {
-            inner: (),
+            inner: AccountAdjustmentAmount::default(),
             operation: AccountAdjustmentBalanceOperation {
                 asset: Asset::new("USD")?,
                 average_entry_price: None,
-                realized_pnl: None,
             },
         },
         bounds: AccountAdjustmentBounds::default(),

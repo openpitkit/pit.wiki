@@ -240,8 +240,12 @@ page. To keep your own ledger aligned with the funds the policy moves, see
 
 - Rejects orders whose cost exceeds `available` plus `held` funds
 - Prices market orders from a [market data](Market-Data) bundle when configured
-- Optionally blocks an account when its engine-computed realized PnL moves
-  outside a configured bound on the account-currency axis - see
+- Optionally blocks an account when its single engine-computed account PnL
+  moves outside a configured bound or becomes halted. Account currency is used
+  to calculate contributions, not as a barrier axis. When missing FX halts the
+  account PnL while this kill switch is configured, the post-trade report is
+  processed and the account is then blocked; subsequent pre-trade requests are
+  rejected - see
   [Spot Funds - Self-Computed PnL Kill Switch](Spot-Funds#self-computed-pnl-kill-switch)
 
 Required fields to populate:
@@ -333,7 +337,9 @@ use openpit::{
 // Report and account-adjustment shapes composed from public SDK wrappers.
 type SpotReport = WithExecutionReportOperation<WithExecutionReportFillDetails<()>>;
 type SpotAdjustment = WithAccountAdjustmentAmount<
-    WithAccountAdjustmentBounds<WithAccountAdjustmentBalanceOperation<()>>,
+    WithAccountAdjustmentBounds<
+        WithAccountAdjustmentBalanceOperation<openpit::AccountAdjustmentAmount>,
+    >,
 >;
 
 let builder = Engine::builder::<OrderOperation, SpotReport, SpotAdjustment>().full_sync();
@@ -744,8 +750,8 @@ engine = (
         .broker_barrier(
             openpit.pretrade.policies.OrderSizeBrokerBarrier(
                 limit=openpit.pretrade.policies.OrderSizeLimit(
-                    max_quantity=openpit.param.Quantity(10000),
-                    max_notional=openpit.param.Volume(5000000),
+                    max_quantity=openpit.param.Quantity(100),
+                    max_notional=openpit.param.Volume(50000),
                 ),
             ),
         )
@@ -776,7 +782,7 @@ const engine = Engine.builder()
         new OrderSizeAssetBarrier(new OrderSizeLimit("100", "50000"), "USD"),
       ])
       .brokerBarrier(
-        new OrderSizeBrokerBarrier(new OrderSizeLimit("10000", "5000000")),
+        new OrderSizeBrokerBarrier(new OrderSizeLimit("100", "50000")),
       ),
   )
   .build();
@@ -812,6 +818,7 @@ const openpit::Engine engine = builder.Build();
 use openpit::param::{Asset, Quantity, Volume};
 use openpit::pretrade::policies::{
     OrderSizeAssetBarrier,
+    OrderSizeBrokerBarrier,
     OrderSizeLimit,
     OrderSizeLimitPolicy,
     OrderSizeLimitSettings,
@@ -826,7 +833,12 @@ let engine = Engine::builder::<OrderOperation, Report, ()>()
     .no_sync()
     .pre_trade(OrderSizeLimitPolicy::<NoLocking>::new(
         OrderSizeLimitSettings::new(
-            None,
+            Some(OrderSizeBrokerBarrier {
+                limit: OrderSizeLimit {
+                    max_quantity: Quantity::from_str("100")?,
+                    max_notional: Volume::from_str("50000")?,
+                },
+            }),
             [OrderSizeAssetBarrier {
                 limit: OrderSizeLimit {
                     max_quantity: Quantity::from_str("100")?,
@@ -901,10 +913,11 @@ Rejects:
   Reason: `pnl kill switch triggered: broker barrier`
 - First detection via account+asset barrier
   Code: `PnlKillSwitchTriggered`, Scope: `account`
-  Reason: `pnl kill switch triggered: account+asset barrier`
-- All subsequent checks after kill switch has triggered
+  Reason: `pnl kill switch triggered: account + asset barrier`
+- All subsequent checks after the kill switch has triggered, replayed from the
+  account block the policy latched
   Code: `PnlKillSwitchTriggered`, Scope: `account`
-  Reason: `pnl kill switch triggered: account blocked`
+  Reason: `pnl kill switch triggered`
 - Missing required field
   Code: `MissingRequiredField`
 
@@ -919,7 +932,7 @@ upperBound, err := param.NewPnlFromString("500")
 engine, err := openpit.NewEngineBuilder().
 	NoSync().
 	Builtin(
-		policies.BuildPnlBoundsKillswitch().
+		policies.BuildPnlBoundsKillSwitch().
 			BrokerBarriers(
 				policies.PnlBoundsBrokerBarrier{
 					SettlementAsset: usd,
@@ -1034,9 +1047,9 @@ let engine = builder.pre_trade(policy).build()?;
 > **Two PnL kill switches.** This standalone policy trusts an externally
 > supplied realized-PnL figure and watches it on the **settlement-asset** axis,
 > with a scalar fee added to the accumulated total and no FX involved.
-> `SpotFundsPolicy` offers a second kill switch that instead computes realized
-> PnL from the fills it already reconciles, on the **account-currency** axis,
-> with a structured fee and an FX fail-safe. See
+> `SpotFundsPolicy` offers a second kill switch that instead computes one
+> account-wide realized PnL from the fills it already reconciles, with a
+> structured fee and a fail-closed FX halt. See
 > [Spot Funds - Two Ways to Watch PnL](Spot-Funds#two-ways-to-watch-pnl) to
 > choose between them.
 

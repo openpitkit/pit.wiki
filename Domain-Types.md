@@ -14,7 +14,7 @@ P&L, cash flow, and identifiers cannot be mixed accidentally.
 | PositionSide | Hedge-mode leg: long or short | `openpit/param.PositionSide` | `openpit.param.PositionSide` | `PositionSide` / `PositionSideValue` | `openpit::model::PositionSide` | `openpit::param::PositionSide` |
 | Quantity | Requested or filled size in instrument units | `openpit/param.Quantity` | `openpit.param.Quantity` | `Quantity` | `openpit::param::Quantity` | `openpit::param::Quantity` |
 | Price | Signed per-unit price | `openpit/param.Price` | `openpit.param.Price` | `Price` | `openpit::param::Price` | `openpit::param::Price` |
-| PnL | Realized profit or loss in the settlement asset | `openpit/param.Pnl` | `openpit.param.Pnl` | `Pnl` | `openpit::param::Pnl` | `openpit::param::Pnl` |
+| PnL | Realized profit or loss denominated in account currency in Spot Funds; asset scope belongs to the balance operation, not to `Pnl` | `openpit/param.Pnl` | `openpit.param.Pnl` | `Pnl` | `openpit::param::Pnl` | `openpit::param::Pnl` |
 | Fee | Fee paid or rebate received in the settlement asset | `openpit/param.Fee` | `openpit.param.Fee` | `Fee` | `openpit::param::Fee` | `openpit::param::Fee` |
 | Volume | Absolute monetary size of a trade order | `openpit/param.Volume` | `openpit.param.Volume` | `Volume` | `openpit::param::Volume` | `openpit::param::Volume` |
 | Notional | Monetary position exposure: `\|price\| × qty`, used for margin and risk | `openpit/param.Notional` | `openpit.param.Notional` | `Notional` | `openpit::param::Notional` | `openpit::param::Notional` |

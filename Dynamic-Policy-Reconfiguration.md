@@ -56,6 +56,11 @@ calls use a missing value to mean "leave unchanged":
   that axis.
 - **Rust**: call `settings.set_broker(None)` inside the configure closure.
 
+The singular C++ Spot Funds global P&L barrier deliberately uses the named
+`SpotFundsPnlBoundsGlobalBarrierUpdate::Unchanged()`, `Clear()`, and
+`Set(barrier)` operations instead: stale `std::nullopt` and direct-barrier calls
+fail to compile rather than silently changing meaning.
+
 `initial pnl` is mandatory only when constructing a P&L account barrier, where
 it seeds P&L accumulated before engine startup. Runtime barrier replacement has
 no `initial pnl` and never re-seeds state: it always evaluates the engine's
@@ -64,13 +69,19 @@ P&L, subsequent orders fail; otherwise behavior continues normally. To set the
 live accumulator deliberately - instead of retuning the bounds around it - use
 the explicit call in [Force-set Accumulated P&L](#force-set-accumulated-pl).
 
-Spot Funds P&L control is optional. A plain Spot Funds policy starts with zero
-P&L barriers and can receive its first barrier through the runtime configurator.
-For its global, account-group, and account axes, an omitted iterable leaves the
-axis unchanged, a supplied iterable replaces the axis wholesale, and a supplied
-empty iterable clears it. Clearing all three axes disables P&L control again.
-Only the dedicated construction-time Spot Funds P&L builder requires at least
-one barrier.
+Unlike the standalone account+asset barrier described above, a Spot Funds
+barrier contains bounds only: it has no `initial pnl` and never seeds account
+state. Spot Funds P&L bounds are optional. A plain Spot Funds policy starts with
+no barriers and can receive its first barrier through the runtime configurator.
+The global PATCH value uses each binding's existing tri-state container with
+cardinality at most one; account-group and account axes use iterables. An
+omitted axis is unchanged, a supplied value replaces the axis wholesale, and an
+engaged empty iterable clears it. Clearing all three axes disables only bounds
+checks and fail-closed account blocking. Account and position PnL calculation,
+state, and publication continue. Only the dedicated construction-time Spot
+Funds P&L builder requires at least one barrier. Tightened numeric bounds are
+evaluated when the next post-trade account-PnL contribution is applied; a
+resulting engine block then rejects subsequent pre-trade requests.
 
 ### Policy Names
 
@@ -428,7 +439,7 @@ lowerBound, err := param.NewPnlFromString("-100")
 engine, err := openpit.NewEngineBuilder().
 	NoSync().
 	Builtin(
-		policies.BuildPnlBoundsKillswitch().BrokerBarriers(
+		policies.BuildPnlBoundsKillSwitch().BrokerBarriers(
 			policies.PnlBoundsBrokerBarrier{
 				SettlementAsset: usd,
 				LowerBound:      optional.Some(lowerBound),
@@ -718,7 +729,7 @@ seed, _ := model.NewAccountAdjustmentFromValues(model.AccountAdjustmentValues{
 		}),
 	),
 })
-if _, _, err := engine.ApplyAccountAdjustment(
+if _, err := engine.ApplyAccountAdjustment(
 	accountID, []model.AccountAdjustment{seed},
 ); err != nil {
 	return err
@@ -980,7 +991,9 @@ use openpit::{
 
 type SpotReport = WithExecutionReportOperation<WithExecutionReportFillDetails<()>>;
 type SpotAdjustment = WithAccountAdjustmentAmount<
-    WithAccountAdjustmentBounds<WithAccountAdjustmentBalanceOperation<()>>,
+    WithAccountAdjustmentBounds<
+        WithAccountAdjustmentBalanceOperation<openpit::AccountAdjustmentAmount>,
+    >,
 >;
 
 let builder = Engine::builder::<OrderOperation, SpotReport, SpotAdjustment>().full_sync();
@@ -995,11 +1008,10 @@ let account = AccountId::from_u64(99224416);
 let seed = WithAccountAdjustmentAmount {
     inner: WithAccountAdjustmentBounds {
         inner: WithAccountAdjustmentBalanceOperation {
-            inner: (),
+            inner: AccountAdjustmentAmount::default(),
             operation: AccountAdjustmentBalanceOperation {
                 asset: Asset::new("USD")?,
                 average_entry_price: None,
-                realized_pnl: None,
             },
         },
         bounds: AccountAdjustmentBounds::default(),
@@ -1093,7 +1105,7 @@ seed, _ := model.NewAccountAdjustmentFromValues(model.AccountAdjustmentValues{
 		}),
 	),
 })
-if _, _, err := engine.ApplyAccountAdjustment(
+if _, err := engine.ApplyAccountAdjustment(
 	accountID, []model.AccountAdjustment{seed},
 ); err != nil {
 	return err
@@ -1372,7 +1384,9 @@ use openpit::{
 
 type SpotReport = WithExecutionReportOperation<WithExecutionReportFillDetails<()>>;
 type SpotAdjustment = WithAccountAdjustmentAmount<
-    WithAccountAdjustmentBounds<WithAccountAdjustmentBalanceOperation<()>>,
+    WithAccountAdjustmentBounds<
+        WithAccountAdjustmentBalanceOperation<openpit::AccountAdjustmentAmount>,
+    >,
 >;
 
 let builder = Engine::builder::<OrderOperation, SpotReport, SpotAdjustment>().full_sync();
@@ -1387,11 +1401,10 @@ let account = AccountId::from_u64(99224416);
 let seed = WithAccountAdjustmentAmount {
     inner: WithAccountAdjustmentBounds {
         inner: WithAccountAdjustmentBalanceOperation {
-            inner: (),
+            inner: AccountAdjustmentAmount::default(),
             operation: AccountAdjustmentBalanceOperation {
                 asset: Asset::new("USD")?,
                 average_entry_price: None,
-                realized_pnl: None,
             },
         },
         bounds: AccountAdjustmentBounds::default(),

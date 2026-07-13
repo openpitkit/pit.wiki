@@ -114,7 +114,7 @@ func main() {
   FullSync().
   Builtin(policies.BuildOrderValidation()).
   Builtin(
-   policies.BuildPnlBoundsKillswitch().
+   policies.BuildPnlBoundsKillSwitch().
     BrokerBarriers(
      policies.PnlBoundsBrokerBarrier{
       SettlementAsset: usd,
@@ -159,7 +159,7 @@ func main() {
  }
  defer engine.Stop()
 
- // 3. Check an order.
+ // 2. Check an order.
  order := model.NewOrder()
  op := order.EnsureOperationView()
  aapl, err := param.NewAsset("AAPL")
@@ -189,12 +189,12 @@ func main() {
  }
  defer request.Close()
 
- // 4. Quick, lightweight checks were performed during start stage. The
+ // 3. Quick, lightweight checks were performed during start stage. The
  // system state has not yet changed (except controls that must observe every
  // request). Before the heavy-duty checks, other work on the request can be
  // performed simply by holding the request object.
 
- // 5. Real pre-trade and risk control.
+ // 4. Real pre-trade and risk control.
  reservation, rejects, err := request.Execute()
  if err != nil {
   log.Fatal(err)
@@ -213,11 +213,11 @@ func main() {
  // Optional shortcut for the same two-stage flow:
  // reservation, rejects, err := engine.ExecutePreTrade(order)
 
- // 6. If the request is successfully sent to the venue, it must be committed.
+ // 5. If the request is successfully sent to the venue, it must be committed.
  // The rollback must be called otherwise to revert all performed reservations.
  reservation.Commit()
 
- // 7. The order goes to the venue and returns with an execution report.
+ // 6. The order goes to the venue and returns with an execution report.
  report := model.NewExecutionReport()
  reportOp := model.NewExecutionReportOperation()
  reportOp.SetInstrument(param.NewInstrument(aapl, usd))
@@ -237,7 +237,14 @@ func main() {
   log.Fatal(err)
  }
 
- // 8. After each execution report is applied, the system may report that it
+ for _, outcome := range result.AccountPnls {
+  fmt.Printf("account P&L outcome for %v\n", outcome.AccountID)
+ }
+ for _, outcome := range result.AccountAdjustments {
+  fmt.Printf("account adjustment from group %d\n", outcome.PolicyGroupID)
+ }
+
+ // 7. After each execution report is applied, the system may report that it
  // has been determined in advance that all subsequent requests will be
  // rejected if the account status does not change.
  if len(result.AccountBlocks) > 0 {
@@ -308,7 +315,7 @@ engine = (
     .build()
 )
 
-# 3. Check an order.
+# 2. Check an order.
 order = openpit.Order(
     operation=openpit.OrderOperation(
         instrument=openpit.Instrument("AAPL", "USD"),
@@ -330,13 +337,13 @@ if not start_result:
 
 request = start_result.request
 
-# 4. Quick, lightweight checks, such as fat-finger scope or enabled kill
+# 3. Quick, lightweight checks, such as fat-finger scope or enabled kill
 # switch, were performed during pre-trade request creation. The system state
 # has not yet changed, except in cases where each request, even rejected ones,
 # must be considered. Before the heavy-duty checks, other work on the request
 # can be performed simply by holding the request object.
 
-# 5. Real pre-trade and risk control.
+# 4. Real pre-trade and risk control.
 execute_result = request.execute()
 
 # Optional shortcut for the same two-stage flow:
@@ -351,7 +358,7 @@ if not execute_result:
 
 reservation = execute_result.reservation
 
-# 6. If the request is successfully sent to the venue, it must be committed.
+# 5. If the request is successfully sent to the venue, it must be committed.
 # The rollback must be called otherwise to revert all performed reservations.
 try:
     send_order_to_venue(order)
@@ -361,7 +368,7 @@ except Exception:
 
 reservation.commit()
 
-# 7. The order goes to the venue and returns with an execution report.
+# 6. The order goes to the venue and returns with an execution report.
 report = openpit.ExecutionReport(
     operation=openpit.ExecutionReportOperation(
         instrument=openpit.Instrument("AAPL", "USD"),
@@ -375,8 +382,12 @@ report = openpit.ExecutionReport(
 )
 
 result = engine.apply_execution_report(report=report)
+for outcome in result.account_pnls:
+    print(f"account P&L outcome for {outcome.account_id}")
+for outcome in result.account_adjustments:
+    print(f"account adjustment from group {outcome.policy_group_id}")
 
-# 8. After each execution report is applied, the system may report that it has
+# 7. After each execution report is applied, the system may report that it has
 # been determined in advance that all subsequent requests will be rejected if
 # the account status does not change.
 assert not result.account_blocks
@@ -438,7 +449,7 @@ ready.builtin(
 
 const engine = ready.build();
 
-// 3. Check an order. Scalars accept plain values (the account id as a number,
+// 2. Check an order. Scalars accept plain values (the account id as a number,
 // the price as a decimal string); the order is an object literal.
 const order: OrderInit = {
   operation: {
@@ -459,11 +470,11 @@ if (!start.ok) {
   throw new Error(reasons);
 }
 
-// 4. Quick, lightweight checks were performed during the start stage. The
+// 3. Quick, lightweight checks were performed during the start stage. The
 // system state has not yet changed. Before the heavy-duty checks, other work on
 // the request can be performed by holding the request object.
 
-// 5. Real pre-trade and risk control.
+// 4. Real pre-trade and risk control.
 const request = start.request;
 if (request === undefined) {
   throw new Error("accepted start result is missing its request");
@@ -479,7 +490,7 @@ if (!execute.ok) {
 // Optional shortcut for the same two-stage flow:
 // const execute = engine.executePreTrade(order);
 
-// 6. If the request is successfully sent to the venue, commit; roll back
+// 5. If the request is successfully sent to the venue, commit; roll back
 // otherwise to revert all performed reservations.
 const reservation = execute.reservation;
 if (reservation === undefined) {
@@ -493,7 +504,7 @@ try {
   throw err;
 }
 
-// 7. The order goes to the venue and returns with an execution report.
+// 6. The order goes to the venue and returns with an execution report.
 const report: ExecutionReportInit = {
   operation: {
     underlyingAsset: "AAPL",
@@ -505,8 +516,14 @@ const report: ExecutionReportInit = {
 };
 
 const result = engine.applyExecutionReport(report);
+for (const outcome of result.accountPnls) {
+  console.log(`account P&L outcome for ${outcome.accountId.toString()}`);
+}
+for (const outcome of result.accountAdjustments) {
+  console.log(`account adjustment from group ${outcome.policyGroupId}`);
+}
 
-// 8. A non-empty accountBlocks means a kill switch has fired for the account.
+// 7. A non-empty accountBlocks means a kill switch has fired for the account.
 if (result.accountBlocks.length > 0) {
   console.log("halt new orders until the blocked state is cleared");
 }
@@ -559,7 +576,7 @@ int main() {
 
   const openpit::Engine engine = builder.Build();
 
-  // 3. Check an order.
+  // 2. Check an order.
   openpit::model::Order order = openpit::model::Order::Limit(
       openpit::model::Instrument("AAPL", "USD"),
       openpit::param::AccountId::FromUint64(99224416),
@@ -577,12 +594,12 @@ int main() {
   }
   openpit::pretrade::Request request = std::move(*start.request);
 
-  // 4. Quick, lightweight checks were performed during the start stage. The
+  // 3. Quick, lightweight checks were performed during the start stage. The
   // system state has not yet changed (except controls that must observe every
   // request). Before the heavy-duty checks, other work on the request can be
   // performed simply by holding the request object.
 
-  // 5. Real pre-trade and risk control.
+  // 4. Real pre-trade and risk control.
   openpit::pretrade::ExecuteResult executed = request.Execute();
 
   // Optional shortcut for the same two-stage flow:
@@ -597,11 +614,11 @@ int main() {
   }
   openpit::pretrade::Reservation reservation = std::move(*executed.reservation);
 
-  // 6. If the request is successfully sent to the venue, it must be committed.
+  // 5. If the request is successfully sent to the venue, it must be committed.
   // The rollback must be called otherwise to revert all performed reservations.
   reservation.Commit();
 
-  // 7. The order goes to the venue and returns with an execution report.
+  // 6. The order goes to the venue and returns with an execution report.
   openpit::model::ExecutionReport report;
   openpit::model::ExecutionReportOperation reportOp;
   reportOp.instrument = openpit::model::Instrument("AAPL", "USD");
@@ -616,7 +633,15 @@ int main() {
 
   const openpit::PostTradeResult result = engine.ApplyExecutionReport(report);
 
-  // 8. After each execution report is applied, the system may report that it
+  for (const auto& outcome : result.accountPnls) {
+    std::cout << "account P&L outcome for " << outcome.accountId.Raw() << '\n';
+  }
+  for (const auto& outcome : result.accountAdjustments) {
+    std::cout << "account adjustment from group "
+              << outcome.policyGroupId.Raw() << '\n';
+  }
+
+  // 7. After each execution report is applied, the system may report that it
   // has been determined in advance that all subsequent requests will be
   // rejected if the account status does not change.
   if (!result.accountBlocks.empty()) {
@@ -631,7 +656,7 @@ int main() {
 <details>
 <summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_readme.rs -->
+<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use std::time::Duration;
 
@@ -711,7 +736,7 @@ let engine = builder
     ))
     .build()?;
 
-// 3. Check an order.
+// 4. Check an order.
 let order = OrderOperation {
     instrument: Instrument::new(
         Asset::new("AAPL")?,
@@ -725,26 +750,46 @@ let order = OrderOperation {
     price: Some(Price::from_str("185")?),
 };
 
-let request = engine.start_pre_trade(order)?;
+let request = engine.start_pre_trade(order).map_err(|rejects| {
+    let message = rejects
+        .iter()
+        .map(|r| format!(
+            "rejected by {} [{}]: {} ({})",
+            r.policy, r.code, r.reason, r.details,
+        ))
+        .collect::<Vec<_>>()
+        .join(", ");
+    std::io::Error::other(message)
+})?;
 
-# 4. Quick, lightweight checks, such as fat-finger scope or enabled killswitch,
-# were performed during pre-trade request creation. The system state has not
-# yet changed, except in cases where each request, even rejected ones, must be
-# considered (for example, to prevent frequent transfers). Before the
-# heavy-duty checks, other work on the request can be performed simply by
-# holding the request object.
+// 5. Quick, lightweight checks, such as fat-finger scope or enabled killswitch,
+// were performed during pre-trade request creation. The system state has not
+// yet changed, except in cases where each request, even rejected ones, must be
+// considered (for example, to prevent frequent transfers). Before the
+// heavy-duty checks, other work on the request can be performed simply by
+// holding the request object.
 
-// 5. Real pre-trade and risk control.
-let mut reservation = request.execute()?;
+// 6. Real pre-trade and risk control.
+let mut reservation = request.execute().map_err(|rejects| {
+    let message = rejects
+        .iter()
+        .map(|r| format!(
+            "rejected by {} [{}]: {} ({})",
+            r.policy, r.code, r.reason, r.details,
+        ))
+        .collect::<Vec<_>>()
+        .join(", ");
+    std::io::Error::other(message)
+})?;
 
 // Optional shortcut for the same two-stage flow:
 // let reservation = engine.execute_pre_trade(order)?;
 
-// 6. If the request is successfully sent to the venue, it must be committed.
+// 7. If the request is successfully sent to the venue, it must be committed.
 // The rollback must be called otherwise to revert all performed reservations.
 reservation.commit();
 
-// 5. The order goes to the venue and returns with an execution report.
+// 8. The order goes to the venue and returns with an execution report.
 let report = WithExecutionReportOperation {
     inner: WithFinancialImpact {
         inner: (),
@@ -764,8 +809,17 @@ let report = WithExecutionReportOperation {
 };
 
 let result = engine.apply_execution_report(&report);
+for outcome in &result.account_pnls {
+    eprintln!("account P&L outcome for {}", outcome.account_id);
+}
+for outcome in &result.account_adjustments {
+    eprintln!(
+        "account adjustment from group {}",
+        outcome.policy_group_id.value()
+    );
+}
 
-// 6. After each execution report is applied, the system may report that it has
+// 9. After each execution report is applied, the system may report that it has
 // been determined in advance that all subsequent requests will be rejected if
 // the account status does not change.
 assert!(result.account_blocks.is_empty());
@@ -1089,10 +1143,10 @@ let request = match engine.start_pre_trade(order) {
     }
 };
 
-let reservation = match request.execute() {
+let mut reservation = match request.execute() {
     Ok(reservation) => reservation,
     Err(rejects) => {
-        for reject in &rejects {
+        for reject in rejects.iter() {
             eprintln!(
                 "rejected by {} [{}]: {} ({})",
                 reject.policy,
@@ -1122,6 +1176,12 @@ result, err := engine.ApplyExecutionReport(report)
 if err != nil {
  log.Fatal(err)
 }
+for _, outcome := range result.AccountPnls {
+ log.Printf("account P&L outcome for %v", outcome.AccountID)
+}
+for _, outcome := range result.AccountAdjustments {
+ log.Printf("account adjustment from group %d", outcome.PolicyGroupID)
+}
 if len(result.AccountBlocks) > 0 {
  log.Print("halt new orders until the blocked state is cleared")
 }
@@ -1135,6 +1195,10 @@ if len(result.AccountBlocks) > 0 {
 <!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 result = engine.apply_execution_report(report=report)
+for outcome in result.account_pnls:
+    print(f"account P&L outcome for {outcome.account_id}")
+for outcome in result.account_adjustments:
+    print(f"account adjustment from group {outcome.policy_group_id}")
 if result.account_blocks:
     print("halt new orders until the blocked state is cleared")
 ```
@@ -1163,6 +1227,12 @@ const report: ExecutionReportInit = {
 
 // Execution reports feed realized outcomes back into cumulative policy state.
 const result = engine.applyExecutionReport(report);
+for (const outcome of result.accountPnls) {
+  console.log(`account P&L outcome for ${outcome.accountId.toString()}`);
+}
+for (const outcome of result.accountAdjustments) {
+  console.log(`account adjustment from group ${outcome.policyGroupId}`);
+}
 if (result.accountBlocks.length > 0) {
   console.log("halt new orders until the blocked state is cleared");
 }
@@ -1177,6 +1247,13 @@ if (result.accountBlocks.length > 0) {
 ```cpp
 // Execution reports feed realized outcomes back into cumulative policy state.
 const openpit::PostTradeResult result = engine.ApplyExecutionReport(report);
+for (const auto& outcome : result.accountPnls) {
+  std::cerr << "account P&L outcome for " << outcome.accountId.Raw() << '\n';
+}
+for (const auto& outcome : result.accountAdjustments) {
+  std::cerr << "account adjustment from group "
+            << outcome.policyGroupId.Raw() << '\n';
+}
 if (!result.accountBlocks.empty()) {
   std::cerr << "halt new orders until the blocked state is cleared\n";
 }
@@ -1190,6 +1267,15 @@ if (!result.accountBlocks.empty()) {
 <!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 let result = engine.apply_execution_report(&report);
+for outcome in &result.account_pnls {
+    eprintln!("account P&L outcome for {}", outcome.account_id);
+}
+for outcome in &result.account_adjustments {
+    eprintln!(
+        "account adjustment from group {}",
+        outcome.policy_group_id.value()
+    );
+}
 if !result.account_blocks.is_empty() {
     eprintln!("halt new orders until the blocked state is cleared");
 }
@@ -1201,8 +1287,9 @@ if !result.account_blocks.is_empty() {
 
 - OpenPit is in-memory. Persistence belongs to the host system.
 - OpenPit does not route orders or talk to venues.
-- OpenPit does not calculate realized P&L from raw fills. The caller sends
-  realized outcomes through execution reports.
+- Most policies consume caller-supplied realized outcomes. Spot Funds is the
+  exception: it derives independent position and account P&L from reconciled
+  fills, cost basis, fees, account currency, and available FX quotes.
 - A shared engine instance behaves according to the chosen sync mode (full,
   local, or account). See [Threading Contract](Threading-Contract) for the
   per-mode contract.

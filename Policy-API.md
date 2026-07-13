@@ -50,6 +50,10 @@ The Go SDK exposes:
   `pretrade.NewUnsafeFastClientPreTradePolicy`;
 - built-in native policies are registered via the `Builtin` builder method.
 
+The post-trade hook returns account blocks and may push group-tagged
+account-adjustment and account-PnL outcomes into `pretrade.PostTradeAdjustments`
+and `pretrade.PostTradePnls`. The three channels are independent.
+
 ### Python Interface
 
 Python exposes a unified policy class over record-style `openpit.Order` and
@@ -62,7 +66,9 @@ Business outcomes are returned, not raised:
 
 - start stage returns `Iterable[PolicyReject]`
 - main stage returns `PolicyPreTradeResult`
-- account adjustment returns `PolicyDecision | Iterable[PolicyReject] | tuple[Mutation, ...] | None`
+- account adjustment returns `PolicyAccountAdjustmentResult`; its independent
+  `rejects`, `mutations`, `account_blocks`, and `account_adjustments` channels may
+  be omitted or empty for a no-op
 
 Policies can register:
 
@@ -85,7 +91,7 @@ execution-report model types:
   `applyAccountAdjustment(ctx, accountId, adjustment)`.
 
 Business outcomes are returned as `PolicyReject`, `PolicyPreTradeResult`,
-`PolicyDecision`, and mutation values. A thrown callback exception is an API
+`PolicyAccountAdjustmentResult`, `PolicyDecision`, and mutation values. A thrown callback exception is an API
 failure and is re-thrown to the caller. Each policy receives a fresh clone of
 the submitted order or report, including host-specific fields; account
 adjustments use the concrete OpenPit `AccountAdjustment` model.
@@ -106,10 +112,12 @@ detected at compile time; any other hook is registered as null and treated as
   register mutations or push lock prices / outcomes into the collectors
 - optional read-only main dry-run:
   `void PerformPreTradeCheckDryRun(const Context&, tx::Mutations&, Result&, PolicyDecision&) const`
-- post-trade: `std::vector<accounts::AccountBlock> ApplyExecutionReport(const PostTradeContext&, const ExecutionReport&, PostTradeAdjustments&) const` -
-  return the account blocks to raise, optionally pushing group-tagged outcomes
-- account adjustment: `PolicyDecision ApplyAccountAdjustment(const accountadjustment::Context&, param::AccountId, const accountadjustment::AccountAdjustment&, tx::Mutations&, AccountOutcomes&) const` -
-  validate one adjustment, optionally registering mutations and pushing outcomes
+- post-trade: `std::vector<accounts::AccountBlock> ApplyExecutionReport(const PostTradeContext&, const ExecutionReport&, PostTradeAdjustments&, PostTradePnls&) const` -
+  return the account blocks raised, optionally pushing group-tagged adjustment
+  and account-PnL outcomes into the two collectors
+- account adjustment: `PolicyAccountAdjustmentResult ApplyAccountAdjustment(const accountadjustment::Context&, param::AccountId, const accountadjustment::AccountAdjustment&, tx::Mutations&, AccountOutcomes&) const` -
+  validate one adjustment, optionally registering mutations and pushing outcomes;
+  return accepted account blocks through the result's `accountBlocks`
 
 Those are the direct `CustomPolicy<Handler>` signatures. A typed
 `PolicyAdapter` client policy additionally exposes `Name()` and prepends
@@ -271,6 +279,7 @@ func (p *NotionalCapPolicy) ApplyExecutionReport(
  pretrade.PostTradeContext,
  model.ExecutionReport,
  pretrade.PostTradeAdjustments,
+ pretrade.PostTradePnls,
 ) []reject.AccountBlock {
  return nil
 }
@@ -281,8 +290,8 @@ func (p *NotionalCapPolicy) ApplyAccountAdjustment(
  model.AccountAdjustment,
  tx.Mutations,
  pretrade.AccountOutcomes,
-) []reject.Reject {
- return nil
+) (pretrade.PolicyAccountAdjustmentResult, []reject.Reject) {
+ return pretrade.PolicyAccountAdjustmentResult{}, nil
 }
 ```
 
@@ -293,8 +302,6 @@ func (p *NotionalCapPolicy) ApplyAccountAdjustment(
 
 <!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
-import typing
-
 import openpit
 
 
@@ -304,11 +311,9 @@ class NotionalCapPolicy(openpit.pretrade.Policy):
         self._max_abs_notional = max_abs_notional
 
     @property
-    @typing.override
     def name(self) -> str:
         return "NotionalCapPolicy"
 
-    @typing.override
     def perform_pre_trade_check(
         self,
         ctx: openpit.pretrade.Context,
@@ -349,7 +354,6 @@ class NotionalCapPolicy(openpit.pretrade.Policy):
         # This policy only validates. It does not reserve mutable state.
         return openpit.pretrade.PolicyPreTradeResult.accept()
 
-    @typing.override
     def apply_execution_report(
         self,
         ctx: openpit.pretrade.PostTradeContext,
@@ -579,13 +583,16 @@ class NotionalCapPolicy {
     // This policy only validates. It does not reserve mutable state.
   }
 
-  [[nodiscard]] std::vector<openpit::accounts::AccountBlock> ApplyExecutionReport(
+  [[nodiscard]] std::vector<openpit::accounts::AccountBlock>
+  ApplyExecutionReport(
       const openpit::pretrade::PostTradeContext& context,
       const openpit::ExecutionReport& report,
-      openpit::pretrade::PostTradeAdjustments& adjustments) const {
+      openpit::pretrade::PostTradeAdjustments& adjustments,
+      openpit::pretrade::PostTradePnls& pnls) const {
     static_cast<void>(context);
     static_cast<void>(report);
     static_cast<void>(adjustments);
+    static_cast<void>(pnls);
     return {};
   }
 
@@ -815,6 +822,7 @@ func (p *ReserveThenValidatePolicy) ApplyExecutionReport(
  pretrade.PostTradeContext,
  model.ExecutionReport,
  pretrade.PostTradeAdjustments,
+ pretrade.PostTradePnls,
 ) []reject.AccountBlock {
  return nil
 }
@@ -825,8 +833,8 @@ func (p *ReserveThenValidatePolicy) ApplyAccountAdjustment(
  model.AccountAdjustment,
  tx.Mutations,
  pretrade.AccountOutcomes,
-) []reject.Reject {
- return nil
+) (pretrade.PolicyAccountAdjustmentResult, []reject.Reject) {
+ return pretrade.PolicyAccountAdjustmentResult{}, nil
 }
 ```
 
@@ -837,8 +845,6 @@ func (p *ReserveThenValidatePolicy) ApplyAccountAdjustment(
 
 <!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
-import typing
-
 import openpit
 
 
@@ -848,11 +854,9 @@ class ReserveThenValidatePolicy(openpit.pretrade.Policy):
         self._limit = openpit.param.Volume(50.0)
 
     @property
-    @typing.override
     def name(self) -> str:
         return "ReserveThenValidatePolicy"
 
-    @typing.override
     def perform_pre_trade_check(
         self,
         ctx: openpit.pretrade.Context,
@@ -892,7 +896,6 @@ class ReserveThenValidatePolicy(openpit.pretrade.Policy):
 
         return openpit.pretrade.PolicyPreTradeResult.accept(mutations=[rollback])
 
-    @typing.override
     def apply_execution_report(
         self,
         ctx: openpit.pretrade.PostTradeContext,
@@ -1023,13 +1026,16 @@ class ReserveThenValidatePolicy {
     }
   }
 
-  [[nodiscard]] std::vector<openpit::accounts::AccountBlock> ApplyExecutionReport(
+  [[nodiscard]] std::vector<openpit::accounts::AccountBlock>
+  ApplyExecutionReport(
       const openpit::pretrade::PostTradeContext& context,
       const openpit::ExecutionReport& report,
-      openpit::pretrade::PostTradeAdjustments& adjustments) const {
+      openpit::pretrade::PostTradeAdjustments& adjustments,
+      openpit::pretrade::PostTradePnls& pnls) const {
     static_cast<void>(context);
     static_cast<void>(report);
     static_cast<void>(adjustments);
+    static_cast<void>(pnls);
     return {};
   }
 
@@ -1170,11 +1176,13 @@ type StrategyReport struct {
 // StrategyTagPolicy rejects orders from blocked strategy tags.
 type StrategyTagPolicy struct{}
 
-func (p *StrategyTagPolicy) Close() {}
+func (*StrategyTagPolicy) Close() {}
 
-func (p *StrategyTagPolicy) Name() string { return "StrategyTagPolicy" }
+func (*StrategyTagPolicy) Name() string { return "StrategyTagPolicy" }
 
-func (p *StrategyTagPolicy) PolicyGroupID() model.PolicyGroupID { return model.DefaultPolicyGroupID }
+func (*StrategyTagPolicy) PolicyGroupID() model.PolicyGroupID {
+ return model.DefaultPolicyGroupID
+}
 
 func (p *StrategyTagPolicy) CheckPreTradeStart(
  _ pretrade.Context,
@@ -1192,7 +1200,7 @@ func (p *StrategyTagPolicy) CheckPreTradeStart(
  return nil
 }
 
-func (p *StrategyTagPolicy) PerformPreTradeCheck(
+func (*StrategyTagPolicy) PerformPreTradeCheck(
  pretrade.Context,
  StrategyOrder,
  tx.Mutations,
@@ -1201,22 +1209,23 @@ func (p *StrategyTagPolicy) PerformPreTradeCheck(
  return nil
 }
 
-func (p *StrategyTagPolicy) ApplyExecutionReport(
+func (*StrategyTagPolicy) ApplyExecutionReport(
  pretrade.PostTradeContext,
  StrategyReport,
  pretrade.PostTradeAdjustments,
+ pretrade.PostTradePnls,
 ) []reject.AccountBlock {
  return nil
 }
 
-func (p *StrategyTagPolicy) ApplyAccountAdjustment(
+func (*StrategyTagPolicy) ApplyAccountAdjustment(
  accountadjustment.Context,
  param.AccountID,
  model.AccountAdjustment,
  tx.Mutations,
  pretrade.AccountOutcomes,
-) []reject.Reject {
- return nil
+) (pretrade.PolicyAccountAdjustmentResult, []reject.Reject) {
+ return pretrade.PolicyAccountAdjustmentResult{}, nil
 }
 
 func main() {
@@ -1303,6 +1312,9 @@ class StrategyReport(openpit.ExecutionReport):
 
 
 class StrategyTagPolicy(openpit.pretrade.Policy):
+    def __init__(self) -> None:
+        self.last_venue_exec_id: str | None = None
+
     @property
     def name(self) -> str:
         return "StrategyTagPolicy"
@@ -1329,11 +1341,22 @@ class StrategyTagPolicy(openpit.pretrade.Policy):
             ]
         return []
 
+    def apply_execution_report(
+        self,
+        ctx: openpit.pretrade.PostTradeContext,
+        report: openpit.ExecutionReport,
+    ) -> openpit.pretrade.PostTradeResult | None:
+        del ctx
+        strategy_report = typing.cast(StrategyReport, report)
+        self.last_venue_exec_id = strategy_report.venue_exec_id
+        return None
 
+
+policy = StrategyTagPolicy()
 engine = (
     openpit.Engine.builder()
     .no_sync()
-    .pre_trade(StrategyTagPolicy())
+    .pre_trade(policy)
     .build()
 )
 
@@ -1365,6 +1388,26 @@ if not execute_result:
     raise RuntimeError(messages)
 
 execute_result.reservation.commit()
+
+order.strategy_tag = "blocked"
+blocked = engine.start_pre_trade(order=order)
+assert not blocked
+assert blocked.rejects[0].code == openpit.pretrade.RejectCode.COMPLIANCE_RESTRICTION
+
+report = StrategyReport(
+    operation=openpit.ExecutionReportOperation(
+        instrument=openpit.Instrument("AAPL", "USD"),
+        account_id=openpit.param.AccountId.from_int(99224416),
+        side=openpit.param.Side.BUY,
+    ),
+    financial_impact=openpit.FinancialImpact(
+        pnl=openpit.param.Pnl(0),
+        fee=openpit.param.Fee(0),
+    ),
+    venue_exec_id="venue-123",
+)
+engine.apply_execution_report(report=report)
+assert policy.last_venue_exec_id == "venue-123"
 ```
 
 </details>
@@ -1522,9 +1565,11 @@ class StrategyTagPolicy {
   ApplyExecutionReport(
       const openpit::pretrade::PostTradeContext& context,
       const StrategyReport& report,
-      openpit::pretrade::PostTradeAdjustments& adjustments) const {
+      openpit::pretrade::PostTradeAdjustments& adjustments,
+      openpit::pretrade::PostTradePnls& pnls) const {
     static_cast<void>(context);
     static_cast<void>(adjustments);
+    static_cast<void>(pnls);
     *m_appliedVenueExecId = report.venueExecId;
     return {};
   }
@@ -1624,47 +1669,35 @@ impl Deref for StrategyReport {
 
 </details>
 
-See [Custom Rust Types](Custom-Rust-Types) for full derive setup, manual trait
-implementations, and wrapper composition patterns.
+See [Custom Rust Types](Custom-Rust-Types) for the available derive setup,
+manual trait implementations, and wrapper-composition patterns.
 
 ## Blocking an Account from a Policy
 
-A policy can block an account (kill switch) directly from a callback through the
-context's `account control` handle. Once blocked, the engine rejects every later
-start stage for that account with `ACCOUNT BLOCKED`, without involving any
-policy start-check. Blocking is owned by the engine: the policy only asks the
-handle to record the block.
+An account-adjustment policy can accept a modification and report an account
+block in the same callback result. The engine commits the accepted batch, then
+records every reported block before `apply account adjustments` returns. Thus a
+caller that receives an account block already has a blocked account: every
+later start stage for it is rejected with `ACCOUNT BLOCKED`, without involving
+any policy start-check.
 
-Context availability differs by stage:
-
-- account-adjustment context: `account control` is always present.
-- pre-trade context (start and main stage): `account control` is optional. It is
-  present only when the engine exposes the account-block facility for the
-  order's account; otherwise it is absent.
-
-A policy may either block immediately, or capture the handle into a mutation
-rollback/commit closure to block on a deferred failure.
+Pre-trade contexts still expose an optional `account control` handle when the
+engine provides the account-block facility for an order's account. A pre-trade
+policy may use that handle immediately or from a mutation commit closure. An
+account-adjustment policy reports its block through its return value instead;
+it does not mutate account blocking as an unreported callback side effect.
 
 ### Language Surfaces
 
-- Go: the account-adjustment context exposes the same facility; block through
-  `ctx.AccountControl().Block(reject.NewAccountBlock(...))`.
-- Python: `ctx.account_control` is an `openpit.AccountControl | None` in
-  pre-trade callbacks and an `openpit.AccountControl` in the account-adjustment
-  callback. Block with
-  `ctx.account_control.block(openpit.pretrade.AccountBlock(policy=..., code=openpit.pretrade.RejectCode.ACCOUNT_BLOCKED, reason=..., details=...))`.
-- JavaScript: `ctx.accountControl` is optional in pre-trade callbacks and always
-  present in the account-adjustment callback. Block with
-  `ctx.accountControl.block(new AccountBlock(...))`.
-- C++: `context.AccountControl()` returns a
-  `std::optional<accounts::AccountControl>` in the pre-trade context and an
-  `accounts::AccountControl` directly in the account-adjustment context. Block
-  from the latter with
-  `context.AccountControl().Block(accounts::AccountBlock(RejectCode::AccountBlocked, policy, reason, details))`.
-- Rust: `ctx.account_control` is an `Option<AccountControl<..>>` in
-  `PreTradeContext` and an `AccountControl<..>` in `AccountAdjustmentContext`.
-  Block with `account_control.block(AccountBlock::new(policy, code, reason, details))`
-  using `openpit::pretrade::{AccountBlock, RejectCode}`.
+- Go: return `pretrade.PolicyAccountAdjustmentResult` with
+  `AccountBlocks: []reject.AccountBlock{...}` and no rejects.
+- Python: return
+  `openpit.pretrade.PolicyAccountAdjustmentResult(account_blocks=(openpit.pretrade.AccountBlock(...),))`.
+- JavaScript: return a `PolicyAccountAdjustmentResult` object with an
+  `accountBlocks` array.
+- C++: return `openpit::pretrade::PolicyAccountAdjustmentResult` and append an
+  `accounts::AccountBlock` to `accountBlocks`.
+- Rust: return `Ok(PolicyAccountAdjustmentResult { account_adjustments: Vec::new(), account_blocks: vec![AccountBlock::new(...)] })`.
 
 ### Example: Block an Account from an Adjustment Callback
 
@@ -1705,24 +1738,26 @@ func (*BlockOnAdjustmentPolicy) ApplyExecutionReport(
  pretrade.PostTradeContext,
  model.ExecutionReport,
  pretrade.PostTradeAdjustments,
+ pretrade.PostTradePnls,
 ) []reject.AccountBlock {
  return nil
 }
 
 func (p *BlockOnAdjustmentPolicy) ApplyAccountAdjustment(
- ctx accountadjustment.Context,
+ _ accountadjustment.Context,
  _ param.AccountID,
  _ model.AccountAdjustment,
  _ tx.Mutations,
  _ pretrade.AccountOutcomes,
-) []reject.Reject {
- ctx.AccountControl().Block(reject.NewAccountBlock(
-  reject.CodeAccountBlocked,
-  p.Name(),
-  "blocked via account control",
-  "custom policy blocked the account from a callback",
- ))
- return nil
+) (pretrade.PolicyAccountAdjustmentResult, []reject.Reject) {
+ return pretrade.PolicyAccountAdjustmentResult{
+  AccountBlocks: []reject.AccountBlock{reject.NewAccountBlock(
+   reject.CodeAccountBlocked,
+   p.Name(),
+   "blocked by account-adjustment policy",
+   "custom policy reported an account block from a callback",
+  )},
+ }, nil
 }
 ```
 
@@ -1743,30 +1778,29 @@ class BlockOnAdjustmentPolicy(openpit.pretrade.Policy):
 
     def apply_account_adjustment(
         self,
-        ctx: openpit.AccountAdjustmentContext,
+        _ctx: openpit.AccountAdjustmentContext,
         account_id: openpit.param.AccountId,
         adjustment: openpit.AccountAdjustment,
-    ) -> None:
+    ) -> openpit.pretrade.PolicyAccountAdjustmentResult:
         del account_id, adjustment
-        # The adjustment context always exposes the account-block facility.
-        control: openpit.AccountControl = ctx.account_control
-        control.block(
-            openpit.pretrade.AccountBlock(
-                policy=self.name,
-                code=openpit.pretrade.RejectCode.ACCOUNT_BLOCKED,
-                reason="blocked via account_control",
-                details="custom policy blocked the account from a callback",
-            )
+        return openpit.pretrade.PolicyAccountAdjustmentResult(
+            account_blocks=(
+                openpit.pretrade.AccountBlock(
+                    policy=self.name,
+                    code=openpit.pretrade.RejectCode.ACCOUNT_BLOCKED,
+                    reason="blocked by account-adjustment policy",
+                    details="custom policy reported an account block from a callback",
+                ),
+            ),
         )
-        return None
 
 
 engine = (
     openpit.Engine.builder().no_sync().pre_trade(policy=BlockOnAdjustmentPolicy()).build()
 )
 
-# Driving an adjustment triggers the block.
-engine.apply_account_adjustment(
+# The accepted adjustment reports a block that the engine has already recorded.
+result = engine.apply_account_adjustment(
     account_id=openpit.param.AccountId.from_int(99224416),
     adjustments=[
         openpit.AccountAdjustment(
@@ -1774,6 +1808,8 @@ engine.apply_account_adjustment(
         )
     ],
 )
+assert result.ok
+assert len(result.account_blocks) == 1
 
 # A later order on the same account is rejected with ACCOUNT_BLOCKED, without
 # any start-check involvement.
@@ -1803,7 +1839,10 @@ import { Engine } from "@openpit/engine";
 import { type AccountAdjustmentContext } from "@openpit/engine/accountadjustment";
 import { type AccountAdjustment } from "@openpit/engine/model";
 import { AccountId, TradeAmount } from "@openpit/engine/param";
-import { type Policy } from "@openpit/engine/pretrade";
+import {
+  type Policy,
+  type PolicyAccountAdjustmentResult,
+} from "@openpit/engine/pretrade";
 import { AccountBlock } from "@openpit/engine/reject";
 
 const blockOnAdjustmentPolicy: Policy = {
@@ -1818,22 +1857,18 @@ const blockOnAdjustmentPolicy: Policy = {
   },
 
   applyAccountAdjustment(
-    ctx: AccountAdjustmentContext,
-    accountId: AccountId,
-    adjustment: AccountAdjustment,
-  ) {
-    void accountId;
-    void adjustment;
-    // The adjustment context always exposes the account-block facility.
-    ctx.accountControl.block(
-      new AccountBlock(
+    _ctx: AccountAdjustmentContext,
+    _accountId: AccountId,
+    _adjustment: AccountAdjustment,
+  ): PolicyAccountAdjustmentResult {
+    return {
+      accountBlocks: [new AccountBlock(
         "BlockOnAdjustmentPolicy",
         "AccountBlocked",
-        "blocked via accountControl",
-        "custom policy blocked the account from a callback",
-      ),
-    );
-    return null;
+        "blocked by account-adjustment policy",
+        "custom policy reported an account block from a callback",
+      )],
+    };
   },
 };
 
@@ -1841,8 +1876,13 @@ const engine = Engine.builder()
   .preTrade(blockOnAdjustmentPolicy)
   .build();
 
-// Driving an adjustment triggers the block.
-engine.applyAccountAdjustment(99224416, [{ operation: { asset: "USD" } }]);
+// The accepted adjustment reports a block that the engine has already recorded.
+const adjustmentResult = engine.applyAccountAdjustment(99224416, [
+  { operation: { asset: "USD" } },
+]);
+if (!adjustmentResult.ok || adjustmentResult.accountBlocks.length !== 1) {
+  throw new Error("accepted adjustment must report one account block");
+}
 
 // A later order on the same account is rejected with AccountBlocked, without
 // any start-check involvement.
@@ -1866,25 +1906,26 @@ if (blocked.rejects[0]!.code !== "AccountBlocked") {
 
 </details>
 
-In C++ the account-adjustment hook receives an `accountadjustment::Context`
-whose `AccountControl()` is always present. The policy records the kill switch
-through it; the outcome is the same as the other bindings: once the account is
-blocked, every later start stage for it is rejected with `ACCOUNT_BLOCKED`,
-without involving any policy start-check.
+In C++, the account-adjustment hook returns the block in its policy result.
+The outcome is the same as the other bindings: before the accepted batch result
+is returned, the engine records the block, and every later start stage for that
+account is rejected with `ACCOUNT_BLOCKED` without involving a policy
+start-check.
 
 <details>
 <summary>C++</summary>
 
 <!-- Test mirror: pit/bindings/cpp/test/wiki/policy_api_test.cpp -->
 ```cpp
-// BlockOnAdjustmentPolicy blocks the adjusted account from its callback.
+// BlockOnAdjustmentPolicy accepts the adjustment and reports an account block.
 class BlockOnAdjustmentPolicy {
  public:
   [[nodiscard]] std::string_view Name() const noexcept {
     return "BlockOnAdjustmentPolicy";
   }
 
-  [[nodiscard]] openpit::pretrade::PolicyDecision ApplyAccountAdjustment(
+  [[nodiscard]] openpit::pretrade::PolicyAccountAdjustmentResult
+  ApplyAccountAdjustment(
       const openpit::accountadjustment::Context& context,
       openpit::param::AccountId accountId,
       const openpit::accountadjustment::AccountAdjustment& adjustment,
@@ -1894,12 +1935,13 @@ class BlockOnAdjustmentPolicy {
     static_cast<void>(adjustment);
     static_cast<void>(mutations);
     static_cast<void>(outcomes);
-    // The adjustment context always exposes the account-block facility.
-    context.AccountControl().Block(openpit::accounts::AccountBlock(
+    static_cast<void>(context);
+    openpit::pretrade::PolicyAccountAdjustmentResult result;
+    result.accountBlocks.emplace_back(
         openpit::pretrade::RejectCode::AccountBlocked, std::string(Name()),
-        "blocked via account control",
-        "custom policy blocked the account from a callback"));
-    return {};  // Accept the adjustment; the block is the side effect.
+        "blocked by account-adjustment policy",
+        "custom policy reported an account block from a callback");
+    return result;
   }
 };
 
@@ -1927,7 +1969,7 @@ openpit::Engine engine = builder.Build();
 const openpit::param::AccountId accountId =
     openpit::param::AccountId::FromUint64(99224416);
 
-// Driving an adjustment triggers the block.
+// The accepted adjustment reports a block that the engine has already recorded.
 openpit::accountadjustment::BalanceOperation balanceOp;
 balanceOp.asset = "USD";
 openpit::accountadjustment::AccountAdjustment adjustment;
@@ -1941,6 +1983,7 @@ const openpit::AdjustmentResult adjustmentResult = engine.ApplyAccountAdjustment
     accountId,
     std::vector<openpit::accountadjustment::AccountAdjustment>{adjustment});
 assert(adjustmentResult.Passed());
+assert(adjustmentResult.accountBlocks.size() == 1);
 
 // A later order on the same account is rejected with ACCOUNT_BLOCKED, without
 // any start-check involvement.
@@ -1969,20 +2012,22 @@ where
 
     fn apply_account_adjustment(
         &self,
-        ctx: &AccountAdjustmentContext<
+        _ctx: &AccountAdjustmentContext<
             <Sync as openpit::SyncMode>::StorageLockingPolicyFactory,
         >,
         _account_id: AccountId,
         _adjustment: &AccountAdjustment,
         _mutations: &mut Mutations,
-    ) -> Result<Vec<AccountOutcomeEntry>, Rejects> {
-        ctx.account_control.block(AccountBlock::new(
-            "BlockOnAdjustmentPolicy",
-            RejectCode::AccountBlocked,
-            "blocked via account control",
-            "custom policy blocked the account from a callback",
-        ));
-        Ok(Vec::new())
+    ) -> Result<PolicyAccountAdjustmentResult, Rejects> {
+        Ok(PolicyAccountAdjustmentResult {
+            account_adjustments: Vec::new(),
+            account_blocks: vec![AccountBlock::new(
+                "BlockOnAdjustmentPolicy",
+                RejectCode::AccountBlocked,
+                "blocked by account-adjustment policy",
+                "custom policy reported an account block from a callback",
+            )],
+        })
     }
 }
 ```
@@ -1996,16 +2041,19 @@ as its first argument. It carries the realized outcome of an execution report
 back into policy state and exposes a lazy account-group accessor for the
 report's account.
 
-- Go: `ApplyExecutionReport(ctx pretrade.PostTradeContext, report, adjustments)`.
-- Python: `apply_execution_report(self, ctx: openpit.pretrade.PostTradeContext, report)`.
-- JavaScript: `applyExecutionReport(ctx: PostTradeContext, report)`.
-- C++: `ApplyExecutionReport(const pretrade::PostTradeContext&, const R&, pretrade::PostTradeAdjustments&)`.
-- Rust: `apply_execution_report(&self, ctx: &PostTradeContext<..>, report: &R)`.
+- Go: `ApplyExecutionReport(ctx pretrade.PostTradeContext, report, adjustments, pnls) []reject.AccountBlock`; push account adjustments and account PnL into the two collectors.
+- Python: `apply_execution_report(self, ctx: openpit.pretrade.PostTradeContext, report) -> PostTradeResult | None`; return `account_blocks`, `account_pnls`, and `account_adjustments` in that result.
+- JavaScript: `applyExecutionReport(ctx: PostTradeContext, report) -> PostTradeResult | null | undefined`; return `accountBlocks`, `accountPnls`, and `accountAdjustments` in that result.
+- C++: `std::vector<accounts::AccountBlock> ApplyExecutionReport(const pretrade::PostTradeContext&, const R&, pretrade::PostTradeAdjustments&, pretrade::PostTradePnls&) const`.
+- Rust: `apply_execution_report(&self, ctx: &PostTradeContext<..>, report: &R) -> Option<PostTradeResult>`; return `account_blocks`, `account_pnls`, and `account_adjustments` in that result.
 
 Unlike the pre-trade and account-adjustment contexts, the post-trade context
-carries no `account control` handle: a post-trade kill switch is reported
-through the hook's return value (`AccountBlock` / `PostTradeResult`), as
-described in [Policies](Policies).
+carries no `account control` handle. Go and C++ report post-trade account blocks
+through the hook return and push account-adjustment and account-PnL outcomes
+into their collectors. Python, JavaScript, and Rust return all three independent
+channels as fields of `PostTradeResult`. The engine merges those per-policy
+results into the result returned to the caller, as described in
+[Policies](Policies).
 
 ### Reading the Account Group
 
@@ -2038,6 +2086,8 @@ used by [Pre-Trade Lock](Pre-Trade-Lock); see
 - [Account Groups](Account-Groups): account-group registry and the lazy
   `account group` accessor on the policy contexts
 - [Custom Go Types](Custom-Go-Types): Go ClientEngine and typed model composition
+- [Custom Python Types](Custom-Python-Types): Python model subclasses and
+  custom-policy callback typing
 - [Custom JS Types](Custom-JS-Types): JavaScript/TypeScript custom order and
   execution-report fields
 - [Custom Cpp Types](Custom-Cpp-Types): C++ typed model composition and adapters

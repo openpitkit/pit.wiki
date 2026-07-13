@@ -106,13 +106,13 @@ directory of the main repository.
 - [Domain Types](Domain-Types): Public value types, meanings, sign conventions,
   and leverage range
 - [Custom Go Types](Custom-Go-Types): Go ClientEngine and typed model composition
-- [Python Custom Models](Policy-API#python-custom-models): Preserve subclass
-  fields through policy callbacks
-- [Custom JS Types](Custom-JS-Types): Typed JavaScript policy examples on the
+- [Custom Python Types](Custom-Python-Types): Python model subclasses and
+  custom-policy callback typing
+- [Custom JS Types](Custom-JS-Types): Typed JavaScript policy payloads on the
   public SDK surface
 - [Custom Cpp Types](Custom-Cpp-Types): C++ typed model composition and
-  capability-trait adapters
-- [Custom Rust Types](Custom-Rust-Types): Manual capability traits and
+  policy adapters
+- [Custom Rust Types](Custom-Rust-Types): Rust capability traits and
   derive-based wrapper composition
 - [Async Engine (Go)](Async-Engine): Optional Go helper that turns an
   `AccountSync` engine into a future-based concurrent facade with

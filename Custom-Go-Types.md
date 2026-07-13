@@ -43,8 +43,12 @@ receive the typed value directly.
 <!-- markdownlint-disable MD013 -->
 | Interface | Typed callbacks |
 | --- | --- |
-| `pretrade.ClientPreTradePolicy[Order, Report]` | `PolicyGroupID() model.PolicyGroupID`, `CheckPreTradeStart(Context, Order)`, `PerformPreTradeCheck(Context, Order, tx.Mutations, pretrade.Result)`, `ApplyExecutionReport(pretrade.PostTradeContext, Report, pretrade.PostTradeAdjustments)`, `ApplyAccountAdjustment(accountadjustment.Context, param.AccountID, model.AccountAdjustment, tx.Mutations, pretrade.AccountOutcomes)` |
+| `pretrade.ClientPreTradePolicy[Order, Report]` | `PolicyGroupID() model.PolicyGroupID`, `CheckPreTradeStart(Context, Order)`, `PerformPreTradeCheck(Context, Order, tx.Mutations, pretrade.Result)`, `ApplyExecutionReport(pretrade.PostTradeContext, Report, pretrade.PostTradeAdjustments, pretrade.PostTradePnls) []reject.AccountBlock`, `ApplyAccountAdjustment(accountadjustment.Context, param.AccountID, model.AccountAdjustment, tx.Mutations, pretrade.AccountOutcomes) (pretrade.PolicyAccountAdjustmentResult, []reject.Reject)` |
 <!-- markdownlint-enable MD013 -->
+
+`ApplyExecutionReport` returns account blocks and may push group-tagged
+account-adjustment and account-PnL outcomes into the two collectors. The return
+value and both collectors are independent channels.
 
 Account adjustments always use `model.AccountAdjustment`, regardless of the
 client type - the adjustment payload is not routed through the client typing
@@ -60,111 +64,13 @@ system.
 | `NewClientEngineBuilder[Order, Report, Adjustment]()` | all three |
 <!-- markdownlint-enable MD013 -->
 
-## Example
+## Canonical Safe Example
 
-### Step 1 - define the custom types
-
-Embed the SDK model type to inherit its payload interface automatically:
-
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
-```go
-type StrategyOrder struct {
-    model.Order           // EngineOrder() is promoted automatically
-    StrategyTag string
-}
-
-type StrategyReport struct {
-    model.ExecutionReport // EngineExecutionReport() is promoted automatically
-    VenueExecID string
-}
-```
-
-### Step 2 - write the start-stage policy
-
-The policy is parameterized over both custom types. Callbacks receive the
-typed value directly - no cast required:
-
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
-```go
-type StrategyTagPolicy struct{}
-
-func (*StrategyTagPolicy) Close() {}
-func (*StrategyTagPolicy) Name() string { return "StrategyTagPolicy" }
-
-func (*StrategyTagPolicy) PolicyGroupID() model.PolicyGroupID {
-    return model.DefaultPolicyGroupID
-}
-
-func (p *StrategyTagPolicy) CheckPreTradeStart(
-    _ pretrade.Context,
-    order StrategyOrder,
-) []reject.Reject {
-    if order.StrategyTag == "blocked" {
-        return reject.NewSingleItemList(
-            reject.CodeComplianceRestriction,
-            p.Name(),
-            "strategy blocked",
-            fmt.Sprintf("strategy tag %q is not allowed", order.StrategyTag),
-            reject.ScopeOrder,
-        )
-    }
-    return nil
-}
-
-func (*StrategyTagPolicy) PerformPreTradeCheck(
-    pretrade.Context,
-    StrategyOrder,
-    tx.Mutations,
-    pretrade.Result,
-) []reject.Reject {
-    return nil
-}
-
-func (*StrategyTagPolicy) ApplyExecutionReport(
-    pretrade.PostTradeContext,
-    StrategyReport,
-    pretrade.PostTradeAdjustments,
-) []reject.AccountBlock {
-    return nil
-}
-
-func (*StrategyTagPolicy) ApplyAccountAdjustment(
-    accountadjustment.Context,
-    param.AccountID,
-    model.AccountAdjustment,
-    tx.Mutations,
-    pretrade.AccountOutcomes,
-) []reject.Reject {
-    return nil
-}
-```
-
-### Step 3 - build and use the engine
-
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
-```go
-engine, err := NewClientPreTradeEngineBuilder[StrategyOrder, StrategyReport]().
-    FullSync().
-    PreTrade(&StrategyTagPolicy{}).
-    Build()
-if err != nil {
-    return err
-}
-defer engine.Stop()
-
-order := StrategyOrder{Order: model.NewOrder(), StrategyTag: "alpha"}
-request, rejects, err := engine.StartPreTrade(order)
-if err != nil || rejects != nil {
-    // handle error or reject
-}
-defer request.Close()
-
-reservation, rejects, err := request.Execute()
-if err != nil || rejects != nil {
-    // handle error or reject
-}
-reservation.CommitAndClose()
-```
+The runnable [Policy API - Go Custom Models](Policy-API#go-custom-models)
+example uses the checked callback path. It is the default integration path;
+`UnsafeFastClientPayloadCallbacks` is intentionally documented below without a
+separate runnable example because it is valid only for a caller-controlled
+submission path.
 
 ## Lifecycle / Payload Contract
 
@@ -183,18 +89,11 @@ releases it synchronously:
 All policy callbacks run synchronously within the same call, so policies
 can read the typed payload freely without extending its lifetime.
 
-### UnsafeFastClientPayloadCallbacks
+## UnsafeFastClientPayloadCallbacks
 
 By default, each callback adapter validates that the arriving payload type
 matches the builder's declared types. When only one payload type flows
-through the engine, this validation can be skipped:
-
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
-```go
-builder := NewClientPreTradeEngineBuilder[StrategyOrder, StrategyReport](
-    UnsafeFastClientPayloadCallbacks(),
-)
-```
+through the engine, this validation can be skipped.
 
 A missing or mismatched payload then panics instead of producing a reject.
 Use this only when the submission path is fully controlled by the caller.
@@ -205,6 +104,8 @@ Custom Go types follow the OpenPit threading contract: concurrent calls
 on the same engine handle are safe under `FullSync()`, forbidden under
 `NoSync()`, and under `AccountSync()` safe only when the caller
 guarantees that calls for the same account are never concurrent. If the
+engine uses `FullSync()`, callbacks for one account may interleave; storage
+access safety does not make a multi-step callback or engine call atomic. If the
 custom type holds state shared across SDK calls (atomics, a
 mutex-protected struct, etc.), align that state's thread-safety with the
 sync mode chosen on the engine builder. See
@@ -221,5 +122,8 @@ submitting call.
   flow
 - [Policy API](Policy-API): custom policy hooks, language interfaces, and
   rollback patterns
+- [Custom Python Types](Custom-Python-Types): Python model subclasses
+- [Custom JS Types](Custom-JS-Types): typed JavaScript policy payloads
+- [Custom Cpp Types](Custom-Cpp-Types): C++ polymorphic client payloads
 - [Custom Rust Types](Custom-Rust-Types): Rust capability traits and
   derive-based composition

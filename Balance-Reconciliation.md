@@ -39,7 +39,7 @@ that changes how you reconcile it:
 - **`commit` and `rollback` themselves report nothing.** The outcome is delivered
   once, on the reservation. `commit` only makes the already-applied reserve
   durable; `rollback` releases it. Neither returns a fresh outcome list.
-- **Reservations now emit an `incoming` leg.** A buy reservation produces two
+- **Reservations emit an `incoming` leg.** A buy reservation produces two
   outcome entries: one for the settlement asset (`available` down, `held` up)
   and one for the base asset (`incoming` up). A priced sell reservation produces
   an entry for the underlying asset (`available` down, `held` up) and an entry
@@ -81,7 +81,7 @@ must track. See [Account Blocks Are State Too](#account-blocks-are-state-too).
 
 The example below seeds an account twice. The first seed sets available funds to
 `10000`, so both `delta` and `absolute` read `10000`. The second seed raises the
-target to `15000`: now `delta` is `5000` (the change) while `absolute` is `15000`
+target to `15000`: `delta` is `5000` (the change) while `absolute` is `15000`
 (the new level). Bookkeeping that added `absolute` instead of `delta` would
 double-count.
 
@@ -119,13 +119,13 @@ seed := func(amount string) model.AccountAdjustment {
 }
 
 // First seed: available USD goes from 0 to 10000.
-_, firstOutcomes, err := engine.ApplyAccountAdjustment(
+firstResult, err := engine.ApplyAccountAdjustment(
     accountID, []model.AccountAdjustment{seed("10000")},
 )
 if err != nil {
     panic(err)
 }
-firstUSD, _ := firstOutcomes[0].Entry.Balance.Get()
+firstUSD, _ := firstResult.Outcomes[0].Entry.Balance.Get()
 want10000, _ := param.NewPositionSizeFromString("10000")
 if !firstUSD.Delta.Equal(want10000) {
     panic("unexpected delta")
@@ -135,13 +135,13 @@ if !firstUSD.Absolute.Equal(want10000) {
 }
 
 // Second seed: available USD goes from 10000 to 15000.
-_, secondOutcomes, err := engine.ApplyAccountAdjustment(
+secondResult, err := engine.ApplyAccountAdjustment(
     accountID, []model.AccountAdjustment{seed("15000")},
 )
 if err != nil {
     panic(err)
 }
-secondUSD, _ := secondOutcomes[0].Entry.Balance.Get()
+secondUSD, _ := secondResult.Outcomes[0].Entry.Balance.Get()
 // delta is the change to add to your own ledger; absolute is just a snapshot.
 want5000, _ := param.NewPositionSizeFromString("5000")
 want15000, _ := param.NewPositionSizeFromString("15000")
@@ -237,12 +237,13 @@ console.log(usd.delta.toString(), usd.absolute.toString()); // => "5000" "15000"
 
 <!-- Test mirror: pit/bindings/cpp/test/wiki/balance_reconciliation_test.cpp -->
 ```cpp
-#include "openpit/account_adjustment.hpp"
+#include "openpit/accountadjustment/account_adjustment.hpp"
 #include "openpit/engine.hpp"
 #include "openpit/param.hpp"
 #include "openpit/pretrade/pretrade.hpp"
 
 #include <cassert>
+#include <vector>
 
 namespace aa = openpit::accountadjustment;
 namespace param = openpit::param;
@@ -257,7 +258,7 @@ const param::AccountId accountId = param::AccountId::FromUint64(99224416);
 auto seed = [](const char* amount) {
     aa::AccountAdjustment adj;
     aa::BalanceOperation op;
-    op.asset = param::Asset("USD");
+    op.asset = "USD";
     adj.operation = aa::Operation::OfBalance(op);
     aa::Amount amountGroup;
     amountGroup.balance =
@@ -270,6 +271,8 @@ auto seed = [](const char* amount) {
 const openpit::AdjustmentResult firstResult = engine.ApplyAccountAdjustment(
     accountId, std::vector<aa::AccountAdjustment>{seed("10000")});
 assert(firstResult.Passed());
+assert(firstResult.accountAdjustmentOutcomes.size() == 1);
+assert(firstResult.accountAdjustmentOutcomes[0].entry.balance);
 const aa::OutcomeAmount& firstUSD =
     *firstResult.accountAdjustmentOutcomes[0].entry.balance;
 assert(firstUSD.delta == param::PositionSize::FromString("10000"));
@@ -279,6 +282,8 @@ assert(firstUSD.absolute == param::PositionSize::FromString("10000"));
 const openpit::AdjustmentResult secondResult = engine.ApplyAccountAdjustment(
     accountId, std::vector<aa::AccountAdjustment>{seed("15000")});
 assert(secondResult.Passed());
+assert(secondResult.accountAdjustmentOutcomes.size() == 1);
+assert(secondResult.accountAdjustmentOutcomes[0].entry.balance);
 const aa::OutcomeAmount& secondUSD =
     *secondResult.accountAdjustmentOutcomes[0].entry.balance;
 // delta is the change to add to your own ledger; absolute is just a snapshot.
@@ -304,7 +309,9 @@ use openpit::{
 // Report and account-adjustment shapes composed from public SDK wrappers.
 type SpotReport = WithExecutionReportOperation<WithExecutionReportFillDetails<()>>;
 type SpotAdjustment = WithAccountAdjustmentAmount<
-    WithAccountAdjustmentBounds<WithAccountAdjustmentBalanceOperation<()>>,
+    WithAccountAdjustmentBounds<
+        WithAccountAdjustmentBalanceOperation<openpit::AccountAdjustmentAmount>,
+    >,
 >;
 
 let builder = Engine::builder::<OrderOperation, SpotReport, SpotAdjustment>().full_sync();
@@ -324,11 +331,10 @@ let seed = |amount: &str| -> Result<
     Ok(WithAccountAdjustmentAmount {
         inner: WithAccountAdjustmentBounds {
             inner: WithAccountAdjustmentBalanceOperation {
-                inner: (),
+                inner: AccountAdjustmentAmount::default(),
                 operation: AccountAdjustmentBalanceOperation {
                     asset: Asset::new("USD")?,
                     average_entry_price: None,
-                    realized_pnl: None,
                 },
             },
             bounds: AccountAdjustmentBounds::default(),
@@ -365,7 +371,7 @@ Keep the durable copy in your own database and reconcile it with deltas:
 1. **On startup, replay your ledger into the engine.** Read each account's
    persisted balance from your database and apply it through the
    [account adjustment](Account-Adjustments) pipeline. The engine and your store
-   now start aligned. Replay **all** of `available`, `held`, and `incoming`, not
+   start aligned. Replay **all** of `available`, `held`, and `incoming`, not
    just spendable funds — and for any order still working at shutdown, also
    reload its persisted [pre-trade lock](Pre-Trade-Lock) so its fills still
    reconcile. See [Pre-Trade Lock → Surviving a Restart](Pre-Trade-Lock#surviving-a-restart).
@@ -390,9 +396,9 @@ not the other, not that `absolute` is wrong.
 
 Balances are not the only in-memory state the engine holds. When a policy
 emits a reject with `scope = account` from any pre-trade stage, or when
-`apply execution report` returns a non-empty `account blocks` list (a kill
-switch), the engine **latches a block** for that account in its internal
-blocked-accounts registry. Every later request for that account is then
+`apply execution report` returns a `PostTradeResult` with non-empty account
+blocks (a kill switch), the engine **latches a block** for that account in its
+internal blocked-accounts registry. Every later request for that account is then
 short-circuited before any policy runs. See
 [Account Blocking by Engine](Policies#account-blocking-by-engine) for the full
 mechanics.

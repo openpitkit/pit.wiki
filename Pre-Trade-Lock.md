@@ -127,7 +127,7 @@ seed, _ := model.NewAccountAdjustmentFromValues(model.AccountAdjustmentValues{
         }),
     ),
 })
-if _, _, err := engine.ApplyAccountAdjustment(
+if _, err := engine.ApplyAccountAdjustment(
     accountID, []model.AccountAdjustment{seed},
 ); err != nil {
     panic(err)
@@ -335,7 +335,16 @@ const post = engine.applyExecutionReport({
 
 <!-- Test mirror: pit/bindings/cpp/test/wiki/pre_trade_lock_test.cpp -->
 ```cpp
+#include "openpit/accountadjustment/account_adjustment.hpp"
+#include "openpit/engine.hpp"
+#include "openpit/model.hpp"
+#include "openpit/param.hpp"
+#include "openpit/pretrade/pretrade.hpp"
+
 #include <cassert>
+#include <string>
+#include <utility>
+#include <vector>
 
 // Limit-only spot funds: the lock price is required to reconcile fills.
 openpit::EngineBuilder builder(openpit::SyncPolicy::None);
@@ -348,7 +357,7 @@ const openpit::param::AccountId accountId =
 // Seed 10000 USD so the buy can be reserved.
 openpit::accountadjustment::AccountAdjustment seed;
 openpit::accountadjustment::BalanceOperation balanceOp;
-balanceOp.asset = openpit::param::Asset("USD");
+balanceOp.asset = "USD";
 seed.operation =
     openpit::accountadjustment::Operation::OfBalance(std::move(balanceOp));
 openpit::accountadjustment::Amount seedAmount;
@@ -356,11 +365,10 @@ seedAmount.balance = openpit::param::AdjustmentAmount::OfAbsolute(
     openpit::param::PositionSize::FromString("10000"));
 seed.amount = std::move(seedAmount);
 
-assert(engine
-           .ApplyAccountAdjustment(
-               accountId,
-               std::vector<openpit::accountadjustment::AccountAdjustment>{seed})
-           .Passed());
+const openpit::AdjustmentResult seedResult = engine.ApplyAccountAdjustment(
+    accountId,
+    std::vector<openpit::accountadjustment::AccountAdjustment>{seed});
+assert(seedResult.Passed());
 
 // Buy 10 AAPL @ 200 holds 2000 USD and records the lock price (200).
 openpit::model::Order order = openpit::model::Order::Limit(
@@ -374,50 +382,36 @@ openpit::pretrade::ExecuteResult result = engine.ExecutePreTrade(order);
 assert(result.Passed());
 
 // Persist the lock with its built-in JSON serialization before committing.
-openpit::pretrade::PreTradeLock lock(
-    openpit_pretrade_pre_trade_reservation_get_lock(
-        result.reservation->Get()));
+const openpit::pretrade::PreTradeLock lock = result.reservation->Lock();
 const std::string payload = lock.ToJson();
+assert(!payload.empty());
 result.reservation->Commit();
 
 // --- After a process restart, rebuild the lock from your store. ---
 openpit::pretrade::PreTradeLock restored =
     openpit::pretrade::PreTradeLock::FromJson(payload);
+assert(!restored.IsEmpty());
 
 // The final fill must carry the restored lock so the policy reconciles the
 // 2000 USD it held against the real fill instead of blocking the account.
-// Keep the instrument alive so its string views remain valid for the call.
-const openpit::model::Instrument fillInstrument("AAPL", "USD");
-OpenPitExecutionReport raw{};
-raw.operation.is_set = true;
-raw.operation.value.instrument = fillInstrument.Raw();
-raw.operation.value.account_id.value = accountId.Raw();
-raw.operation.value.account_id.is_set = true;
-raw.operation.value.side = OpenPitParamSide_Buy;
-raw.fill.is_set = true;
-raw.fill.value.last_trade.is_set = true;
-raw.fill.value.last_trade.value.price =
-    openpit::param::Price::FromString("200").Raw();
-raw.fill.value.last_trade.value.quantity =
-    openpit::param::Quantity::FromString("10").Raw();
-raw.fill.value.leaves_quantity.is_set = true;
-raw.fill.value.leaves_quantity.value =
-    openpit::param::Quantity::FromString("0").Raw();
-raw.fill.value.lock = restored.Get();
-raw.fill.value.is_final.is_set = true;
-raw.fill.value.is_final.value = true;
+openpit::model::ExecutionReportOperation operation;
+operation.instrument = openpit::model::Instrument("AAPL", "USD");
+operation.accountId = accountId;
+operation.side = openpit::model::Side::Buy;
 
-OpenPitPretradeAccountBlockList* blocks = nullptr;
-OpenPitAccountAdjustmentOutcomeList* fillOutcomes = nullptr;
-OpenPitSharedString* error = nullptr;
-openpit_engine_apply_execution_report(engine.Get(), &raw, &blocks,
-                                      &fillOutcomes, &error);
-if (blocks != nullptr) {
-  openpit_pretrade_destroy_account_block_list(blocks);
-}
-if (fillOutcomes != nullptr) {
-  openpit_destroy_account_adjustment_outcome_list(fillOutcomes);
-}
+openpit::model::Fill fill;
+fill.lastTrade =
+    openpit::model::Trade(openpit::param::Price::FromString("200"),
+                          openpit::param::Quantity::FromString("10"));
+fill.leavesQuantity = openpit::param::Quantity::FromString("0");
+fill.isFinal = true;
+
+openpit::model::ExecutionReport report;
+report.operation = std::move(operation);
+report.fill = std::move(fill);
+const openpit::PostTradeResult postTradeResult =
+    engine.ApplyExecutionReport(report, restored);
+assert(postTradeResult.accountBlocks.empty());
 ```
 
 </details>
@@ -442,7 +436,9 @@ use openpit::{
 
 type SpotReport = WithExecutionReportOperation<WithExecutionReportFillDetails<()>>;
 type SpotAdjustment = WithAccountAdjustmentAmount<
-    WithAccountAdjustmentBounds<WithAccountAdjustmentBalanceOperation<()>>,
+    WithAccountAdjustmentBounds<
+        WithAccountAdjustmentBalanceOperation<openpit::AccountAdjustmentAmount>,
+    >,
 >;
 
 let builder = Engine::builder::<OrderOperation, SpotReport, SpotAdjustment>().full_sync();
@@ -460,11 +456,10 @@ let instrument = Instrument::new(Asset::new("AAPL")?, Asset::new("USD")?);
 let seed = WithAccountAdjustmentAmount {
     inner: WithAccountAdjustmentBounds {
         inner: WithAccountAdjustmentBalanceOperation {
-            inner: (),
+            inner: AccountAdjustmentAmount::default(),
             operation: AccountAdjustmentBalanceOperation {
                 asset: Asset::new("USD")?,
                 average_entry_price: None,
-                realized_pnl: None,
             },
         },
         bounds: AccountAdjustmentBounds::default(),
@@ -516,6 +511,7 @@ let report = WithExecutionReportOperation {
                 price: Price::from_str("200")?,
                 quantity: Quantity::from_str("10")?,
             }),
+            fee: None,
             leaves_quantity: Quantity::from_str("0")?,
             lock: restored,
             is_final: true,

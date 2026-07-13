@@ -7,8 +7,10 @@ The SDK never spawns OS threads. Every public method executes on the OS
 thread that invoked it. The engine handle's threading capability follows
 from the chosen sync policy:
 
-- **Full sync** - concurrent invocation on the same handle is safe;
-  sequential cross-thread invocation is also safe.
+- **Full sync** - concurrent invocation on the same handle is safe, including
+  calls for the same account. Locks protect individual storage accesses rather
+  than serializing an entire engine call, so same-account pipelines may
+  interleave between accesses.
 - **No sync** - the handle stays on the OS thread that created the
   engine.
 - **Account sync** - concurrent invocation on the same handle from multiple
@@ -18,6 +20,12 @@ from the chosen sync policy:
   concurrent invocation is undefined behavior. Sequential cross-thread
   invocation is always safe. The Go SDK ships an optional
   [Async Engine](Async-Engine) helper that implements such per-account dispatch.
+
+The pure-Rust `AccountSyncEngine` handle is deliberately `Send + !Sync`, so
+concurrent invocation through one handle is rejected by the type system. The
+caller-sharded rule above describes binding handles and dispatch adapters that
+provide their own per-account routing. It is not a hidden serialization
+guarantee supplied by `FullSync`.
 
 Runtime migration of the caller between OS threads during one SDK call is
 supported (a goroutine moving across worker threads, a coroutine resuming on

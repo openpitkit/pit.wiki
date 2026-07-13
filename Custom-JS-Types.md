@@ -20,7 +20,7 @@ opaque to the engine and are available only to custom policy code.
 
 ## Building Blocks
 
-The custom-type seam uses the ordinary JS package surface:
+Custom-type support uses the ordinary JS package surface:
 
 <!-- markdownlint-disable MD013 -->
 | Piece | Role |
@@ -35,88 +35,12 @@ plain object with the same standard groups is also accepted at the engine
 boundary, but an intersection with `Order` or `ExecutionReport` is the most
 direct way to type custom policy callbacks.
 
-## Example
+## Complete Example
 
-### Complete typed policy and engine
-
-<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
-```ts
-import { Engine } from "@openpit/engine";
-import { Order } from "@openpit/engine/model";
-import { TradeAmount } from "@openpit/engine/param";
-import {
-  type Context,
-  type Policy,
-  type PolicyPreTradeResult,
-  type PolicyReject,
-} from "@openpit/engine/pretrade";
-
-type DeskOrder = Order & { deskId: string };
-
-// Rejects SELL orders for this desk; accepts everything else. The callback
-// reads both the validated OpenPit fields and application-owned metadata.
-const sellGate: Policy<DeskOrder> = {
-  name: "sell-gate",
-  policyGroupId: 0,
-
-  checkPreTradeStart(
-    ctx: Context,
-    order: DeskOrder,
-  ): Iterable<PolicyReject> {
-    void ctx;
-    if (order.deskId === "cash-equities" && order.operation?.side === "SELL") {
-      return [
-        {
-          code: "InvalidFieldValue",
-          reason: "sells are disabled for this desk",
-          details: "sell-gate",
-          scope: "order",
-        },
-      ];
-    }
-    return [];
-  },
-
-  performPreTradeCheck(
-    ctx: Context,
-    order: DeskOrder,
-  ): PolicyPreTradeResult | null {
-    void ctx;
-    void order;
-    return null;
-  },
-};
-
-const engine = Engine.builder().preTrade(sellGate).build();
-
-const order: DeskOrder = Object.assign(new Order(), {
-  deskId: "cash-equities",
-});
-order.operation = {
-  underlyingAsset: "AAPL",
-  settlementAsset: "USD",
-  accountId: 99224416,
-  side: "BUY",
-  tradeAmount: TradeAmount.quantity("100"),
-  price: "185.00",
-};
-
-const result = engine.executePreTrade(order);
-if (result.ok) {
-  // The policy accepted; finalize the reservation it produced.
-  const reservation = result.reservation;
-  if (reservation === undefined) {
-    throw new Error("accepted execute result is missing its reservation");
-  }
-  reservation.commit();
-} else {
-  for (const reject of result.rejects) {
-    console.log(
-      `rejected by ${reject.policy} [${reject.code}]: ${reject.reason}`,
-    );
-  }
-}
-```
+The complete runnable example lives in
+[Policy API - JS Custom Models](Policy-API#js-custom-models). Keeping the code
+in the all-language policy reference gives the example one canonical source
+while this page focuses on JavaScript- and TypeScript-specific guidance.
 
 ## Lifecycle / Payload Contract
 
@@ -146,3 +70,7 @@ application needs parallelism.
 - [Policy API](Policy-API): full callback contract and rollback patterns
 - [Getting Started](Getting-Started): first engine construction and end-to-end flow
 - [Policies](Policies): built-in controls and custom policy registration
+- [Custom Go Types](Custom-Go-Types): typed Go client payloads
+- [Custom Python Types](Custom-Python-Types): Python model subclasses
+- [Custom Cpp Types](Custom-Cpp-Types): C++ polymorphic client payloads
+- [Custom Rust Types](Custom-Rust-Types): Rust capability-trait composition

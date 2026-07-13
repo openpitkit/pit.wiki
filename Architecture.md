@@ -80,8 +80,9 @@ and non-trading account adjustments:
 All SDKs use the same staged flow and the same standard reject shape.
 
 Language-specific custom-payload guidance is documented in the corresponding
-custom-type pages, for example [Custom Cpp Types](Custom-Cpp-Types) and
-[Custom Rust Types](Custom-Rust-Types).
+[Custom Go Types](Custom-Go-Types), [Custom Python Types](Custom-Python-Types),
+[Custom JS Types](Custom-JS-Types), [Custom Cpp Types](Custom-Cpp-Types), and
+[Custom Rust Types](Custom-Rust-Types) pages.
 
 ## Two-Stage Pipeline
 
@@ -124,6 +125,10 @@ OpenPit is intentionally narrow:
 ## Related Pages
 
 - [Getting Started](Getting-Started): First engine construction
+- [Custom Go Types](Custom-Go-Types): Typed Go client payloads
+- [Custom Python Types](Custom-Python-Types): Python model subclasses
+- [Custom JS Types](Custom-JS-Types): Typed JavaScript policy payloads
+- [Custom Cpp Types](Custom-Cpp-Types): C++ polymorphic client payloads
 - [Custom Rust Types](Custom-Rust-Types): Capability traits and wrapper authoring
 - [Pre-trade Pipeline](Pre-trade-Pipeline): Request and reservation lifecycle
 - [Account Adjustments](Account-Adjustments): Non-trade operation (NTO) batch

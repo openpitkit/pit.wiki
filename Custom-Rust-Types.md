@@ -53,24 +53,6 @@ Manual implementations are the most explicit option. They are appropriate when:
 - your type layout does not follow the standard wrapper pattern,
 - a field requires custom conversion logic.
 
-Example:
-
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
-```rust
-use openpit::{HasInstrument, Instrument, RequestFieldAccessError};
-
-struct MyOrder {
-    instrument: Instrument,
-}
-
-impl HasInstrument for MyOrder {
-    fn instrument(&self) -> Result<&Instrument, RequestFieldAccessError> {
-        // Expose the project field through the capability trait expected by policies.
-        Ok(&self.instrument)
-    }
-}
-```
-
 For optional reference returns or conversions, implement the trait manually.
 This is the correct approach for cases such as:
 
@@ -83,83 +65,8 @@ This is the correct approach for cases such as:
 `RequestFields` reduces boilerplate for wrapper stacks that follow the SDK's
 composition style.
 
-Typical shape:
-
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
-```rust
-use openpit::param::{AccountId, Price, TradeAmount};
-use openpit::{
-    HasAccountId, HasInstrument, HasOrderPrice, HasTradeAmount, Instrument,
-    RequestFieldAccessError, RequestFields,
-};
-
-#[derive(RequestFields)]
-struct WithMyOperation<T> {
-    // Preserve capabilities already provided by outer wrappers.
-    inner: T,
-    // Map SDK capability traits onto the embedded standard operation record.
-    #[openpit(
-        HasInstrument(instrument -> Result<&Instrument, RequestFieldAccessError>),
-        HasAccountId(account_id -> Result<AccountId, RequestFieldAccessError>),
-        HasTradeAmount(trade_amount -> Result<TradeAmount, RequestFieldAccessError>),
-        HasOrderPrice(price -> Result<Option<Price>, RequestFieldAccessError>)
-    )]
-    operation: openpit::OrderOperation,
-}
-```
-
 Account-adjustment wrappers follow the same composition style as order/report
-wrappers. Example:
-
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
-```rust
-use openpit::param::{AdjustmentAmount, Asset, PositionSize};
-use openpit::{
-    HasAccountAdjustmentBalance, HasAccountAdjustmentHeld, HasAccountAdjustmentIncoming,
-    HasBalanceAsset, RequestFieldAccessError, RequestFields,
-};
-
-struct BalanceContext {
-    asset: Asset,
-}
-
-impl HasBalanceAsset for BalanceContext {
-    fn balance_asset(&self) -> Result<&Asset, RequestFieldAccessError> {
-        Ok(&self.asset)
-    }
-}
-
-#[derive(RequestFields)]
-struct WithAccountAdjustmentAmount<T> {
-    // Keep balance-level capabilities from the outer context available.
-    #[openpit(inner, HasBalanceAsset(balance_asset -> Result<&Asset, RequestFieldAccessError>))]
-    inner: T,
-    // Expose the standard account-adjustment amount fields through capability traits.
-    #[openpit(
-        HasAccountAdjustmentBalance(
-            balance -> Result<Option<AdjustmentAmount>, RequestFieldAccessError>
-        ),
-        HasAccountAdjustmentHeld(
-            held -> Result<Option<AdjustmentAmount>, RequestFieldAccessError>
-        ),
-        HasAccountAdjustmentIncoming(
-            incoming -> Result<Option<AdjustmentAmount>, RequestFieldAccessError>
-        )
-    )]
-    amount: openpit::AccountAdjustmentAmount,
-}
-
-let wrapper = WithAccountAdjustmentAmount {
-    inner: BalanceContext {
-        asset: Asset::new("USD")?,
-    },
-    amount: openpit::AccountAdjustmentAmount {
-        balance: Some(AdjustmentAmount::Absolute(PositionSize::from_str("100")?)),
-        held: Some(AdjustmentAmount::Delta(PositionSize::from_str("-20")?)),
-        incoming: Some(AdjustmentAmount::Delta(PositionSize::from_str("5")?)),
-    },
-};
-```
+wrappers.
 
 In this pattern:
 
@@ -179,55 +86,16 @@ available capabilities from the inner type.
 Passthrough implementations are generated only for traits listed on a field
 marked with `#[openpit(inner, ...)]`.
 
-If your wrapper uses a different field name, mark it explicitly and list the
-traits that should delegate to that field:
-
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
-```rust
-use openpit::{
-    HasInstrument, Instrument, RequestFieldAccessError, RequestFields,
-};
-
-#[derive(RequestFields)]
-struct WithMyOperation<T> {
-    // Explicitly declare which traits should passthrough
-    // to the non-standard inner field.
-    #[openpit(inner, HasInstrument(instrument -> Result<&Instrument, RequestFieldAccessError>))]
-    base: T,
-}
-```
-
 Without the trait list on the `inner` field, no passthrough impls are
 generated.
 
 ## Attribute Syntax
 
-`RequestFields` accepts only namespaced attributes:
-
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs :: example_wiki_custom_types_derive -->
-```rust
-#[openpit(
-    HasInstrument(instrument -> Result<&Instrument, RequestFieldAccessError>),
-    HasAccountId(account_id -> Result<AccountId, RequestFieldAccessError>)
-)]
-```
-
-and:
-
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs :: example_wiki_custom_types_inner_field -->
-```rust
-#[openpit(inner, HasInstrument(-> Result<&Instrument, RequestFieldAccessError>))]
-```
-
-Legacy syntax:
-
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs :: example_wiki_custom_types_derive -->
-```rust
-#[request_fields(...)]
-```
-
-is rejected on purpose. The derive emits a compile-time error that points to
-`#[openpit(...)]`.
+`RequestFields` accepts only namespaced `#[openpit(...)]` attributes.
+Direct mappings spell the capability trait, method name, and return type.
+Inner passthrough mappings add the `inner` marker and list the delegated
+capabilities. Legacy `#[request_fields(...)]` syntax is rejected on purpose;
+the derive emits a compile-time error that points to `#[openpit(...)]`.
 
 ## How Passthrough Works
 
@@ -245,6 +113,13 @@ names. For any other trait name, spell out the method explicitly.
 Compatibility is guaranteed for the supported path where `RequestFields` is
 re-exported from `openpit` under the `derive` feature and both crates move in
 lockstep.
+
+## Model Example
+
+The runnable [Policy API - Rust Custom Models](Policy-API#rust-custom-models)
+example demonstrates a minimal manually composed model. This page documents
+the separate `RequestFields` and manual capability-trait authoring options; it
+does not provide an independent runnable wrapper-composition example.
 
 ## Choosing Between Manual and Derive
 
@@ -264,3 +139,7 @@ Prefer `RequestFields` when:
 
 - [Getting Started](Getting-Started): first engine construction and end-to-end flow
 - [Architecture](Architecture): public SDK surfaces and integration model
+- [Custom Go Types](Custom-Go-Types): typed Go client payloads
+- [Custom Python Types](Custom-Python-Types): Python model subclasses
+- [Custom JS Types](Custom-JS-Types): typed JavaScript policy payloads
+- [Custom Cpp Types](Custom-Cpp-Types): C++ polymorphic client payloads

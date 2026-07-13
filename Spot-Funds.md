@@ -46,13 +46,14 @@ building.
   [account group](Account-Groups).
 - **Full holdings lifecycle** — reserve on accept, consume on fill, release on
   cancel or partial, all handled automatically.
-- **Average entry price & realized PnL** - tracked per `(account, asset)` as
-  one average entry price and one cumulative realized PnL for that holdings
-  slot. Both values are denominated in the account currency, not the
-  instrument quote or settlement currency.
+- **Average entry price and position PnL** - tracked independently for each
+  `(account, asset)` holdings slot and published with that asset.
+- **Account PnL** - one engine-computed accumulator per account, published
+  without an asset dimension. Account currency is calculation metadata, not
+  part of the accumulator's identity.
 - **Self-computed PnL kill switch** - optionally block an account when its
-  engine-computed realized PnL, on the account-currency axis, moves outside a
-  configured bound. See [Self-Computed PnL Kill Switch](#self-computed-pnl-kill-switch).
+  account-wide PnL breaches a configured bound or the account PnL becomes
+  halted. See [Self-Computed PnL Kill Switch](#self-computed-pnl-kill-switch).
 - **Negative and zero prices** — handled correctly, including the rare cases
   where a sell *reserves* settlement instead of acquiring it.
 - **Explicit commit / rollback** — reservations are two-phase, so a failed
@@ -63,7 +64,7 @@ building.
 - **Venue-side shortfall modelling** — manager-set `held` adjustments may go
   negative to reflect funds encumbered outside the engine.
 - **Binding parity** — identical behaviour and examples across Go, Python,
-  C++, and Rust.
+  JavaScript, C++, and Rust.
 
 ## What It Controls
 
@@ -88,49 +89,83 @@ informational - it never enters the solvency calculation and never gates any
 order. As the order fills or cancels, `incoming` is reduced to match; it
 converges to zero once the order is fully settled.
 
-Alongside the three buckets the policy can derive, per `(account, asset)`, an
-**average entry price** and a running **realized PnL** on a
-weighted-average-cost basis: the average price is set as a position is opened or
-added to, and PnL is booked when it is reduced or closed. Each holdings slot has
-one average entry price and one cumulative realized PnL. Both values are stored
-and emitted in the account currency, not in the instrument quote or settlement
-currency.
+Alongside the three buckets the policy derives an **average entry price** and a
+running **position PnL** for each `(account, asset)` holdings slot on a
+weighted-average-cost basis. The average price is set as a position is opened
+or added to, and PnL is booked when it is reduced or closed. Position PnL is
+published with the asset it belongs to and never participates directly in the
+kill switch.
+
+Separately, Spot Funds maintains one **account PnL** accumulator per account.
+It aggregates the account-level contributions produced by reconciled fills and
+fees and is published without an asset. This account-wide value is the only PnL
+state evaluated by the Spot Funds kill switch.
 
 The account currency is optional account metadata managed through
 `engine.accounts()`. Resolution cascades from the explicit account currency to
 `group_of(account)`, then to `DEFAULT_ACCOUNT_GROUP`, then to no currency.
 Setting, changing, or clearing an account currency does not validate existing
-holdings and does not recompute already stored average entry price or realized
-PnL. If you change that metadata after positions exist, you own the migration
-risk until a future control or recompute tool is available.
+holdings and does not recompute already stored average entry price or PnL. The
+currency is used only to calculate comparable PnL contributions; it is not a
+key for account PnL or a barrier axis. If you change that metadata after
+positions exist, you own the migration risk until a future control or recompute
+tool is available.
 
-Tracking is evaluated only on position-touching fills, where
-`underlying_flow != 0`:
+Position and account PnL are independent sticky states. If a required
+contribution cannot be calculated, the affected state becomes `Halted` with an
+explicit reason. Account PnL stays halted until an account-PnL adjustment or
+the configurator replaces it with a numeric value or another halt reason.
+Position PnL stays halted until a balance adjustment for that asset does the
+same. A newly halted account or position publishes the halt reason once; later
+outcomes omit the unchanged halt. The stored account halt still participates in
+pre-trade and post-trade kill-switch checks.
 
-- If no account currency resolves, the quantity mutation still applies and the
-  average entry price and realized PnL reset to not tracked. This never blocks
-  or rejects the fill for PnL accounting.
+A halt is fail-safe only when an effective PnL barrier resolves for the
+account. With such a barrier, pre-trade checks reject an order while that
+account PnL is halted. During post-trade, the report and all publishable
+outcomes are applied first; the account is then blocked. With no effective
+barrier, the same halt is still stored and published, but it does not reject or
+block.
+
+- If no account currency resolves, the holdings mutation still applies. The
+  position ledger halts with `MissingAccountCurrency` on every fill that touches
+  the position, because it stores a cost basis for each of them. The account
+  line halts with the same reason only where it has a contribution to
+  denominate: a fill carrying a non-zero fee, or one that reduces, closes, or
+  reverses the position. An opening or same-direction fill with no fee or an
+  explicitly zero fee contributes and publishes a computable zero, so it
+  leaves the account PnL running.
 - If the instrument quote equals the account currency, no FX market data is
   needed and tracking continues from the fill values directly.
+- An opening or same-direction fill with no fee or an explicitly zero fee has
+  no realized contribution, so it does not need FX. A reducing or closing fill
+  needs FX whenever its realized contribution must be converted into the
+  account currency.
 - If the quote differs from the account currency, Spot Funds uses the
   market-data `mark` of `Instrument(quote, account_currency)`. If only the
   inverse `Instrument(account_currency, quote)` is registered, it uses
   `1 / mark`.
 - Fresh and stale FX are both usable for accounting. A stale quote may surface
   as an expired-quote error that carries the stale quote, but Spot Funds still
-  accounts with that stale quote.
+  uses that last available quote. `MissingFx` means that no usable quote has
+  ever been observed for the required conversion.
 - If FX is missing - the quote is unavailable, the instrument is unknown, or
-  there is no market-data handle - the quantity mutation still applies and the
-  slot's average entry price and realized PnL reset to not tracked. This also
-  never blocks or rejects the fill for PnL accounting.
-- A non-flat untracked slot does not auto-resume tracking, because its cost
-  basis has been lost. Use an explicit force-set to re-arm it.
+  there is no market-data handle - the holdings mutation still applies and any
+  PnL state that needs that contribution emits `MissingFx` and halts. A halted
+  account PnL blocks the account when a barrier resolves; without a barrier it
+  remains a published non-blocking state.
+- Missing initial position PnL or cost basis halts the affected position. The
+  account calculation independently evaluates whether it can derive the same
+  economic contribution in account currency; it halts only when one of its own
+  required inputs is unavailable.
 
-Account adjustments can force-set the average entry price and realized PnL
-fields of the balance-operation. The caller supplies those values already
-denominated in the account currency; Spot Funds does not apply FX to them. The
-next position-touching fill re-checks the account currency and FX availability
-before continuing tracking.
+Account adjustments expose two PnL paths. An account-PnL operation carries
+only a numeric PnL or a halt reason; it has no asset. Position PnL is the
+optional realized-PnL state of an asset-scoped balance operation, supplied as a
+numeric PnL or a halt reason. That balance operation can correct the position
+PnL together with its account-currency average entry price. Each supplied PnL
+state replaces only its exact state. Spot Funds does not apply FX to
+manager-supplied values.
 
 ## Order Sizing
 
@@ -254,11 +289,11 @@ seed, _ := model.NewAccountAdjustmentFromValues(model.AccountAdjustmentValues{
         }),
     ),
 })
-rejects, _, err := engine.ApplyAccountAdjustment(accountID, []model.AccountAdjustment{seed})
+seedResult, err := engine.ApplyAccountAdjustment(accountID, []model.AccountAdjustment{seed})
 if err != nil {
     panic(err)
 }
-if rejects.IsSet() {
+if seedResult.BatchError.IsSet() {
     panic("unexpected rejects")
 }
 
@@ -450,7 +485,9 @@ use openpit::{
 // Report and account-adjustment shapes composed from public SDK wrappers.
 type SpotReport = WithExecutionReportOperation<WithExecutionReportFillDetails<()>>;
 type SpotAdjustment = WithAccountAdjustmentAmount<
-    WithAccountAdjustmentBounds<WithAccountAdjustmentBalanceOperation<()>>,
+    WithAccountAdjustmentBounds<
+        WithAccountAdjustmentBalanceOperation<openpit::AccountAdjustmentAmount>,
+    >,
 >;
 
 let builder = Engine::builder::<OrderOperation, SpotReport, SpotAdjustment>().full_sync();
@@ -468,11 +505,10 @@ let account = AccountId::from_u64(99224416);
 let seed = WithAccountAdjustmentAmount {
     inner: WithAccountAdjustmentBounds {
         inner: WithAccountAdjustmentBalanceOperation {
-            inner: (),
+            inner: AccountAdjustmentAmount::default(),
             operation: AccountAdjustmentBalanceOperation {
                 asset: Asset::new("USD")?,
                 average_entry_price: None,
-                realized_pnl: None,
             },
         },
         bounds: AccountAdjustmentBounds::default(),
@@ -580,7 +616,7 @@ seed, _ := model.NewAccountAdjustmentFromValues(model.AccountAdjustmentValues{
         }),
     ),
 })
-if _, _, err := engine.ApplyAccountAdjustment(
+if _, err := engine.ApplyAccountAdjustment(
     accountID, []model.AccountAdjustment{seed},
 ); err != nil {
     panic(err)
@@ -808,7 +844,9 @@ use openpit::{
 
 type SpotReport = WithExecutionReportOperation<WithExecutionReportFillDetails<()>>;
 type SpotAdjustment = WithAccountAdjustmentAmount<
-    WithAccountAdjustmentBounds<WithAccountAdjustmentBalanceOperation<()>>,
+    WithAccountAdjustmentBounds<
+        WithAccountAdjustmentBalanceOperation<openpit::AccountAdjustmentAmount>,
+    >,
 >;
 
 let builder = Engine::builder::<OrderOperation, SpotReport, SpotAdjustment>().full_sync();
@@ -833,11 +871,10 @@ let account = AccountId::from_u64(99224416);
 let seed = WithAccountAdjustmentAmount {
     inner: WithAccountAdjustmentBounds {
         inner: WithAccountAdjustmentBalanceOperation {
-            inner: (),
+            inner: AccountAdjustmentAmount::default(),
             operation: AccountAdjustmentBalanceOperation {
                 asset: Asset::new("USD")?,
                 average_entry_price: None,
-                realized_pnl: None,
             },
         },
         bounds: AccountAdjustmentBounds::default(),
@@ -898,25 +935,27 @@ for code examples.
 ## Self-Computed PnL Kill Switch
 
 Spot Funds can also gate an account on its own **realized PnL**, computed by the
-engine from the fills it already reconciles - no externally supplied PnL figure
-is trusted. When accumulated realized PnL for an account moves outside a
-configured bound, the engine blocks that account exactly like the standalone
+engine from the fills it already reconciles. Execution-report PnL is not an
+authority: ordinary contributions are computed from reconciled fills and fees.
+Explicit account-PnL corrections remain authoritative state replacements. When
+an effective barrier is configured and the account-wide PnL moves outside its
+bound, or its state becomes halted, the engine blocks that account exactly like
+the standalone
 [PnlBoundsKillSwitchPolicy](Policies#pnlboundskillswitchpolicy), but with the
 funds ledger, FX handling, and fee accounting that Spot Funds already owns. See
 [Two Ways to Watch PnL](#two-ways-to-watch-pnl) for how the two controls differ.
 
-The barrier axis is the **account currency** - the same currency Spot Funds
-denominates its average entry price and realized PnL in (see
-[What It Controls](#what-it-controls)). There is no per-asset or per-settlement
-axis: an account carries one accumulated realized-PnL figure per account
-currency, and one barrier watches it.
+The barrier axis is the **account**. There is no currency, position, asset, or
+settlement dimension: each account has exactly one PnL state, and the effective
+barrier watches only that state. Account currency remains calculation metadata
+for converting fill and fee contributions.
 
 ### Configuring Barriers
 
 A barrier sets an optional `lower bound` (a loss limit, typically negative), an
-optional `upper bound` (a profit-taking limit, typically positive), or both,
-for one account currency. At least one bound must be set; a barrier with neither
-is a configuration error. Bounds are exclusive: equality with a configured
+optional `upper bound` (a profit-taking limit, typically positive), or both.
+At least one bound must be set; a barrier with neither is a configuration error.
+Bounds are exclusive: equality with a configured
 lower or upper bound is accepted; only values below the lower bound or above
 the upper bound breach. Barriers resolve per order through a three-tier
 cascade, most specific wins:
@@ -924,53 +963,54 @@ cascade, most specific wins:
 <!-- markdownlint-disable MD013 MD060 -->
 | Tier | Scope | Overrides |
 |------|-------|-----------|
-| Global | Every account with a matching account currency | - |
-| Account group | Accounts in the group with a matching account currency | Global |
-| Account | The specific account and account currency | Global and group |
+| Global | Every account | - |
+| Account group | Every account in the group | Global |
+| Account | The specific account | Global and group |
 <!-- markdownlint-enable MD013 MD060 -->
 
-P&L control is optional: an ordinary Spot Funds policy starts with zero P&L
-barriers and does not evaluate realized P&L. The dedicated P&L builder enables
-the axis at construction and requires at least one barrier. A registered
-ordinary `SpotFundsPolicy` can instead receive its first barrier at runtime.
+P&L control is optional: an ordinary Spot Funds policy starts with no barriers,
+so it continues calculating and publishing PnL without evaluating bounds or
+blocking on a halt. The dedicated P&L builder requires at least one barrier at
+construction. A registered ordinary `SpotFundsPolicy` can instead receive its
+first barrier at runtime. Barriers contain bounds only; account PnL is seeded or
+corrected through the separate account-PnL operation.
 
-Only account barriers accept an `initial pnl` seed, consumed once at
-construction to resume from a previously accumulated value. Global and
-account-group barriers carry no seed.
+The example below registers Spot Funds with a global loss barrier of -1000 and
+a tighter per-account barrier. Enabling the PnL kill switch is a distinct
+builder entry point that produces the same `SpotFundsPolicy` (registered under
+the same name), so barriers and the funds ledger live in one policy.
 
-The example below registers Spot Funds with a global loss barrier of -1000 USD
-and a tighter per-account barrier that also seeds 0 accumulated PnL. Enabling
-the PnL kill switch is a distinct builder entry point that produces the same
-`SpotFundsPolicy` (registered under the same name), so barriers and the funds
-ledger live in one policy.
+That entry point is a **preset**, not a bare constructor. Besides the barriers
+it pins mark pricing with zero slippage and no overrides, and it sets the
+global [funds limit mode](#funds-limit-mode) to **TrackOnly**. Track-only mode
+disables insufficient-funds rejects while the policy continues to reconcile
+holdings and account PnL: a policy built this way watches PnL but does not gate
+solvency, so no order is ever stopped for want of funds. To keep the funds gate
+and watch PnL at the same time, build an ordinary `SpotFundsPolicy` and give
+its settings the barriers instead - at construction or at runtime.
 
 <details><summary>Go</summary>
 
 <!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
 ```go
-usd, _ := param.NewAsset("USD")
 account := param.NewAccountIDFromUint64(99224416)
 lower, _ := param.NewPnlFromString("-1000")
 accountLower, _ := param.NewPnlFromString("-250")
-seed, _ := param.NewPnlFromString("0")
 
 // The PnL kill switch is a distinct spot-funds builder entry point; it
 // produces the same SpotFundsPolicy, registered under the same name.
 engine, err := openpit.NewEngineBuilder().
     NoSync().
     Builtin(
-        policies.BuildSpotFundsPnlBoundsKillswitch().
-            GlobalBarriers(policies.SpotFundsPnlBoundsBarrier{
-                AccountCurrency: usd,
-                LowerBound:      optional.Some(lower),
+        policies.BuildSpotFundsPnlBoundsKillSwitch().
+            GlobalBarrier(policies.SpotFundsPnlBoundsBarrier{
+                LowerBound: optional.Some(lower),
             }).
             AccountBarriers(policies.SpotFundsPnlBoundsAccountBarrier{
                 AccountID: account,
                 Barrier: policies.SpotFundsPnlBoundsBarrier{
-                    AccountCurrency: usd,
-                    LowerBound:      optional.Some(accountLower),
+                    LowerBound: optional.Some(accountLower),
                 },
-                InitialPnl: seed,
             }),
     ).
     Build()
@@ -998,9 +1038,8 @@ engine = (
     .no_sync()
     .builtin(
         openpit.pretrade.policies.build_spot_funds_pnl_bounds_killswitch()
-        .global_barriers(
+        .global_barrier(
             openpit.pretrade.policies.SpotFundsPnlBoundsBarrier(
-                account_currency=openpit.param.Asset("USD"),
                 lower_bound=openpit.param.Pnl(-1000),
             ),
         )
@@ -1008,10 +1047,8 @@ engine = (
             openpit.pretrade.policies.SpotFundsPnlBoundsAccountBarrier(
                 account_id=account_id,
                 barrier=openpit.pretrade.policies.SpotFundsPnlBoundsBarrier(
-                    account_currency=openpit.param.Asset("USD"),
                     lower_bound=openpit.param.Pnl(-250),
                 ),
-                initial_pnl=openpit.param.Pnl(0),
             ),
         )
     )
@@ -1039,14 +1076,11 @@ const accountId = 99_224_416n;
 const engine = Engine.builder()
   .builtin(
     buildSpotFundsPnlBoundsKillswitch()
-      .globalBarriers([new SpotFundsPnlBoundsBarrier("USD", "-1000", undefined)])
+      .globalBarrier(new SpotFundsPnlBoundsBarrier("-1000", undefined))
       .accountBarriers([
         new SpotFundsPnlBoundsAccountBarrier(
           accountId,
-          "USD",
-          "0",
-          "-250",
-          undefined,
+          new SpotFundsPnlBoundsBarrier("-250", undefined),
         ),
       ]),
   )
@@ -1067,18 +1101,17 @@ const AccountId accountId = AccountId::FromUint64(99224416);
 
 // The PnL kill switch is a distinct spot-funds builder entry point; it
 // produces the same SpotFundsPolicy, registered under the same name.
-policies::SpotFundsPnlBoundsBarrier global("USD");
+policies::SpotFundsPnlBoundsBarrier global;
 global.lowerBound = Pnl::FromString("-1000");
 
-policies::SpotFundsPnlBoundsBarrier accountBarrier("USD");
+policies::SpotFundsPnlBoundsBarrier accountBarrier;
 accountBarrier.lowerBound = Pnl::FromString("-250");
 
 openpit::EngineBuilder builder(openpit::SyncPolicy::None);
 builder.Add(policies::SpotFundsPnlBoundsKillSwitchPolicy{}
                 .GlobalBarrier(std::move(global))
                 .AccountBarrier(policies::SpotFundsPnlBoundsAccountBarrier(
-                    accountId, std::move(accountBarrier),
-                    Pnl::FromString("0"))));
+                    accountId, std::move(accountBarrier))));
 openpit::Engine engine = builder.Build();
 ```
 
@@ -1088,10 +1121,9 @@ openpit::Engine engine = builder.Build();
 
 <!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
 ```rust
-use openpit::param::{AccountId, Asset, Pnl};
+use openpit::param::{AccountId, Pnl};
 use openpit::pretrade::policies::{
     SpotFundsPnlBoundsAccountBarrier, SpotFundsPnlBoundsBarrier, SpotFundsPolicy,
-    SpotFundsPricingSource, SpotFundsSettings,
 };
 use openpit::{
     Engine, FullSync, OrderOperation, SpotFundsMarketData, WithAccountAdjustmentAmount,
@@ -1101,40 +1133,36 @@ use openpit::{
 
 type SpotReport = WithExecutionReportOperation<WithExecutionReportFillDetails<()>>;
 type SpotAdjustment = WithAccountAdjustmentAmount<
-    WithAccountAdjustmentBounds<WithAccountAdjustmentBalanceOperation<()>>,
+    WithAccountAdjustmentBounds<
+        WithAccountAdjustmentBalanceOperation<openpit::AccountAdjustmentAmount>,
+    >,
 >;
 
 let account = AccountId::from_u64(99224416);
-let usd = Asset::new("USD")?;
 
-// The bounds cascade lives in SpotFundsSettings. A global loss barrier of
-// -1000 USD, plus a tighter per-account barrier that seeds 0 accumulated PnL.
+// A global loss barrier of -1000, plus a tighter per-account barrier.
 let global_barrier = SpotFundsPnlBoundsBarrier {
-    account_currency: usd.clone(),
     lower_bound: Some(Pnl::from_str("-1000")?),
     upper_bound: None,
 };
 let account_barrier = SpotFundsPnlBoundsAccountBarrier {
     barrier: SpotFundsPnlBoundsBarrier {
-        account_currency: usd,
         lower_bound: Some(Pnl::from_str("-250")?),
         upper_bound: None,
     },
     account_id: account,
-    initial_pnl: Pnl::from_str("0")?,
 };
-let settings = SpotFundsSettings::new(0, SpotFundsPricingSource::Mark, [])?.with_pnl_barriers(
-    [global_barrier],
+
+// The PnL kill switch is a distinct spot-funds builder entry point; it
+// produces the same SpotFundsPolicy, registered under the same name.
+let builder = Engine::builder::<OrderOperation, SpotReport, SpotAdjustment>().full_sync();
+let policy = SpotFundsPolicy::<FullSync, FullSync>::pnl_bounds_kill_switch(
+    Some(global_barrier),
     [],
     [account_barrier],
-)?;
-
-let builder = Engine::builder::<OrderOperation, SpotReport, SpotAdjustment>().full_sync();
-let policy = SpotFundsPolicy::<FullSync, FullSync>::new(
-    settings,
     None::<SpotFundsMarketData<FullSync>>,
     builder.storage_builder(),
-);
+)?;
 let engine = builder.pre_trade(policy).build()?;
 ```
 
@@ -1142,21 +1170,39 @@ let engine = builder.pre_trade(policy).build()?;
 
 ### What Is Tracked, What Is Not
 
-The kill switch tracks only accounts a barrier resolves for. An account with no
-resolving barrier is **not under PnL control**: its realized PnL is not
-accumulated, nothing blocks on PnL, and no FX is required for its fills - the
-pre-existing accounting behavior described in
-[What It Controls](#what-it-controls) is preserved unchanged.
+Spot Funds maintains its account-PnL accumulator for every account whose report
+touches a position or carries a fee, whether or not a barrier resolves. A
+resolving barrier adds only the bounds check and account-blocking behavior. With
+no resolving barrier, PnL is still accumulated and emitted, and the same account
+currency and FX inputs are required, but neither a bound breach nor a halted PnL
+state can block the account.
 
-For an account that is under PnL control, each position-touching fill
-contributes to the accumulator:
+Each position-touching fill is evaluated for two account-currency ledgers:
 
-- The fill's realized PnL, in the account currency. When the settlement
-  currency differs from the account currency, Spot Funds converts through the
-  market-data `mark` of `Instrument` (or the inverse `1 / mark`), the same FX
-  path used for average-entry and realized-PnL accounting.
+- Position average entry price and position realized PnL belong to the
+  `(account, underlying asset)` holdings slot. The same slot is used when that
+  asset is traded against multiple quote currencies.
+- The account contribution is calculated independently and accumulated across
+  positions. Both calculations convert through the market-data `mark` of
+  `Instrument` (or the inverse `1 / mark`) when the quote differs from account
+  currency.
 - An optional **fee** on the execution report, given as a `{amount, currency}`
   pair. The fee has two independent effects, described next.
+
+Position and account PnL are calculated independently, but an account PnL must
+not silently omit a required contribution. A missing contribution - including
+`MissingFx` - moves the account PnL to `Halted`. The report still publishes the
+account outcome for that transition. If an effective barrier exists, post-trade
+processing then blocks the account; otherwise the halt remains stored but
+non-blocking. Later reports omit that unchanged account outcome, while
+pre-trade and post-trade checks still act on the stored halt whenever a barrier
+resolves.
+
+A halted position publishes the halt when it changes and omits an unchanged PnL
+field on later outcomes. Position PnL never enters the kill-switch check.
+Account PnL re-arms through its account-adjustment operation or the
+configurator; position PnL re-arms only through a balance adjustment for that
+asset.
 
 ### Fees
 
@@ -1164,69 +1210,83 @@ A fee attached to an execution-report fill is a structured `{amount, currency}`
 value and acts on two ledgers at once:
 
 - **Fee-asset balance debit - unconditional.** The fee amount is debited from
-  the account's holdings in the fee currency, whether or not the account is
-  under PnL control. This debit surfaces as a balance leg in the returned
+  the account's holdings in the fee currency, whether or not a PnL barrier
+  resolves. This debit surfaces as a balance leg in the returned
   outcome alongside the fill's underlying and settlement legs: as its own leg
   when the fee currency is distinct, or folded into the matching underlying or
   settlement leg when it shares that asset.
-- **Realized-PnL contribution - only under PnL control.** When a barrier
-  resolves, the fee reduces realized PnL (a fee is a cost). The fee amount is
-  converted from the fee currency to the account currency through the same FX
-  path, then netted into the fill's realized-PnL contribution before the
-  accumulator is updated and the bounds are checked.
+- **Realized-PnL contributions - independent calculations.** The fee reduces
+  both ledgers. It is converted independently into account currency for
+  position PnL and account PnL. One unavailable conversion halts only the
+  ledger that requires it; no partial numeric result is retained for a halted
+  ledger. If account PnL halts or breaches a bound, an effective barrier blocks
+  the account after the report is processed.
 
-If the fee is already denominated in the account currency, no FX is needed for
-its PnL contribution; the debit against the fee-asset balance never needs FX.
+If the fee already uses a ledger's currency, that ledger needs no FX. The debit
+against the fee-asset balance never needs FX. A zero fee is a complete PnL
+no-op and cannot halt either ledger.
 
 ### Runtime Reconfiguration
 
 Barriers are runtime-tunable through the [Configurator](Dynamic-Policy-Reconfiguration).
-An omitted axis is unchanged; a supplied iterable replaces that axis wholesale,
-and a supplied empty iterable clears it. Clearing every axis returns Spot Funds
-to zero P&L barriers (P&L control off); supplying a barrier to an ordinary
-Spot Funds policy enables P&L control from zero. Replacing barriers retunes
-bounds only - it **never resets the accumulator**.
-The live accumulated PnL is re-evaluated against the new bounds on the next
-fill; if the current value is already outside a tightened bound, the next fill
-that leaves the accumulated value outside the bound trips the switch.
+An omitted axis is unchanged. The singular global PATCH value uses each
+binding's native tri-state `Unchanged | Clear | Set(barrier)`; account-group and
+account iterables replace their axes wholesale, and an engaged empty iterable
+clears its axis. Clearing every axis disables PnL bound checks and their account
+blocks, but does not stop accumulation. Supplying a barrier to an ordinary Spot
+Funds policy enables bound checks against its live accumulator. Replacing
+barriers retunes bounds only - it **never resets the accumulator**.
+The live accumulated PnL is checked as a level condition. Tightening a bound
+does not reset the accumulator; the next pre-trade check rejects an already
+out-of-bounds account even before another fill arrives.
 
 To move the accumulator itself - for example to reconcile against an external
-ledger after a restart - use the dedicated force-set call, which is an absolute
-assignment (upsert) of the live accumulated PnL for one `(account, account
-currency)` entry. As with the standalone kill switch, force-setting past a bound
-can move an account into a blocked state but never out of one; only an explicit
+ledger after a restart - use the dedicated force-set call, which replaces the
+live state for one account with either a numeric PnL or an explicit halt reason.
+It has no asset argument. An accepted force-set call returns a configuration
+result whose `account_blocks` list contains every block caused by the
+correction. A numeric assignment beyond an effective bound is applied first,
+returns a `PnlKillSwitchTriggered` account block, and latches that block before
+the call returns. A `Halted` assignment under an effective barrier likewise
+returns a `PnlKillSwitchTriggered` account block.
+The Engine records that block before the successful correction call returns, so
+the next pre-trade check sees the engine-level account block. Without an
+effective barrier, the halt remains stored and the list is empty. Either path
+can move the account into a blocked state but never out of one; only an explicit
 [admin unblock](Account-Blocking) clears a latched block.
 
 <details><summary>Go</summary>
 
 <!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
 ```go
-usd, _ := param.NewAsset("USD")
 account := param.NewAccountIDFromUint64(99224416)
 newLower, _ := param.NewPnlFromString("-500")
-forced, _ := param.NewPnlFromString("-120")
+forced, _ := param.NewPnlFromString("-600")
+globalBarrier := policies.SpotFundsPnlBoundsBarrier{
+    LowerBound: optional.Some(newLower),
+}
 
-// Retune the account-currency PnL barriers; live accumulated PnL is untouched.
-err := engine.Configure().SpotFundsPnlBoundsKillSwitch(
+// Retune the account PnL barrier; live accumulated PnL is untouched.
+if err := engine.Configure().SpotFundsPnlBoundsKillSwitch(
     policies.SpotFundsPolicyName,
-    []policies.SpotFundsPnlBoundsBarrier{
-        {AccountCurrency: usd, LowerBound: optional.Some(newLower)},
-    },
+    optional.Some(&globalBarrier),
     nil,
     nil,
+); err != nil {
+    panic(err)
+}
+
+// Force-set the live accumulated PnL for one account.
+result, err := engine.Configure().SetSpotFundsAccountPnl(
+    policies.SpotFundsPolicyName,
+    account,
+    model.NewPnlState(forced),
 )
 if err != nil {
     panic(err)
 }
-
-// Force-set the live accumulated PnL for one (account, account currency).
-if err := engine.Configure().SetSpotFundsAccountPnl(
-    policies.SpotFundsPolicyName,
-    account,
-    usd,
-    forced,
-); err != nil {
-    panic(err)
+if len(result.AccountBlocks) != 1 {
+    panic("expected the force-set to trip the PnL barrier")
 }
 ```
 
@@ -1241,24 +1301,21 @@ import openpit.pretrade.policies
 
 account_id = openpit.param.AccountId.from_int(99224416)
 
-# Retune the account-currency PnL barriers; live accumulated PnL is untouched.
+# Retune the account PnL barrier; live accumulated PnL is untouched.
 engine.configure().spot_funds_pnl_bounds_killswitch(
     openpit.pretrade.policies.SpotFundsPnlBoundsKillswitchBuilder.NAME,
-    global_barriers=[
-        openpit.pretrade.policies.SpotFundsPnlBoundsBarrier(
-            account_currency=openpit.param.Asset("USD"),
-            lower_bound=openpit.param.Pnl(-500),
-        ),
-    ],
+    global_barrier=openpit.pretrade.policies.SpotFundsPnlBoundsBarrier(
+        lower_bound=openpit.param.Pnl(-500),
+    ),
 )
 
-# Force-set the live accumulated PnL for one (account, account currency).
-engine.configure().set_spot_funds_account_pnl(
+# Force-set the live accumulated PnL for one account.
+result = engine.configure().set_spot_funds_account_pnl(
     openpit.pretrade.policies.SpotFundsPnlBoundsKillswitchBuilder.NAME,
     account=account_id,
-    account_currency=openpit.param.Asset("USD"),
-    pnl=openpit.param.Pnl(-120),
+    state=openpit.param.Pnl(-600),
 )
+assert len(result.account_blocks) == 1
 ```
 
 </details>
@@ -1270,7 +1327,7 @@ engine.configure().set_spot_funds_account_pnl(
 import { Engine } from "@openpit/engine";
 import {
   buildSpotFundsPnlBoundsKillswitch,
-  SpotFundsPnlBoundsAccountBarrierUpdate,
+  SpotFundsPnlBoundsAccountBarrier,
   SpotFundsPnlBoundsBarrier,
   SpotFundsPnlBoundsKillswitchBuilder,
 } from "@openpit/engine/pretrade/policies";
@@ -1278,32 +1335,37 @@ import {
 const accountId = 99_224_416n;
 const engine = Engine.builder()
   .builtin(
-    buildSpotFundsPnlBoundsKillswitch().globalBarriers([
-      new SpotFundsPnlBoundsBarrier("USD", "-1000", undefined),
-    ]),
+    buildSpotFundsPnlBoundsKillswitch().globalBarrier(
+      new SpotFundsPnlBoundsBarrier("-1000", undefined),
+    ),
   )
   .build();
 
-// Retune the account-currency PnL barriers; live accumulated PnL is untouched.
+// Retune the account PnL barriers; live accumulated PnL is untouched.
 engine.configure().spotFundsPnlBoundsKillswitch(
   SpotFundsPnlBoundsKillswitchBuilder.NAME,
   {
-    globalBarriers: [new SpotFundsPnlBoundsBarrier("USD", "-500", undefined)],
+    globalBarrier: new SpotFundsPnlBoundsBarrier("-500", undefined),
     accountBarriers: [
-      new SpotFundsPnlBoundsAccountBarrierUpdate(accountId, "USD", "-250", "250"),
+      new SpotFundsPnlBoundsAccountBarrier(
+        accountId,
+        new SpotFundsPnlBoundsBarrier("-250", "250"),
+      ),
     ],
   },
 );
 
-// Force-set the live accumulated PnL for one (account, account currency).
-engine.configure().setSpotFundsAccountPnl(
+// Force-set the live accumulated PnL for one account.
+const result = engine.configure().setSpotFundsAccountPnl(
   SpotFundsPnlBoundsKillswitchBuilder.NAME,
   {
     account: accountId,
-    accountCurrency: "USD",
-    pnl: "-120",
+    state: "-600",
   },
 );
+if (result.accountBlocks.length !== 1) {
+  throw new Error("expected the force-set to trip the PnL barrier");
+}
 ```
 
 </details>
@@ -1318,16 +1380,17 @@ using openpit::param::Pnl;
 
 const AccountId accountId = AccountId::FromUint64(99224416);
 
-// Retune the account-currency PnL barriers; live accumulated PnL is untouched.
-policies::SpotFundsPnlBoundsBarrier global("USD");
+// Retune the account PnL barrier; live accumulated PnL is untouched.
+policies::SpotFundsPnlBoundsBarrier global;
 global.lowerBound = Pnl::FromString("-500");
 engine.Configure().SpotFundsPnlBoundsKillSwitch(
     policies::SpotFundsPolicyName,
-    std::vector<policies::SpotFundsPnlBoundsBarrier>{std::move(global)});
+    policies::SpotFundsPnlBoundsGlobalBarrierUpdate::Set(std::move(global)));
 
-// Force-set the live accumulated PnL for one (account, account currency).
-engine.Configure().SetSpotFundsAccountPnl(
-    policies::SpotFundsPolicyName, accountId, "USD", Pnl::FromString("-120"));
+// Force-set the live accumulated PnL for one account.
+const auto result = engine.Configure().SetSpotFundsAccountPnl(
+    policies::SpotFundsPolicyName, accountId, Pnl::FromString("-600"));
+assert(result.accountBlocks.size() == 1);
 ```
 
 </details>
@@ -1336,56 +1399,62 @@ engine.Configure().SetSpotFundsAccountPnl(
 
 <!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
 ```rust
-use openpit::param::{Asset, Pnl};
+use openpit::param::Pnl;
 use openpit::pretrade::policies::{
     SpotFundsConfigError, SpotFundsPnlBoundsBarrier, SpotFundsPolicy,
 };
 use openpit::FullSync;
 
 let name = SpotFundsPolicy::<FullSync, FullSync>::NAME;
-let usd = Asset::new("USD")?;
 let new_lower = Pnl::from_str("-500")?;
 
-// Retune the account-currency PnL barriers; live accumulated PnL is untouched.
+// Retune the account PnL barrier; live accumulated PnL is untouched.
 engine
     .configure()
     .spot_funds::<SpotFundsConfigError>(name, |settings| {
-        settings.set_pnl_global_barriers([SpotFundsPnlBoundsBarrier {
-            account_currency: usd.clone(),
+        settings.set_pnl_global_barrier(Some(SpotFundsPnlBoundsBarrier {
             lower_bound: Some(new_lower),
             upper_bound: None,
-        }])
+        }))
     })?;
 
-// Force-set the live accumulated PnL for one (account, account currency).
-engine
+// Force-set the live accumulated PnL for one account.
+let result = engine
     .configure()
-    .set_spot_funds_account_pnl(name, account, Asset::new("USD")?, Pnl::from_str("-120")?)?;
+    .set_spot_funds_account_pnl(
+        name,
+        account,
+        openpit::PnlState::Value(Pnl::from_str("-600")?),
+    )?;
+assert_eq!(result.account_blocks.len(), 1);
 ```
 
 </details>
 
 ### When It Blocks the Account
 
-Under PnL control, a fill blocks the account - across every settlement asset and
-instrument, exactly as described in
-[Account Blocking by Engine](Policies#account-blocking-by-engine) - in three
-cases:
+When a PnL barrier resolves, pre-trade checks reject an account whose PnL is
+already `Halted` or numerically outside the effective bounds. Post-trade also
+checks the resulting account-PnL state after applying a contribution. It
+applies the report and publishes its
+outcomes before checking the resulting numeric or halted account state and
+blocking the whole account across every asset and instrument. Later pre-trade
+requests are rejected by that latched engine block, exactly as described in
+[Account Blocking by Engine](Policies#account-blocking-by-engine):
 
 <!-- markdownlint-disable MD013 MD060 -->
-| Trigger | Reject code |
-|---------|-------------|
-| Accumulated realized PnL is below the lower bound or above the upper bound. | `PnlKillSwitchTriggered` |
-| Arithmetic overflow while computing or accumulating the PnL. | `OrderValueCalculationFailed` |
-| A required FX rate is unavailable for the fill's PnL computation (including a fee's PnL conversion). | `OrderValueCalculationFailed` |
+| Trigger | Behavior |
+|---------|----------|
+| Numeric account PnL is below the lower bound or above the upper bound after a post-trade contribution. | Publish the outcome, then block the account with `PnlKillSwitchTriggered`; the engine block rejects subsequent pre-trade requests. |
+| An administrative account-PnL force-set writes a value outside the effective bounds. | Apply the correction, return and latch `PnlKillSwitchTriggered` before the call returns. |
+| Account PnL is `Halted`, including `MissingFx`, while an effective account-PnL barrier resolves. | Reject directly on pre-trade with `PnlKillSwitchTriggered`; on post-trade, apply the report and publish any outcomes it produces before blocking with the same code. Without a barrier, retain and publish the halt without rejecting or blocking. |
 <!-- markdownlint-enable MD013 MD060 -->
 
-The FX fail-safe is deliberate: once an account is under PnL control, the engine
-must be able to state the accumulated PnL in the account currency to honor the
-limit. If a rate it needs is missing it blocks rather than silently skipping the
-check. Assets already denominated in the account currency never require FX, so
-they never trip this fail-safe. An account **not** under PnL control never needs
-FX and is never blocked for a missing rate.
+With no effective barrier, numeric updates and newly halted account-PnL states
+are stored and published without rejecting or blocking. An unchanged halt
+remains stored but is not emitted again. Position PnL halts never participate in
+the kill-switch decision. Always consume account-adjustment and account-PnL
+outcomes even when the same result contains an account block.
 
 ## Two Ways to Watch PnL
 
@@ -1397,10 +1466,10 @@ boundaries; choose by who computes realized PnL.
 |---|---|---|
 | Part of | `SpotFundsPolicy` (shares the funds ledger) | Standalone policy |
 | Realized PnL source | Engine-computed from reconciled fills | Externally supplied on the report |
-| Barrier axis | Account currency | Settlement asset |
+| Barrier axis | Account | Settlement asset |
 | Barrier scopes | Global, account group, account | Broker (per settlement asset), account+asset |
 | Fee | Structured `{amount, currency}`, debited from the fee asset and netted into PnL via FX | Scalar on the report, added to the accumulated total |
-| FX | Converts to account currency; blocks with `OrderValueCalculationFailed` if a required rate is missing | Not involved |
+| FX | Position and account contributions convert independently into account currency; only an account-PnL halt can drive this kill switch | Not involved |
 <!-- markdownlint-enable MD013 MD060 -->
 
 Reach for the Spot Funds kill switch when the engine already reconciles your
@@ -1414,12 +1483,16 @@ watch.
 <!-- markdownlint-disable MD013 MD060 -->
 | Code | Scope | When |
 |------|-------|------|
-| `InsufficientFunds` | `order` | Required amount exceeds spendable funds for the asset. |
+| `InsufficientFunds` | `order` | The reservation exceeds spendable funds for the asset. Emitted only under [Enforce](#funds-limit-mode); TrackOnly never emits it. |
 | `UnsupportedOrderType` | `order` | Market order received while in limit-only mode. |
 | `MarkPriceUnavailable` | `order` | Market order priced from a quote field that is missing or stale; or a sell order that has no order price and no market-data price to resolve. |
-| `MissingRequiredField` | `account` | An execution report (fill or cancel) arrives without the [pre-trade lock](Pre-Trade-Lock) price needed to reconcile its settlement legs. Applies to both buys and sells. |
-| `PnlKillSwitchTriggered` | `account` | Accumulated realized PnL for an account under [PnL control](#self-computed-pnl-kill-switch) is outside a configured bound. |
-| `OrderValueCalculationFailed` | `account` | An account under PnL control hits arithmetic overflow, or a required FX rate for the fill's PnL computation (including fee conversion) is unavailable. |
+| `OrderValueCalculationFailed` | `order` | The order value could not be produced: the slippage and pricing cascade failed to derive an effective price, or the notional or derived quantity could not be computed from the resolved price and the trade amount. |
+| `MissingRequiredField` | `order`, `account` | `order`: a required order field is absent. `account`: a required account-adjustment field is absent, or an execution report (fill or cancel) is missing a required field or the [pre-trade lock](Pre-Trade-Lock) price needed to reconcile its settlement legs. The lock price applies to both buys and sells. |
+| `InvalidFieldFormat` | `account` | An account-adjustment field is present but cannot be read as the type the policy requires. |
+| `AccountAdjustmentBoundsExceeded` | `account` | An account adjustment would move `balance`, `held`, or `incoming` outside the bounds carried by the same request. |
+| `ArithmeticOverflow` | `order`, `account` | Decimal arithmetic left the representable range. `order`: while holding or projecting a reservation leg. `account`: while applying an account adjustment, reconciling an execution report, or rolling a reservation back. No funds limit mode suppresses it. |
+| `PnlKillSwitchTriggered` | `account` | An effective barrier resolves for the account and its [PnL](#self-computed-pnl-kill-switch) is outside a configured bound, or its PnL state is halted. |
+| `Other` | `account` | The pre-trade lock carries more than one price for the policy group - two `SpotFundsPolicy` instances share a policy group ID. |
 <!-- markdownlint-enable MD013 MD060 -->
 
 ## Examples

@@ -12,18 +12,28 @@ Typical examples:
 - settlement or funding transfer represented as an explicit adjustment
   batch.
 
-## Balance vs Position Operations
+## Operation Types
 
 - `Account adjustment balance operation`: physical asset balance correction
   for one `asset`.
 - `Account adjustment position operation`: derivatives-like position
   correction for one `instrument` + `collateral asset`.
+- `Account PnL operation`: replaces the single account-wide PnL state with a
+  numeric PnL or an explicit `Halted` reason. It carries no asset.
+- A balance operation may also replace the realized-PnL state for its asset
+  slot with a numeric PnL or an explicit `Halted` reason.
 
-Both forms may include optional amount and bounds groups:
+Balance and position operations may include optional amount and bounds groups:
 
 - `Account adjustment amount`: `balance`, `held`, `incoming`.
 - `Account adjustment bounds`: inclusive lower/upper constraints for each
   amount field.
+
+Account PnL is separate from balance amounts and average-entry-price
+corrections. Account and position PnL states re-arm independently: an account
+PnL operation never changes a position state, and an asset-scoped balance PnL
+correction never changes the account-wide PnL used by the Spot Funds kill
+switch.
 
 ## Batch Semantics
 
@@ -46,12 +56,19 @@ Operational guidance:
 
 ## Outcomes
 
-A successful batch returns one outcome per asset each adjustment touched. Every
-outcome carries a signed `delta` and an `absolute` snapshot. Use the `delta` to
-keep your own ledger aligned with the engine; treat `absolute` as diagnostic
-only. See [Balance Reconciliation](Balance-Reconciliation) for the full
+A successful balance or position batch returns one outcome per asset each
+adjustment touched. Amount outcomes carry a signed `delta` and an `absolute`
+snapshot. A balance PnL correction publishes its numeric result or halt reason
+as an asset-scoped adjustment outcome. An account-PnL operation only replaces
+the account-wide state and produces no per-asset adjustment outcome. Use amount
+`delta` values to keep your own ledger aligned with the engine; treat `absolute`
+as diagnostic only. See
+[Balance Reconciliation](Balance-Reconciliation) for the full
 delta-versus-absolute contract and a scheme for persisting limits in your own
-store.
+store. The accepted batch result also reports any `account blocks` that a
+policy produced while accepting the adjustment. The engine records those
+blocks before it returns the result, so a reported block means later pre-trade
+starts for that account are already rejected.
 
 ## Examples
 
@@ -113,14 +130,21 @@ if err != nil {
   panic(err)
 }
 
-// On accept, rejects.IsSet() is false; the second result holds the
-// per-asset account-adjustment outcomes.
-rejects, _, err := engine.ApplyAccountAdjustment(
+// On accept, BatchError is unset and Outcomes holds the per-asset adjustment
+// outcomes. AccountBlocks reports blocks that were recorded before return.
+result, err := engine.ApplyAccountAdjustment(
   accountID,
   []model.AccountAdjustment{cashAdj, posAdj},
 )
-_ = rejects
-_ = err
+if err != nil {
+  panic(err)
+}
+if result.BatchError.IsSet() {
+  panic("unexpected account-adjustment reject")
+}
+if len(result.AccountBlocks) != 0 {
+  panic("unexpected account block")
+}
 ```
 
 </details>
@@ -172,6 +196,7 @@ result = engine.apply_account_adjustment(
     adjustments=adjustments,
 )
 assert result.ok
+assert not result.account_blocks
 ```
 
 </details>
@@ -213,6 +238,12 @@ const engine = Engine.builder()
   .builtin(buildOrderValidation())
   .build();
 const result = engine.applyAccountAdjustment(accountId, adjustments);
+if (!result.ok) {
+  throw new Error("account-adjustment batch must be accepted");
+}
+if (result.accountBlocks.length !== 0) {
+  throw new Error("unexpected account block");
+}
 ```
 
 </details>
@@ -269,6 +300,7 @@ const openpit::Engine engine = builder.Build();
 const openpit::AdjustmentResult result =
     engine.ApplyAccountAdjustment(accountId, adjustments);
 assert(result.Passed());
+assert(result.accountBlocks.empty());
 ```
 
 </details>
@@ -307,7 +339,6 @@ let adjustments = vec![
             AccountAdjustmentBalanceOperation {
                 asset: Asset::new("USD")?,
                 average_entry_price: None,
-                realized_pnl: None,
             },
         ),
         amount: AccountAdjustmentAmount {
@@ -360,8 +391,11 @@ where
         _account_id: openpit::param::AccountId,
         _adjustment: &AccountAdjustment,
         _mutations: &mut openpit::Mutations,
-    ) -> Result<Vec<openpit::AccountOutcomeEntry>, openpit::pretrade::Rejects> {
-        Ok(Vec::new())
+    ) -> Result<openpit::pretrade::PolicyAccountAdjustmentResult, openpit::pretrade::Rejects> {
+        Ok(openpit::pretrade::PolicyAccountAdjustmentResult {
+            account_adjustments: Vec::new(),
+            account_blocks: Vec::new(),
+        })
     }
 }
 
@@ -370,8 +404,8 @@ let engine = Engine::builder::<(), (), AccountAdjustment>()
     .no_sync()
     .pre_trade(AcceptAllAdjustments)
     .build()?;
-let result = engine.apply_account_adjustment(account_id, &adjustments);
-assert!(result.is_ok());
+let result = engine.apply_account_adjustment(account_id, &adjustments)?;
+assert!(result.account_blocks.is_empty());
 ```
 
 </details>
@@ -407,26 +441,26 @@ accumulated totals are rolled back to their state before the batch started.
 <!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
 ```go
 type CumulativeLimitPolicy struct {
-  maxCumulative param.Volume
-  totals        map[string]param.Volume
+  maxCumulative param.PositionSize
+  totals        map[string]param.PositionSize
 }
 
-func (v *CumulativeLimitPolicy) Close() {}
+func (*CumulativeLimitPolicy) Close() {}
 
-func (v *CumulativeLimitPolicy) Name() string { return "CumulativeLimitPolicy" }
+func (*CumulativeLimitPolicy) Name() string { return "CumulativeLimitPolicy" }
 
-func (v *CumulativeLimitPolicy) PolicyGroupID() model.PolicyGroupID {
+func (*CumulativeLimitPolicy) PolicyGroupID() model.PolicyGroupID {
     return model.DefaultPolicyGroupID
 }
 
-func (v *CumulativeLimitPolicy) CheckPreTradeStart(
+func (*CumulativeLimitPolicy) CheckPreTradeStart(
   pretrade.Context,
   model.Order,
 ) []reject.Reject {
   return nil
 }
 
-func (v *CumulativeLimitPolicy) PerformPreTradeCheck(
+func (*CumulativeLimitPolicy) PerformPreTradeCheck(
   pretrade.Context,
   model.Order,
   tx.Mutations,
@@ -435,25 +469,96 @@ func (v *CumulativeLimitPolicy) PerformPreTradeCheck(
   return nil
 }
 
-func (v *CumulativeLimitPolicy) ApplyExecutionReport(
+func (*CumulativeLimitPolicy) ApplyExecutionReport(
   pretrade.PostTradeContext,
   model.ExecutionReport,
   pretrade.PostTradeAdjustments,
+  pretrade.PostTradePnls,
 ) []reject.AccountBlock {
   return nil
 }
 
 func (v *CumulativeLimitPolicy) ApplyAccountAdjustment(
   _ accountadjustment.Context,
-  accountID param.AccountID,
+  _ param.AccountID,
   adjustment model.AccountAdjustment,
   mutations tx.Mutations,
-  outcomes pretrade.AccountOutcomes,
-) []reject.Reject {
-  _ = accountID
-  _ = adjustment
-  _ = outcomes
-  return nil
+  _ pretrade.AccountOutcomes,
+) (pretrade.PolicyAccountAdjustmentResult, []reject.Reject) {
+  operation, ok := adjustment.BalanceOperation().Get()
+  if !ok {
+    return pretrade.PolicyAccountAdjustmentResult{}, nil
+  }
+  asset, ok := operation.Asset().Get()
+  if !ok {
+    return pretrade.PolicyAccountAdjustmentResult{}, nil
+  }
+  amounts, ok := adjustment.Amount().Get()
+  if !ok {
+    return pretrade.PolicyAccountAdjustmentResult{}, nil
+  }
+  balance, ok := amounts.Balance().Get()
+  if !ok {
+    return pretrade.PolicyAccountAdjustmentResult{}, nil
+  }
+
+  if v.totals == nil {
+    v.totals = make(map[string]param.PositionSize)
+  }
+
+  assetID := asset.String()
+  previous, existed := v.totals[assetID]
+  current := previous
+  if !existed {
+    current = param.NewPositionSizeZero()
+  }
+
+  var next param.PositionSize
+  if balance.IsAbsolute() {
+    next = balance.MustAbsolute()
+  } else {
+    var err error
+    next, err = current.CheckedAdd(balance.MustDelta())
+    if err != nil {
+      return pretrade.PolicyAccountAdjustmentResult{}, reject.NewSingleItemList(
+        reject.CodeArithmeticOverflow,
+        v.Name(),
+        "invalid adjustment total",
+        err.Error(),
+        reject.ScopeAccount,
+      )
+    }
+  }
+
+  if next.Compare(v.maxCumulative) > 0 {
+    return pretrade.PolicyAccountAdjustmentResult{}, reject.NewSingleItemList(
+      reject.CodeRiskLimitExceeded,
+      v.Name(),
+      "cumulative limit exceeded",
+      fmt.Sprintf("%s: %s > %s", assetID, next, v.maxCumulative),
+      reject.ScopeAccount,
+    )
+  }
+
+  v.totals[assetID] = next
+  rollback := func() {
+    if existed {
+      v.totals[assetID] = previous
+    } else {
+      delete(v.totals, assetID)
+    }
+  }
+  if err := mutations.Push(func() {}, rollback); err != nil {
+    rollback()
+    return pretrade.PolicyAccountAdjustmentResult{}, reject.NewSingleItemList(
+      reject.CodeSystemUnavailable,
+      v.Name(),
+      "failed to register adjustment rollback",
+      err.Error(),
+      reject.ScopeAccount,
+    )
+  }
+  return pretrade.PolicyAccountAdjustmentResult{}, nil
 }
 ```
 
@@ -470,9 +575,9 @@ import openpit
 class CumulativeLimitPolicy(openpit.pretrade.Policy):
     """Tracks cumulative totals per asset, rejects batch on limit breach."""
 
-    def __init__(self, max_cumulative: openpit.param.Volume) -> None:
+    def __init__(self, max_cumulative: openpit.param.PositionSize) -> None:
         self._max = max_cumulative
-        self._totals: dict[str, openpit.param.Volume] = {}
+        self._totals: dict[str, openpit.param.PositionSize] = {}
 
     @property
     def name(self) -> str:
@@ -483,45 +588,109 @@ class CumulativeLimitPolicy(openpit.pretrade.Policy):
         ctx: openpit.AccountAdjustmentContext,
         account_id: openpit.param.AccountId,
         adjustment: openpit.AccountAdjustment,
-    ) -> (
-        list[openpit.pretrade.PolicyReject]
-        | tuple[openpit.Mutation, ...]
-        | None
-    ):
+    ) -> openpit.pretrade.PolicyAccountAdjustmentResult:
         del ctx, account_id
-        # Use the asset as the aggregation key for the cumulative limit.
-        asset_id = adjustment.operation.asset
+        operation = adjustment.operation
+        if not isinstance(operation, openpit.AccountAdjustmentBalanceOperation):
+            return openpit.pretrade.PolicyAccountAdjustmentResult()
 
-        prev = self._totals.get(asset_id, openpit.param.Volume("0"))
-        # Simplified - real code would add delta to prev.
-        new_total = prev
+        asset_id = operation.asset
+        amount = adjustment.amount
+        balance = amount.balance if amount is not None else None
+        if asset_id is None or balance is None:
+            return openpit.pretrade.PolicyAccountAdjustmentResult()
 
-        # Reject if limit breached.
+        previous = self._totals.get(asset_id)
+        current = previous if previous is not None else openpit.param.PositionSize("0")
+        absolute = balance.as_absolute
+        if absolute is not None:
+            new_total = absolute
+        else:
+            delta = balance.as_delta
+            if delta is None:
+                return openpit.pretrade.PolicyAccountAdjustmentResult()
+            new_total = current + delta
+
+        # Reject if the limit is breached.
         if new_total > self._max:
-            return [
-                openpit.pretrade.PolicyReject(
-                    code=openpit.pretrade.RejectCode.RISK_LIMIT_EXCEEDED,
-                    reason="cumulative limit exceeded",
-                    details=f"{asset_id}: {new_total} > {self._max}",
-                    scope=openpit.pretrade.RejectScope.ACCOUNT,
-                )
-            ]
+            return openpit.pretrade.PolicyAccountAdjustmentResult(
+                rejects=(
+                    openpit.pretrade.PolicyReject(
+                        code=openpit.pretrade.RejectCode.RISK_LIMIT_EXCEEDED,
+                        reason="cumulative limit exceeded",
+                        details=f"{asset_id}: {new_total} > {self._max}",
+                        scope=openpit.pretrade.RejectScope.ACCOUNT,
+                    ),
+                ),
+            )
 
-        # Apply immediately so later adjustments in the same batch
-        # see the updated total.
+        # Apply immediately so later adjustments in the same batch see it.
         self._totals[asset_id] = new_total
 
-        # Rollback by absolute value - safe in account adjustment pipeline
-        # because no external system sees intermediate batch state.
-        prev_value = prev
-        asset_key = asset_id
-        return (
-            openpit.Mutation(
-                # Commit is empty: state was applied eagerly.
-                commit=lambda: None,
-                rollback=lambda: self._totals.__setitem__(asset_key, prev_value),
+        def rollback() -> None:
+            if previous is None:
+                self._totals.pop(asset_id, None)
+            else:
+                self._totals[asset_id] = previous
+
+        return openpit.pretrade.PolicyAccountAdjustmentResult(
+            mutations=(
+                openpit.Mutation(
+                    commit=lambda: None,
+                    rollback=rollback,
+                ),
             ),
         )
+
+
+def balance_adjustment(
+    amount: openpit.param.AdjustmentAmount,
+) -> openpit.AccountAdjustment:
+    return openpit.AccountAdjustment(
+        operation=openpit.AccountAdjustmentBalanceOperation(asset="USD"),
+        amount=openpit.AccountAdjustmentAmount(balance=amount),
+    )
+
+
+policy = CumulativeLimitPolicy(openpit.param.PositionSize("100"))
+engine = openpit.Engine.builder().no_sync().pre_trade(policy=policy).build()
+account_id = openpit.param.AccountId.from_int(99224416)
+
+seed = engine.apply_account_adjustment(
+    account_id=account_id,
+    adjustments=[
+        balance_adjustment(
+            openpit.param.AdjustmentAmount.absolute(
+                openpit.param.PositionSize("40")
+            )
+        )
+    ],
+)
+rejected = engine.apply_account_adjustment(
+    account_id=account_id,
+    adjustments=[
+        balance_adjustment(
+            openpit.param.AdjustmentAmount.delta(openpit.param.PositionSize("30"))
+        ),
+        balance_adjustment(
+            openpit.param.AdjustmentAmount.delta(openpit.param.PositionSize("40"))
+        ),
+    ],
+)
+after_rollback = engine.apply_account_adjustment(
+    account_id=account_id,
+    adjustments=[
+        balance_adjustment(
+            openpit.param.AdjustmentAmount.delta(openpit.param.PositionSize("60"))
+        )
+    ],
+)
+
+assert seed.ok
+assert not rejected.ok
+assert rejected.failed_index == 1
+assert rejected.rejects[0].code == openpit.pretrade.RejectCode.RISK_LIMIT_EXCEEDED
+assert after_rollback.ok
 ```
 
 </details>
@@ -579,7 +748,7 @@ class CumulativeLimitPolicy implements Policy {
     const current = previous ?? PositionSize.fromInt(0n);
     const balance = adjustment.amount?.balance;
     if (balance === undefined) {
-      return [];
+      return { accountBlocks: [] };
     }
 
     const absolute = balance.asAbsolute;
@@ -589,21 +758,22 @@ class CumulativeLimitPolicy implements Policy {
     } else {
       const delta = balance.asDelta;
       if (delta === undefined) {
-        return [];
+        return { accountBlocks: [] };
       }
       newTotal = current.add(delta);
     }
 
     // Reject if the limit is breached.
     if (newTotal.compare(this.maxCumulative) > 0) {
-      return [
-        {
+      return {
+        rejects: [{
           code: "RiskLimitExceeded",
           reason: "cumulative limit exceeded",
           details: `${assetId}: ${newTotal.toString()} > ${this.maxCumulative.toString()}`,
           scope: "account",
-        },
-      ];
+        }],
+        accountBlocks: [],
+      };
     }
 
     // Apply immediately so later adjustments in the same batch see the updated
@@ -613,8 +783,8 @@ class CumulativeLimitPolicy implements Policy {
     // Rollback by absolute value - safe in the account-adjustment pipeline
     // because no external system sees intermediate batch state. Commit is empty:
     // the state was applied eagerly.
-    return [
-      {
+    return {
+      mutations: [{
         commit: () => {},
         rollback: () => {
           if (previous === undefined) {
@@ -623,8 +793,9 @@ class CumulativeLimitPolicy implements Policy {
             this.totals.set(assetId, previous);
           }
         },
-      },
-    ];
+      }],
+      accountBlocks: [],
+    };
   }
 }
 
@@ -703,7 +874,8 @@ class CumulativeLimitPolicy {
     return "CumulativeLimitPolicy";
   }
 
-  [[nodiscard]] openpit::pretrade::PolicyDecision ApplyAccountAdjustment(
+  [[nodiscard]] openpit::pretrade::PolicyAccountAdjustmentResult
+  ApplyAccountAdjustment(
       const openpit::accountadjustment::Context& context,
       openpit::param::AccountId accountId,
       const openpit::accountadjustment::AccountAdjustment& adjustment,
@@ -725,13 +897,13 @@ class CumulativeLimitPolicy {
     const openpit::param::PositionSize next =
         adjustment.amount->balance->Value();
     if (next > m_maxCumulative) {
-      openpit::pretrade::PolicyDecision decision;
-      decision.Push(openpit::pretrade::Reject(
+      openpit::pretrade::PolicyAccountAdjustmentResult result;
+      result.decision.Push(openpit::pretrade::Reject(
           std::string(Name()), openpit::pretrade::RejectScope::Account,
           openpit::pretrade::RejectCode::RiskLimitExceeded,
           "cumulative limit exceeded",
           asset + " absolute balance exceeds the configured limit"));
-      return decision;
+      return result;
     }
 
     std::optional<openpit::param::PositionSize> previous;
@@ -882,7 +1054,7 @@ where
         _account_id: AccountId,
         adjustment: &A,
         mutations: &mut Mutations,
-    ) -> Result<Vec<openpit::AccountOutcomeEntry>, Rejects> {
+    ) -> Result<openpit::pretrade::PolicyAccountAdjustmentResult, Rejects> {
         let asset_id = adjustment.asset_id().to_owned();
         let delta = adjustment.delta();
 
@@ -941,7 +1113,10 @@ where
             },
         ));
 
-        Ok(Vec::new())
+        Ok(openpit::pretrade::PolicyAccountAdjustmentResult {
+            account_adjustments: Vec::new(),
+            account_blocks: Vec::new(),
+        })
     }
 }
 ```
