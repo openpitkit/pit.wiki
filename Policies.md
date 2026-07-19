@@ -803,7 +803,8 @@ openpit::EngineBuilder builder(openpit::SyncPolicy::None);
 builder.Add(
     policies::OrderSizeLimitPolicy{}
         .AssetBarrier(policies::OrderSizeAssetBarrier(
-            policies::OrderSizeLimit(maxQty, maxNotional), "USD"))
+            policies::OrderSizeLimit(maxQty, maxNotional),
+            openpit::param::Asset("USD")))
         .BrokerBarrier(policies::OrderSizeBrokerBarrier(
             policies::OrderSizeLimit(maxQty, maxNotional))));
 const openpit::Engine engine = builder.Build();
@@ -1000,7 +1001,7 @@ const engine = Engine.builder()
 ```cpp
 namespace policies = openpit::pretrade::policies;
 
-policies::PnlBoundsBrokerBarrier barrier("USD");
+policies::PnlBoundsBrokerBarrier barrier(openpit::param::Asset("USD"));
 barrier.lowerBound = openpit::param::Pnl::FromString("-1000");
 barrier.upperBound = openpit::param::Pnl::FromString("500");
 

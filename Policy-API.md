@@ -1594,7 +1594,8 @@ openpit::Engine engine = builder.Build();
 
 StrategyOrder order;
 openpit::model::OrderOperation op;
-op.instrument = openpit::model::Instrument("AAPL", "USD");
+op.instrument = openpit::model::Instrument(::openpit::param::Asset("AAPL"),
+                                           ::openpit::param::Asset("USD"));
 op.accountId = openpit::param::AccountId::FromUint64(99224416);
 op.side = openpit::model::Side::Buy;
 op.tradeAmount =
@@ -1613,7 +1614,8 @@ execute.reservation->Commit();
 
 StrategyReport report;
 openpit::model::ExecutionReportOperation reportOp;
-reportOp.instrument = openpit::model::Instrument("AAPL", "USD");
+reportOp.instrument = openpit::model::Instrument(
+    ::openpit::param::Asset("AAPL"), ::openpit::param::Asset("USD"));
 reportOp.accountId = openpit::param::AccountId::FromUint64(99224416);
 reportOp.side = openpit::model::Side::Buy;
 report.operation = std::move(reportOp);
@@ -1949,7 +1951,8 @@ class BlockOnAdjustmentPolicy {
 [[nodiscard]] openpit::model::Order AccountOrder(std::uint64_t accountId) {
   openpit::model::Order order;
   openpit::model::OrderOperation op;
-  op.instrument = openpit::model::Instrument("AAPL", "USD");
+  op.instrument = openpit::model::Instrument(::openpit::param::Asset("AAPL"),
+                                             ::openpit::param::Asset("USD"));
   op.accountId = ::openpit::param::AccountId::FromUint64(accountId);
   op.side = openpit::model::Side::Buy;
   op.tradeAmount =
@@ -1971,7 +1974,7 @@ const openpit::param::AccountId accountId =
 
 // The accepted adjustment reports a block that the engine has already recorded.
 openpit::accountadjustment::BalanceOperation balanceOp;
-balanceOp.asset = "USD";
+balanceOp.asset = ::openpit::param::Asset("USD");
 openpit::accountadjustment::AccountAdjustment adjustment;
 adjustment.operation =
     openpit::accountadjustment::Operation::OfBalance(std::move(balanceOp));

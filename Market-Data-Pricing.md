@@ -304,7 +304,8 @@ openpit::marketdata::Service marketData =
     openpit::marketdata::Builder::FromEngineSyncPolicy(
         openpit::marketdata::QuoteTtl::Infinite(), openpit::SyncPolicy::None)
         .Build();
-const openpit::model::Instrument aapl("AAPL", "USD");
+const openpit::model::Instrument aapl(::openpit::param::Asset("AAPL"),
+                                      ::openpit::param::Asset("USD"));
 const openpit::marketdata::RegisterResult registration =
     marketData.Register(aapl);
 assert(registration.status == openpit::marketdata::RegisterStatus::Ok);
@@ -335,7 +336,7 @@ const openpit::param::AccountId accountId =
     openpit::param::AccountId::FromUint64(99224416);
 openpit::accountadjustment::AccountAdjustment seed;
 openpit::accountadjustment::BalanceOperation balanceOp;
-balanceOp.asset = "USD";
+balanceOp.asset = ::openpit::param::Asset("USD");
 seed.operation =
     openpit::accountadjustment::Operation::OfBalance(std::move(balanceOp));
 openpit::accountadjustment::Amount seedAmount;

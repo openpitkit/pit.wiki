@@ -558,7 +558,7 @@ int main() {
 
   builder.Add(policies::OrderValidationPolicy{});
 
-  policies::PnlBoundsBrokerBarrier pnlBarrier{"USD"};
+  policies::PnlBoundsBrokerBarrier pnlBarrier{openpit::param::Asset("USD")};
   pnlBarrier.lowerBound = Pnl::FromString("-1000");
   builder.Add(policies::PnlBoundsKillSwitchPolicy{}.BrokerBarrier(pnlBarrier));
 
@@ -572,13 +572,15 @@ int main() {
           .BrokerBarrier(policies::OrderSizeBrokerBarrier(
               policies::OrderSizeLimit(maxQty, maxNotional)))
           .AssetBarrier(policies::OrderSizeAssetBarrier(
-              policies::OrderSizeLimit(maxQty, maxNotional), "USD")));
+              policies::OrderSizeLimit(maxQty, maxNotional),
+              openpit::param::Asset("USD"))));
 
   const openpit::Engine engine = builder.Build();
 
   // 2. Check an order.
   openpit::model::Order order = openpit::model::Order::Limit(
-      openpit::model::Instrument("AAPL", "USD"),
+      openpit::model::Instrument(::openpit::param::Asset("AAPL"),
+                                 ::openpit::param::Asset("USD")),
       openpit::param::AccountId::FromUint64(99224416),
       openpit::model::Side::Buy,
       openpit::model::TradeAmount::OfQuantity(Quantity::FromString("100")),
@@ -621,7 +623,8 @@ int main() {
   // 6. The order goes to the venue and returns with an execution report.
   openpit::model::ExecutionReport report;
   openpit::model::ExecutionReportOperation reportOp;
-  reportOp.instrument = openpit::model::Instrument("AAPL", "USD");
+  reportOp.instrument = openpit::model::Instrument(
+      ::openpit::param::Asset("AAPL"), ::openpit::param::Asset("USD"));
   reportOp.accountId = openpit::param::AccountId::FromUint64(99224416);
   reportOp.side = openpit::model::Side::Buy;
   report.operation = std::move(reportOp);

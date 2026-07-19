@@ -290,7 +290,8 @@ md::Service service =
                                       openpit::SyncPolicy::None)
         .Build();
 
-const openpit::model::Instrument aapl("AAPL", "USD");
+const openpit::model::Instrument aapl(::openpit::param::Asset("AAPL"),
+                                      ::openpit::param::Asset("USD"));
 const md::RegisterResult registration = service.Register(aapl);
 assert(registration.status == md::RegisterStatus::Ok);
 assert(registration.instrumentId.has_value());
@@ -487,7 +488,8 @@ md::Service service =
                                       openpit::SyncPolicy::None)
         .Build();
 const md::RegisterResult registration =
-    service.Register(openpit::model::Instrument("AAPL", "USD"));
+    service.Register(openpit::model::Instrument(
+        ::openpit::param::Asset("AAPL"), ::openpit::param::Asset("USD")));
 assert(registration.status == md::RegisterStatus::Ok);
 assert(registration.instrumentId.has_value());
 const md::InstrumentId aaplId = registration.instrumentId.value();
@@ -713,7 +715,8 @@ md::Service service =
                                       openpit::SyncPolicy::None)
         .Build();
 const md::RegisterResult registration =
-    service.Register(openpit::model::Instrument("AAPL", "USD"));
+    service.Register(openpit::model::Instrument(
+        ::openpit::param::Asset("AAPL"), ::openpit::param::Asset("USD")));
 assert(registration.status == md::RegisterStatus::Ok);
 assert(registration.instrumentId.has_value());
 const md::InstrumentId aaplId = registration.instrumentId.value();
@@ -946,7 +949,8 @@ md::Service service =
                                       openpit::SyncPolicy::None)
         .Build();
 const md::RegisterResult registration =
-    service.Register(openpit::model::Instrument("AAPL", "USD"));
+    service.Register(openpit::model::Instrument(
+        ::openpit::param::Asset("AAPL"), ::openpit::param::Asset("USD")));
 assert(registration.status == md::RegisterStatus::Ok);
 assert(registration.instrumentId.has_value());
 const md::InstrumentId aaplId = registration.instrumentId.value();

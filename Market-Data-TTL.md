@@ -244,7 +244,8 @@ md::Service service =
         .Build();
 
 const md::RegisterResult registration =
-    service.Register(openpit::model::Instrument("AAPL", "USD"));
+    service.Register(openpit::model::Instrument(
+        ::openpit::param::Asset("AAPL"), ::openpit::param::Asset("USD")));
 assert(registration.status == md::RegisterStatus::Ok);
 assert(registration.instrumentId.has_value());
 const md::InstrumentId aaplId = registration.instrumentId.value();

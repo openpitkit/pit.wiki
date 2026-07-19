@@ -441,7 +441,7 @@ const AccountId accountId = AccountId::FromUint64(99224416);
 // Seed 10000 USD of available funds through the account-adjustment pipeline.
 aa::AccountAdjustment seed;
 aa::BalanceOperation balanceOp;
-balanceOp.asset = "USD";
+balanceOp.asset = ::openpit::param::Asset("USD");
 seed.operation = aa::Operation::OfBalance(std::move(balanceOp));
 aa::Amount seedAmount;
 seedAmount.balance =
@@ -454,8 +454,9 @@ assert(seedResult.Passed());
 
 // Buy 10 AAPL @ 200 holds 2000 USD; available drops to 8000.
 openpit::model::Order order = openpit::model::Order::Limit(
-    openpit::model::Instrument("AAPL", "USD"), accountId,
-    openpit::model::Side::Buy,
+    openpit::model::Instrument(::openpit::param::Asset("AAPL"),
+                               ::openpit::param::Asset("USD")),
+    accountId, openpit::model::Side::Buy,
     openpit::model::TradeAmount::OfQuantity(Quantity::FromString("10")),
     Price::FromString("200"));
 
@@ -781,7 +782,8 @@ md::Service marketData =
     md::Builder::FromEngineSyncPolicy(md::QuoteTtl::Infinite(),
                                       openpit::SyncPolicy::None)
         .Build();
-const openpit::model::Instrument aapl("AAPL", "USD");
+const openpit::model::Instrument aapl(::openpit::param::Asset("AAPL"),
+                                      ::openpit::param::Asset("USD"));
 const md::RegisterResult registration = marketData.Register(aapl);
 assert(registration.status == md::RegisterStatus::Ok);
 assert(registration.instrumentId.has_value());
@@ -800,7 +802,7 @@ openpit::Engine engine = builder.Build();
 const AccountId accountId = AccountId::FromUint64(99224416);
 aa::AccountAdjustment seed;
 aa::BalanceOperation balanceOp;
-balanceOp.asset = "USD";
+balanceOp.asset = ::openpit::param::Asset("USD");
 seed.operation = aa::Operation::OfBalance(std::move(balanceOp));
 aa::Amount seedAmount;
 seedAmount.balance =
