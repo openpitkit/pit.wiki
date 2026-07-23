@@ -45,15 +45,18 @@ apply execution report
 
 ### Drop Copy
 
-Drop copy is a separate admission operation for a new order. It runs the same
-start-stage and main-stage policies in registration order and keeps every
-normal policy effect: state changes, mutations, locks, account adjustments,
-outcomes, and account blocks. Existing account and account-group blocks and
-policy rejects are ignored only when deciding whether the current order may
-proceed, so it still returns a normal reservation with the usual commit or
-rollback lifecycle. An account-scoped violation is still recorded by the
-policy and engine with its normal reason, and processing continues through the
-remaining policies; the resulting block affects later ordinary orders.
+Drop copy is a separate admission operation for a new order. It accepts only
+orders with an explicit limit price. A completed market order is invalid input
+because the engine cannot determine its execution price after the fact; it
+fails before any policy is evaluated. Drop copy runs the same start-stage and
+main-stage policies in registration order and keeps every normal policy
+effect: state changes, mutations, locks, account adjustments, outcomes, and
+account blocks. Existing account and account-group blocks and policy rejects
+are ignored only when deciding whether the current order may proceed, so it
+still returns a normal reservation with the usual commit or rollback
+lifecycle. An account-scoped violation is still recorded by the policy and
+engine with its normal reason, and processing continues through the remaining
+policies; the resulting block affects later ordinary orders.
 Execution reports are not a drop-copy operation and keep their ordinary
 behavior.
 
@@ -64,7 +67,7 @@ behavior.
 | --- | --- | --- | --- | --- | --- |
 | Start stage | `(*pretrade.Request, []reject.Reject, error)` | `StartResult` | `StartResult` | `pretrade::StartResult` | `Result<PreTradeRequest<_>, Rejects>` |
 | Main stage | `(*pretrade.Reservation, []reject.Reject, error)` | `ExecuteResult` | `ExecuteResult` | `pretrade::ExecuteResult` | `Result<PreTradeReservation, Rejects>` |
-| Drop copy | `(*pretrade.Reservation, error)` | `Reservation` | `Reservation` | `pretrade::Reservation` | `PreTradeReservation` |
+| Drop copy | `(*pretrade.Reservation, error)` | `Reservation` | `Reservation` | `pretrade::Reservation` | `Result<PreTradeReservation, RequestFieldAccessError>` |
 | Post-trade | `PostTradeResult` | `PostTradeResult` | `PostTradeResult` | `PostTradeResult` | `PostTradeResult` |
 <!-- markdownlint-enable MD013 -->
 
