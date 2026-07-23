@@ -337,11 +337,12 @@ const post = engine.applyExecutionReport({
 ```cpp
 #include "openpit/accountadjustment/account_adjustment.hpp"
 #include "openpit/engine.hpp"
-#include "openpit/model.hpp"
-#include "openpit/param.hpp"
+#include "openpit/model/model.hpp"
+#include "openpit/param/param.hpp"
 #include "openpit/pretrade/pretrade.hpp"
 
 #include <cassert>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -361,7 +362,7 @@ balanceOp.asset = ::openpit::param::Asset("USD");
 seed.operation =
     openpit::accountadjustment::Operation::OfBalance(std::move(balanceOp));
 openpit::accountadjustment::Amount seedAmount;
-seedAmount.balance = openpit::param::AdjustmentAmount::OfAbsolute(
+seedAmount.balance = openpit::param::AdjustmentAmount::Absolute(
     openpit::param::PositionSize::FromString("10000"));
 seed.amount = std::move(seedAmount);
 
@@ -407,12 +408,14 @@ fill.lastTrade =
                           openpit::param::Quantity::FromString("10"));
 fill.leavesQuantity = openpit::param::Quantity::FromString("0");
 fill.isFinal = true;
+fill.lock = std::make_shared<openpit::pretrade::PreTradeLock>(
+    std::move(restored));
 
 openpit::model::ExecutionReport report;
 report.operation = std::move(operation);
 report.fill = std::move(fill);
 const openpit::PostTradeResult postTradeResult =
-    engine.ApplyExecutionReport(report, restored);
+    engine.ApplyExecutionReport(report);
 assert(postTradeResult.accountBlocks.empty());
 ```
 
@@ -560,9 +563,7 @@ works — JSON (the canonical FFI exchange format), MessagePack, CBOR, and other
   `Lock.from_msgpack(data)`, `lock.to_cbor()` / `Lock.from_cbor(data)`.
 - **C++** — `lock.ToJson()` / `PreTradeLock::FromJson(text)`,
   `lock.ToMsgpack()` / `PreTradeLock::FromMsgpack(bytes)`,
-  `lock.ToCbor()` / `PreTradeLock::FromCbor(bytes)`. The in-process
-  binary-stable layout is available as `lock.ToRaw()` /
-  `PreTradeLock::FromRaw(bytes)`.
+  `lock.ToCbor()` / `PreTradeLock::FromCbor(bytes)`.
 - **Rust** — with the `serde` feature, the lock implements `Serialize` and
   `Deserialize`, so `serde_json::to_string(&lock)` (or any serde format) works.
 

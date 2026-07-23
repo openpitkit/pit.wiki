@@ -239,7 +239,7 @@ console.log(usd.delta.toString(), usd.absolute.toString()); // => "5000" "15000"
 ```cpp
 #include "openpit/accountadjustment/account_adjustment.hpp"
 #include "openpit/engine.hpp"
-#include "openpit/param.hpp"
+#include "openpit/param/param.hpp"
 #include "openpit/pretrade/pretrade.hpp"
 
 #include <cassert>
@@ -256,15 +256,15 @@ openpit::Engine engine = builder.Build();
 const param::AccountId accountId = param::AccountId::FromUint64(99224416);
 
 auto seed = [](const char* amount) {
-    aa::AccountAdjustment adj;
-    aa::BalanceOperation op;
-    op.asset = ::openpit::param::Asset("USD");
-    adj.operation = aa::Operation::OfBalance(op);
-    aa::Amount amountGroup;
-    amountGroup.balance =
-        param::AdjustmentAmount::OfAbsolute(param::PositionSize::FromString(amount));
-    adj.amount = amountGroup;
-    return adj;
+  aa::AccountAdjustment adj;
+  aa::BalanceOperation op;
+  op.asset = ::openpit::param::Asset("USD");
+  adj.operation = aa::Operation::OfBalance(op);
+  aa::Amount amountGroup;
+  amountGroup.balance = param::AdjustmentAmount::Absolute(
+      param::PositionSize::FromString(amount));
+  adj.amount = amountGroup;
+  return adj;
 };
 
 // First seed: available USD goes from 0 to 10000.

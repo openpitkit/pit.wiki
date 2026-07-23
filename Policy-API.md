@@ -124,8 +124,8 @@ Those are the direct `CustomPolicy<Handler>` signatures. A typed
 `const ClientOrder&` to the main-stage and main dry-run signatures, substitutes
 `const ClientOrder&` in the start and start dry-run signatures, and substitutes
 `const ClientReport&` in the post-trade signature. Missing dry-run hooks fall
-back to the corresponding normal hook through the native runtime. The adapter
-performs the selected checked or unchecked cast before invoking a hook. The
+back to the corresponding normal hook. The adapter performs the selected
+checked or unchecked cast before invoking a hook. The
 name passed to `CustomPolicy` must match the client policy's `Name()` so engine
 registration and adapter-produced rejects carry one stable identity.
 
@@ -142,10 +142,10 @@ wrapper:
 - the `...WithUnsafeFastArgType` variants skip the check on SDK-controlled paths.
 
 The adapter is registered through `openpit::pretrade::CustomPolicy<Adapter>` on
-the `EngineBuilder`. `CustomPolicy` catches a callback exception inside the C
-trampoline and the invoking C++ engine method rethrows it after the native call
-returns, so no exception crosses the C ABI. Exceptions represent API failures;
-expected business outcomes are returned as `Reject` / `PolicyDecision` values.
+the `EngineBuilder`. `CustomPolicy` contains callback exceptions inside the SDK
+boundary and the invoking C++ engine method rethrows them after the call
+returns. Exceptions represent API failures; expected business outcomes are
+returned as `Reject` / `PolicyDecision` values.
 
 ### Rust Interface
 
@@ -475,24 +475,14 @@ function notionalCapPolicy(maxAbsNotional: Volume): Policy {
 
 <!-- Test mirror: pit/bindings/cpp/test/wiki/policy_api_test.cpp -->
 ```cpp
-// Computes settlement notional from a per-unit price and an instrument
-// quantity (notional = price * quantity), crossing the exact-decimal C ABI so
-// the result is bit-for-bit identical across language bindings. Returns
-// nullopt when the engine reports the multiplication as a value error, which
-// the caller turns into an explicit reject rather than an exception.
-[[nodiscard]] std::optional<openpit::param::Volume> CalculateNotional(
+#include <openpit/openpit.hpp>
+
+// Computes settlement notional with the exact domain value types. A boundary
+// failure is an API error and therefore propagates as `openpit::Error`.
+[[nodiscard]] openpit::param::Volume CalculateNotional(
     const openpit::param::Price& price,
     const openpit::param::Quantity& quantity) {
-  OpenPitParamVolume raw{};
-  OpenPitParamError* error = nullptr;
-  if (!openpit_param_price_calculate_volume(price.Raw(), quantity.Raw(), &raw,
-                                            &error)) {
-    if (error != nullptr) {
-      openpit_destroy_param_error(error);
-    }
-    return std::nullopt;
-  }
-  return openpit::param::Volume::FromRaw(raw);
+  return price.CalculateVolume(quantity);
 }
 
 class NotionalCapPolicy {
@@ -555,16 +545,6 @@ class NotionalCapPolicy {
         return;
       }
       requestedNotional = CalculateNotional(*operation.price, *quantity);
-      if (!requestedNotional.has_value()) {
-        openpit::pretrade::PushReject(
-            decision,
-            openpit::pretrade::Reject(
-                std::string(Name()), openpit::pretrade::RejectScope::Order,
-                openpit::pretrade::RejectCode::OrderValueCalculationFailed,
-                "order value calculation failed",
-                "price and quantity could not be used to evaluate notional"));
-        return;
-      }
     }
 
     if (*requestedNotional > m_maxAbsNotional) {
@@ -985,6 +965,11 @@ function reserveThenValidatePolicy(): Policy {
 
 <!-- Test mirror: pit/bindings/cpp/test/wiki/policy_api_test.cpp -->
 ```cpp
+#include <openpit/openpit.hpp>
+
+#include <memory>
+#include <string_view>
+
 class ReserveThenValidatePolicy {
  public:
   ReserveThenValidatePolicy() = default;
@@ -1528,6 +1513,10 @@ engine builder through `openpit::pretrade::CustomPolicy`.
 
 <!-- Test mirror: pit/bindings/cpp/test/wiki/policy_api_test.cpp -->
 ```cpp
+#include <openpit/openpit.hpp>
+
+#include <string>
+
 // StrategyOrder carries project-specific metadata alongside the standard order.
 struct StrategyOrder : public openpit::model::Order {
   std::string strategyTag;
@@ -1919,6 +1908,11 @@ start-check.
 
 <!-- Test mirror: pit/bindings/cpp/test/wiki/policy_api_test.cpp -->
 ```cpp
+#include <openpit/openpit.hpp>
+
+#include <string>
+#include <string_view>
+
 // BlockOnAdjustmentPolicy accepts the adjustment and reports an account block.
 class BlockOnAdjustmentPolicy {
  public:
@@ -1979,7 +1973,7 @@ openpit::accountadjustment::AccountAdjustment adjustment;
 adjustment.operation =
     openpit::accountadjustment::Operation::OfBalance(std::move(balanceOp));
 openpit::accountadjustment::Amount amount;
-amount.balance = openpit::param::AdjustmentAmount::OfAbsolute(
+amount.balance = openpit::param::AdjustmentAmount::Absolute(
     openpit::param::PositionSize::FromString("0"));
 adjustment.amount = std::move(amount);
 const openpit::AdjustmentResult adjustmentResult = engine.ApplyAccountAdjustment(

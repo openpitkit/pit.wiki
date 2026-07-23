@@ -8,7 +8,7 @@ OpenPit ships public SDKs for:
 - JavaScript / TypeScript [package `@openpit/engine`](https://www.npmjs.com/package/@openpit/engine)
 - C++ [`OpenPit::openpit` CMake target](https://github.com/openpitkit/pit)
 - Rust [crate `openpit`](https://crates.io/crates/openpit)
-- C [API header and docs](https://github.com/openpitkit/pit/blob/main/docs/c-api/index.md)
+- C [API header and docs](https://docs.openpit.dev/c-api/)
 
 All SDKs follow the same operational flow:
 
@@ -616,8 +616,9 @@ int main() {
   }
   openpit::pretrade::Reservation reservation = std::move(*executed.reservation);
 
-  // 5. If the request is successfully sent to the venue, it must be committed.
-  // The rollback must be called otherwise to revert all performed reservations.
+  // 5. Commit after a successful venue handoff. Call Rollback() on a known
+  // failure; if an exception exits this scope first, Reservation destruction
+  // rolls the pending state back automatically.
   reservation.Commit();
 
   // 6. The order goes to the venue and returns with an execution report.
@@ -637,11 +638,12 @@ int main() {
   const openpit::PostTradeResult result = engine.ApplyExecutionReport(report);
 
   for (const auto& outcome : result.accountPnls) {
-    std::cout << "account P&L outcome for " << outcome.accountId.Raw() << '\n';
+    std::cout << "account P&L outcome for " << outcome.accountId.ToString()
+              << '\n';
   }
   for (const auto& outcome : result.accountAdjustments) {
     std::cout << "account adjustment from group "
-              << outcome.policyGroupId.Raw() << '\n';
+              << outcome.policyGroupId.Value() << '\n';
   }
 
   // 7. After each execution report is applied, the system may report that it
@@ -1251,11 +1253,12 @@ if (result.accountBlocks.length > 0) {
 // Execution reports feed realized outcomes back into cumulative policy state.
 const openpit::PostTradeResult result = engine.ApplyExecutionReport(report);
 for (const auto& outcome : result.accountPnls) {
-  std::cerr << "account P&L outcome for " << outcome.accountId.Raw() << '\n';
+  std::cerr << "account P&L outcome for " << outcome.accountId.ToString()
+            << '\n';
 }
 for (const auto& outcome : result.accountAdjustments) {
   std::cerr << "account adjustment from group "
-            << outcome.policyGroupId.Raw() << '\n';
+            << outcome.policyGroupId.Value() << '\n';
 }
 if (!result.accountBlocks.empty()) {
   std::cerr << "halt new orders until the blocked state is cleared\n";

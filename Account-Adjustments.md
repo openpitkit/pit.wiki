@@ -253,6 +253,8 @@ if (result.accountBlocks.length !== 0) {
 
 <!-- Test mirror: pit/bindings/cpp/test/wiki/account_adjustments_test.cpp -->
 ```cpp
+#include <openpit/openpit.hpp>
+
 #include <cassert>
 
 namespace aa = openpit::accountadjustment;
@@ -269,7 +271,7 @@ aa::AccountAdjustment cashAdj;
   cashAdj.operation = aa::Operation::OfBalance(std::move(balance));
   aa::Amount amount;
   amount.balance =
-      param::AdjustmentAmount::OfAbsolute(param::PositionSize::FromString("10000"));
+      param::AdjustmentAmount::Absolute(param::PositionSize::FromString("10000"));
   cashAdj.amount = std::move(amount);
 }
 
@@ -284,7 +286,7 @@ aa::AccountAdjustment posAdj;
   posAdj.operation = aa::Operation::OfPosition(std::move(position));
   aa::Amount amount;
   amount.balance =
-      param::AdjustmentAmount::OfAbsolute(param::PositionSize::FromString("-3"));
+      param::AdjustmentAmount::Absolute(param::PositionSize::FromString("-3"));
   posAdj.amount = std::move(amount);
 }
 
@@ -855,6 +857,14 @@ runs the preceding rollbacks in reverse order and rejects the whole batch.
 
 <!-- Test mirror: pit/bindings/cpp/test/wiki/account_adjustments_test.cpp -->
 ```cpp
+#include <openpit/openpit.hpp>
+
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+
 struct CumulativeLimitState {
   std::map<std::string, openpit::param::PositionSize> totals;
   std::size_t commits = 0;
@@ -886,17 +896,20 @@ class CumulativeLimitPolicy {
     static_cast<void>(accountId);
     static_cast<void>(outcomes);
 
-    const auto* balance =
-        adjustment.operation ? adjustment.operation->AsBalance() : nullptr;
+    const auto* balance = adjustment.operation
+                              ? adjustment.operation->AsBalance()
+                              : nullptr;
+    const auto absolute = adjustment.amount && adjustment.amount->balance
+                              ? adjustment.amount->balance->AsAbsolute()
+                              : std::nullopt;
     if (balance == nullptr || !balance->asset || !adjustment.amount ||
-        !adjustment.amount->balance ||
-        !adjustment.amount->balance->IsAbsolute()) {
+        !adjustment.amount->balance || !absolute) {
       return {};
     }
 
     const std::string asset(balance->asset->View());
     const openpit::param::PositionSize next =
-        adjustment.amount->balance->Value();
+        *absolute;
     if (next > m_maxCumulative) {
       openpit::pretrade::PolicyAccountAdjustmentResult result;
       result.decision.Push(openpit::pretrade::Reject(
@@ -939,7 +952,7 @@ class CumulativeLimitPolicy {
   balance.asset = std::move(asset);
 
   openpit::accountadjustment::Amount amount;
-  amount.balance = openpit::param::AdjustmentAmount::OfAbsolute(
+  amount.balance = openpit::param::AdjustmentAmount::Absolute(
       openpit::param::PositionSize::FromString(value));
 
   openpit::accountadjustment::AccountAdjustment adjustment;

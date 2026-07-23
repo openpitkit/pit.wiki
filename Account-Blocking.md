@@ -156,9 +156,9 @@ accounts.unblockGroup(desk);
 
 <!-- Test mirror: pit/bindings/cpp/test/wiki/account_blocking_test.cpp -->
 ```cpp
-#include "openpit/accounts.hpp"
+#include "openpit/accounts/accounts.hpp"
 #include "openpit/engine.hpp"
-#include "openpit/id.hpp"
+#include "openpit/param/account_id.hpp"
 #include "openpit/pretrade/policies.hpp"
 
 openpit::EngineBuilder builder(openpit::SyncPolicy::Full);
@@ -168,18 +168,20 @@ openpit::Engine engine = builder.Build();
 openpit::accounts::Accounts accounts = engine.Accounts();
 
 // Block account 99224416 - all subsequent pre-trade orders are rejected.
-accounts.Block(openpit::param::AccountId::FromUint64(99224416), "compliance hold");
+accounts.Block(openpit::param::AccountId::FromUint64(99224416),
+               "compliance hold");
 
 // Unblock account 99224416 - pre-trade orders are allowed again.
 accounts.Unblock(openpit::param::AccountId::FromUint64(99224416));
 
 // Block every current and future member of a group in one call.
-openpit::param::AccountGroupId desk = openpit::param::AccountGroupId::FromUint32(7);
+openpit::param::AccountGroupId desk =
+    openpit::param::AccountGroupId::FromUint32(7);
 if (auto err = accounts.BlockGroup(desk, "desk suspended")) {
-    // handle err->message
+  // handle err->message
 }
 if (auto err = accounts.UnblockGroup(desk)) {
-    // handle err->message
+  // handle err->message
 }
 ```
 

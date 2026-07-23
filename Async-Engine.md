@@ -1,20 +1,20 @@
 <!-- markdownlint-disable MD033 -->
-# Async Engine (Go)
+# Async Engine (Go and C++)
 
-The Go SDK ships an optional `asyncengine` subpackage that turns an
-`AccountSync` engine into a concurrent facade with per-account ordering
-guarantees. The package is one possible integration pattern - you are
-free to implement your own per-account dispatch (sharded channels, ring
-buffer, actor model, third-party libraries) and use the engine directly.
-The bundled helper is provided so that callers who don't want to write
-their own dispatcher can opt in with a few lines of code.
+The Go SDK's `asyncengine` subpackage and the C++ SDK's
+`openpit::asyncengine::TypedAsyncEngine` turn an `AccountSync` engine into a
+concurrent facade with per-account ordering guarantees. These helpers are one
+possible integration pattern - applications may provide their own sharded
+queues, actor model, or equivalent dispatcher.
 
-This page is Go-only. Other SDKs handle concurrency through their own
-ecosystem primitives.
+Both SDKs provide sharded and dynamic strategies, futures, observer callbacks,
+graceful stop, and hard stop. The Go examples below use goroutines and
+`context.Context`; the C++ surface uses worker threads, `Future<T>`, and
+`std::chrono` deadlines with the same account-pinning contract.
 
 ## When to Use
 
-Use the bundled `asyncengine.AsyncEngine` when the application:
+Use a bundled async engine when the application:
 
 - builds the engine with `AccountSync` to allow concurrent access across
   many accounts;
@@ -35,20 +35,22 @@ the hot path stays branch-free in steady state.
 
 ### Sharded
 
-`asyncengine.NewBuilder(engine).Sharded(workers)`
+- Go: `asyncengine.NewBuilder(engine).Sharded(workers)`
+- C++: `openpit::asyncengine::MakeTypedAsyncEngine(engine, workers)` or
+  `TypedBuilder<Driver>(driver).Sharded(workers)`
 
-- A fixed number of worker channels created up front.
+- A fixed number of worker queues created up front. Go runs one goroutine per
+  shard; C++ runs one worker thread per shard.
 - The account ID is hashed (Fibonacci mix) into one of the shards.
-- Routing is one multiply-shift per submit (lock-free, no per-queue
-  RWMutex on the send path); one short shared read-lock is still taken
-  per submit to order against stop, so concurrent submits are not
-  serialized against each other.
+- Routing is one multiply-shift per submit. There is no per-account map lookup;
+  synchronization is limited to ordering the submit against queue capacity and
+  stop.
 
 Strengths:
 
 - The cheapest hot path: ~constant per submit.
 - O(1) memory regardless of how many distinct accounts are active.
-- Predictable goroutine count.
+- Predictable worker count.
 
 Trade-offs:
 
@@ -63,13 +65,15 @@ isolation.
 
 ### Dynamic
 
-`asyncengine.NewBuilder(engine).Dynamic().MaxQueues(n).IdleCleanupAfter(d)`
+- Go: `asyncengine.NewBuilder(engine).Dynamic().MaxQueues(n).IdleCleanupAfter(d)`
+- C++: `TypedBuilder<Driver>(driver).Dynamic().MaxQueues(n).IdleCleanupAfter(d)`
 
 - Per-account queue created on first submit.
-- A background goroutine retires queues that have been empty and
+- A background cleanup worker retires queues that have been empty and
   untouched for `IdleCleanupAfter`.
 - `MaxQueues` caps the live queue count; submits for unknown accounts
-  return `ErrQueueLimit` past the cap. `MaxQueues(0)` removes the cap.
+  return `ErrQueueLimit` in Go or `ErrorCode::QueueLimit` in C++ past the cap.
+  `MaxQueues(0)` removes the cap.
 
 Strengths:
 
@@ -81,11 +85,10 @@ Strengths:
 
 Trade-offs:
 
-- An `RWMutex` lookup on every submit (read path is RLock, queue
-  creation is WLock).
-- A periodic cleanup goroutine.
+- A synchronized map lookup on every submit.
+- A periodic cleanup worker.
 - Slightly higher per-account memory because each queue holds its own
-  channel and worker.
+  bounded buffer and worker.
 
 Pick `Dynamic` when account activity is skewed, when you want per-account
 metrics, or when the population is large enough that statically
@@ -98,18 +101,16 @@ with `MaxQueues(0)` for unbounded growth.
 
 ## Result Delivery: Future
 
-Every queued operation returns a future from the `pkg/future` package,
-resolved exactly once — from the worker goroutine in the normal case,
-or synchronously on the submitting goroutine if the submit fails
-immediately (e.g. `ErrStopped`, `ErrQueueLimit`, or a cancelled ctx)
-before the task is ever queued. Operations that mirror a
-single-value engine call return `future.Future[T]`; operations whose
-synchronous form returns two values plus an error (start stage →
-request-or-rejects, main stage → reservation-or-rejects, account adjustment →
-batch-error-or-outcomes) return `future.Future2[A, B]`, so the asynchronous
-shape lines up exactly with the synchronous tuple instead of a result struct.
+Every queued operation returns a future (`pkg/future` in Go,
+`openpit::asyncengine::Future<T>` in C++), resolved exactly once by a worker or
+synchronously when submission fails before queueing.
 
-Available operations:
+Go operations that mirror one return value use `future.Future[T]`; tuple-shaped
+operations use `future.Future2[A, B]`. C++ typed operations return
+`Future<StartOutcome>`, `Future<ExecuteOutcome>`, or the concrete result type.
+`AsyncRequest::Execute` uses `PairFuture` for its reservation-or-rejects pair.
+
+Go future operations:
 
 - `f.Await(ctx)` - block until resolved or ctx fires. `Future[T]` yields
   `(T, error)`; `Future2[A, B]` yields `(A, B, error)`.
@@ -120,6 +121,10 @@ Available operations:
 The future and the wrapped engine objects are decoupled: cancelling the
 context passed to `Await` does not stop the underlying engine call; it
 only stops the caller from waiting.
+
+In C++, `Await()` returns the value or throws the carried async error on the
+waiting thread; `Await(timeout)` returns `std::nullopt` when the timeout expires.
+The underlying task continues in both cases.
 
 ## Threading
 
@@ -142,16 +147,25 @@ respected end-to-end.
 across the boundary: calling `Execute` on a started request, or `Commit`
 on a reservation, re-enters the same per-account chain.
 
+The C++ typed facade is non-copyable but move-constructible. Its dispatch state
+keeps a stable address, so already-issued request and reservation wrappers stay
+valid after a move. Move assignment is disabled because replacing a live target
+could invalidate wrappers created by that target. Keep the resulting engine
+alive until all wrappers are released.
+
 ## Stop Modes
 
-- `StopGraceful(ctx)` refuses new submissions and waits for every
+- Go `StopGraceful(ctx)` refuses new submissions and waits for every
   already-queued task to run to completion. Returns `ctx.Err()` if ctx
   fires before workers drain; the engine is then partially stopped and
   `StopHard` may be invoked to complete the shutdown.
-- `StopHard(ctx)` refuses new submissions, aborts every task that has
+- Go `StopHard(ctx)` refuses new submissions, aborts every task that has
   not yet started with `ErrStopped`, and waits for the currently-running
   task in each worker to finish. Returns `ctx.Err()` if ctx fires before
   the in-flight task in each worker finishes.
+- C++ `StopGraceful(timeout)` and `StopHard(timeout)` have the same queue
+  behavior and return `true` when workers drained before the deadline. A hard
+  stop resolves queued tasks with `ErrorCode::Stopped`.
 
 When the builder was wired via `AccountSyncReadyEngineBuilder.BuildAsync`,
 the underlying `*Engine` is released when the stop completes successfully
@@ -163,8 +177,9 @@ caller used `asyncengine.NewBuilder(engine)` and did not wire
 
 ## Observer
 
-`asyncengine.Observer` is an optional diagnostic interface. The default
-is `NoopObserver`. Wire only the methods you need - the package itself
+`asyncengine.Observer` in Go and `openpit::asyncengine::Observer` in C++ are
+optional diagnostic interfaces. The default is `NoopObserver`. Wire only the
+methods you need - the package itself
 has zero external observability dependencies (no OpenTelemetry,
 Prometheus, or logging in the import graph), so you decide where the
 signals go.
@@ -172,6 +187,9 @@ signals go.
 Available callbacks: `OnEnqueue`, `OnDequeue`, `OnComplete`,
 `OnSlowSubmit`, `OnQueueFullBlocked`, `OnQueueCreated`, `OnQueueRemoved`,
 `OnSubmitCancelled`.
+
+Observer callbacks are diagnostic only. In C++, exceptions thrown by an
+observer are ignored so observability cannot change queue or task semantics.
 
 ## Example
 
@@ -293,11 +311,11 @@ func main() {
 
 ## Submitting Caller-Owned Work
 
-`Submit(ctx, accountID, fn)` enqueues an arbitrary `func() error` into
-the same per-account queue. Use it to run client-side work atomically
-with respect to engine calls on the same account - for example, to
-persist an order to a database before `Execute`, or to update a strategy
-book after `Commit`.
+Go `Submit(ctx, accountID, fn)` and C++
+`Submit(accountId, std::function<void()>, timeout)` enqueue caller-owned work
+into the same per-account queue. Use this to run client-side work atomically
+with respect to engine calls on the same account - for example, to persist an
+order before `Execute`, or update a strategy book after `Commit`.
 
 Splitting a logical transaction into two `Submit` calls "surfaces"
 between them: tasks for the same account from elsewhere in the system
@@ -306,16 +324,17 @@ bundle the work into a single `Submit` whose `fn` does both halves.
 
 ## Lifecycle Notes
 
-- Aborted tasks (hard stop) resolve their future with `ErrStopped`. For
+- Aborted tasks resolve their future with `ErrStopped` in Go or
+  `ErrorCode::Stopped` in C++. For
   reservation methods that "and close" (`Close`, `CommitAndClose`,
-  `RollbackAndClose`) the underlying reservation is still released as a
-  safety net even on abort, so the native handle never leaks.
+  `RollbackAndClose`) the underlying reservation is still released as a safety
+  net even on abort.
 - An aborted `AsyncRequest.Execute` releases the underlying request
   before resolving the future. The caller does not need a separate
   cleanup path.
-- The `ctx` passed to a submit method controls how long the producer is
-  willing to wait for queue space. Once the task is queued it is the
-  worker's responsibility to run or abort it.
+- The Go `ctx` or C++ `timeout` passed to a submit method controls how long the
+  producer waits for queue space. Once queued, the worker runs or aborts the
+  task.
 
 ## Related Pages
 

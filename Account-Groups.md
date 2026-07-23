@@ -231,6 +231,13 @@ console.log(accounts.groupOf(10)); // => undefined
 
 <!-- Test mirror: pit/bindings/cpp/test/wiki/account_groups_test.cpp -->
 ```cpp
+#include <openpit/accounts/accounts.hpp>
+#include <openpit/engine.hpp>
+#include <openpit/param/account_id.hpp>
+#include <openpit/pretrade/policies.hpp>
+
+#include <vector>
+
 openpit::EngineBuilder builder(openpit::SyncPolicy::Full);
 builder.Add(openpit::pretrade::policies::OrderValidationPolicy{});
 openpit::Engine engine = builder.Build();

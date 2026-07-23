@@ -215,10 +215,10 @@ if (
 
 <!-- Test mirror: pit/bindings/cpp/test/wiki/market_data_ttl_test.cpp -->
 ```cpp
-#include "openpit/account_id.hpp"
+#include "openpit/param/account_id.hpp"
 #include "openpit/marketdata.hpp"
-#include "openpit/model.hpp"
-#include "openpit/param.hpp"
+#include "openpit/model/model.hpp"
+#include "openpit/param/param.hpp"
 
 #include <cassert>
 #include <chrono>
@@ -239,8 +239,8 @@ struct NoGroupInfo {
 
 // A 50 ms service-wide lifetime: quotes older than that read as absent.
 md::Service service =
-    md::Builder(md::QuoteTtl::Within(std::chrono::milliseconds(50)))
-        .NoSync()
+    md::Builder(md::QuoteTtl::Within(std::chrono::milliseconds(50)),
+                md::SyncPolicy::None)
         .Build();
 
 const md::RegisterResult registration =
@@ -268,7 +268,9 @@ assert(!read().has_value());
 // A fresh push restores visibility.
 assert(service.Push(aaplId, md::Quote().WithMark(Price::FromString("205"))) ==
        md::RegisterStatus::Ok);
-assert(read().has_value());
+const std::optional<md::Quote> quote = read();
+assert(quote.has_value());
+assert(quote->Mark()->ToString() == "205");
 ```
 
 </details>

@@ -42,9 +42,9 @@ directory of the main repository.
 - Go [module `go.openpit.dev/openpit`](https://go.openpit.dev/openpit)
 - Python [package `openpit`](https://pypi.org/project/openpit/)
 - JavaScript / TypeScript [package `@openpit/engine`](https://www.npmjs.com/package/@openpit/engine)
-- C++ [SDK header `<openpit/openpit.hpp>` and docs](https://openpit.dev/cpp-api/)
+- C++ [SDK header `<openpit/openpit.hpp>` and docs](https://docs.openpit.dev/cpp-api/)
 - Rust [crate `openpit`](https://crates.io/crates/openpit)
-- C [API header and docs](https://github.com/openpitkit/pit/blob/main/docs/c-api/index.md)
+- C [API header and docs](https://docs.openpit.dev/c-api/)
 
 ## Core Flow
 
@@ -114,6 +114,6 @@ directory of the main repository.
   policy adapters
 - [Custom Rust Types](Custom-Rust-Types): Rust capability traits and
   derive-based wrapper composition
-- [Async Engine (Go)](Async-Engine): Optional Go helper that turns an
+- [Async Engine (Go and C++)](Async-Engine): Optional SDK helpers that turn an
   `AccountSync` engine into a future-based concurrent facade with
   per-account ordering, observer hooks, and graceful or hard stop modes

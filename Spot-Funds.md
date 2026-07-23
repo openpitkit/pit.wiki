@@ -445,7 +445,7 @@ balanceOp.asset = ::openpit::param::Asset("USD");
 seed.operation = aa::Operation::OfBalance(std::move(balanceOp));
 aa::Amount seedAmount;
 seedAmount.balance =
-    AdjustmentAmount::OfAbsolute(PositionSize::FromString("10000"));
+    AdjustmentAmount::Absolute(PositionSize::FromString("10000"));
 seed.amount = std::move(seedAmount);
 
 const openpit::AdjustmentResult seedResult = engine.ApplyAccountAdjustment(
@@ -806,7 +806,7 @@ balanceOp.asset = ::openpit::param::Asset("USD");
 seed.operation = aa::Operation::OfBalance(std::move(balanceOp));
 aa::Amount seedAmount;
 seedAmount.balance =
-    AdjustmentAmount::OfAbsolute(PositionSize::FromString("10000"));
+    AdjustmentAmount::Absolute(PositionSize::FromString("10000"));
 seed.amount = std::move(seedAmount);
 
 assert(engine

@@ -18,8 +18,8 @@ from the chosen sync policy:
   account are never concurrent** (sharded workers, one channel per account
   hash, or any equivalent pinning scheme). Without that guarantee,
   concurrent invocation is undefined behavior. Sequential cross-thread
-  invocation is always safe. The Go SDK ships an optional
-  [Async Engine](Async-Engine) helper that implements such per-account dispatch.
+  invocation is always safe. The Go and C++ SDKs ship optional
+  [Async Engine](Async-Engine) helpers that implement such per-account dispatch.
 
 The pure-Rust `AccountSyncEngine` handle is deliberately `Send + !Sync`, so
 concurrent invocation through one handle is rejected by the type system. The

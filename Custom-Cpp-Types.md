@@ -3,8 +3,8 @@
 The C++ SDK lets a project carry its own order and execution-report payload
 types through the pre-trade engine. A client payload type derives from the
 polymorphic base `openpit::Order` or `openpit::ExecutionReport`; the adapter
-templates in `openpit/adapters.hpp` recover the concrete type at the policy
-boundary and hand the typed value to the policy callback. Project-specific
+templates in `openpit/pretrade/adapters.hpp` recover the concrete type at the
+policy boundary and hand the typed value to the policy callback. Project-specific
 fields (strategy tag, desk identifier, venue annotation) are therefore always
 available to the policy without a side-channel or a manual cast from an opaque
 handle.
@@ -28,16 +28,16 @@ simpler and carry no downcast cost. See [Policies](Policies) and
 ## Building Blocks
 
 Custom-type support uses three cooperating pieces from
-`openpit/adapters.hpp`, `openpit/model.hpp`, and
+`openpit/pretrade/adapters.hpp`, `openpit/model/model.hpp`, and
 `openpit/pretrade/custom_policy.hpp`.
 
 <!-- markdownlint-disable MD013 -->
 | Piece | Role | Header |
 | --- | --- | --- |
-| `openpit::Order` / `openpit::ExecutionReport` | Polymorphic bases the client payload derives from; the adapter downcasts to recover the concrete type. | `openpit/model.hpp` |
-| `StartPolicyAdapter` / `PolicyAdapter` | Bridge a typed client policy to the start-stage and main-stage callback signatures the engine expects. | `openpit/adapters.hpp` |
-| `CastMode::SafeSlow` / `CastMode::UnsafeFast` | The cast strategy each adapter uses to turn the base reference back into the client type. | `openpit/adapters.hpp` |
-| `CustomPolicy<Handler>` | Owning RAII policy that registers the adapter on the engine builder through the C ABI custom-policy vtable. | `openpit/pretrade/custom_policy.hpp` |
+| `openpit::Order` / `openpit::ExecutionReport` | Polymorphic bases the client payload derives from; the adapter downcasts to recover the concrete type. | `openpit/model/model.hpp` |
+| `StartPolicyAdapter` / `PolicyAdapter` | Bridge a typed client policy to the start-stage and main-stage callback signatures the engine expects. | `openpit/pretrade/adapters.hpp` |
+| `CastMode::SafeSlow` / `CastMode::UnsafeFast` | The cast strategy each adapter uses to turn the base reference back into the client type. | `openpit/pretrade/adapters.hpp` |
+| `CustomPolicy<Handler>` | Owning RAII policy that registers the adapter on the engine builder. | `openpit/pretrade/custom_policy.hpp` |
 <!-- markdownlint-enable MD013 -->
 
 ### Client policy surface
@@ -60,23 +60,24 @@ signature, so a policy implements only the hooks it needs:
   group-tagged adjustment and account-PnL outcomes into the two collectors.
 <!-- markdownlint-enable MD013 -->
 
-Callbacks run on the engine hot path. `CustomPolicy` catches an exception in the
-C trampoline and the invoking C++ method rethrows it after the native call
-returns, so no exception crosses the C ABI. Exceptions represent API failures;
-rejects remain values. In `SafeSlow` mode, an order payload mismatch is reported
-as a value reject (see below).
+Callbacks run on the engine hot path. `CustomPolicy` contains callback
+exceptions inside the SDK boundary and the invoking C++ method rethrows them
+after the call returns. Exceptions represent API failures; rejects remain
+values. In `SafeSlow` mode, an order payload mismatch is reported as a value
+reject (see below).
 
 ## Payload Types
 
 Derive the project types from the concrete `openpit::model::Order` and
 `openpit::model::ExecutionReport` models, then add the project fields. The
-concrete bases already implement the polymorphic `EngineRaw()` contract, so the
-engine can consume the standard fields while the adapter recovers the project
-type. Financial fields use the `openpit::param` value types, never `double`.
+concrete bases already implement the engine's private serialization bridge, so
+the engine can consume the standard fields while the adapter recovers the
+project type. Financial fields use the `openpit::param` value types, never
+`double`.
 
 The inherited model keeps the standard groups (operation, margin, position,
 financial impact, and fill details) on the same object as the project fields.
-Its `EngineRaw()` override produces the C ABI view consumed by the engine.
+Native representation remains an implementation detail of the binding.
 
 ## Typed Policies and Adapters
 
@@ -133,8 +134,8 @@ The custom payload type and the policy object follow the SDK ownership rules:
   request, preserving its concrete type until `Request::Execute()`. Type-erased
   code passes a `std::shared_ptr<const openpit::Order>` explicitly; the request
   retains that owner, so execution never depends on caller lifetime.
-- Callback exceptions are captured inside the C trampoline and rethrown from
-  the invoking C++ engine method after the native call returns. Use that channel
+- Callback exceptions are captured inside the SDK boundary and rethrown from
+  the invoking C++ engine method after the call returns. Use that channel
   for API failures; use `Reject` / `PolicyDecision` for expected business
   outcomes. `SafeSlow` already turns an order payload mismatch into a value
   reject and skips a mismatched report hook.

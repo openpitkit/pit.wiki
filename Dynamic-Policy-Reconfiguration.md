@@ -51,15 +51,16 @@ calls use a missing value to mean "leave unchanged":
 - **JavaScript**: omit `broker` to leave it unchanged; pass
   `clearBroker: true` to remove it. `broker` and `clearBroker: true` cannot be
   provided together.
-- **C++**: `std::nullopt` leaves an axis unchanged; pass an engaged
-  `std::optional` to replace it. For vector axes, an engaged empty vector clears
-  that axis.
+- **C++**: use `RateLimitBrokerBarrierUpdate::Unchanged()`, `Clear()`, or
+  `Set(barrier)` for the rate-limit broker axis, and the matching
+  `OrderSizeBrokerBarrierUpdate` type for order size. Vector axes use
+  `std::nullopt` for unchanged and an engaged empty vector for clear.
 - **Rust**: call `settings.set_broker(None)` inside the configure closure.
 
-The singular C++ Spot Funds global P&L barrier deliberately uses the named
+The singular C++ Spot Funds global P&L barrier follows the same pattern through
 `SpotFundsPnlBoundsGlobalBarrierUpdate::Unchanged()`, `Clear()`, and
-`Set(barrier)` operations instead: stale `std::nullopt` and direct-barrier calls
-fail to compile rather than silently changing meaning.
+`Set(barrier)`. Stale `std::nullopt` and direct-barrier calls fail to compile
+rather than silently changing meaning.
 
 `initial pnl` is mandatory only when constructing a P&L account barrier, where
 it seeds P&L accumulated before engine startup. Runtime barrier replacement has
@@ -322,8 +323,10 @@ for (int i = 0; i < 3; ++i) {
 // Built-in policies register under their type name (RateLimitPolicyName).
 engine.Configure().RateLimit(
     policies::RateLimitPolicyName,
-    policies::RateLimitBrokerBarrier(policies::RateLimit(
-        /*maxOrders=*/2, /*windowNanoseconds=*/60'000'000'000)));
+    policies::RateLimitBrokerBarrierUpdate::Set(
+        policies::RateLimitBrokerBarrier(policies::RateLimit(
+            /*maxOrders=*/2,
+            /*windowNanoseconds=*/60'000'000'000))));
 
 // The next order would have passed under the old limit of 5; the new limit
 // of 2 rejects it, proving the live policy reads the retuned value.
@@ -933,7 +936,7 @@ balanceOp.asset = ::openpit::param::Asset("USD");
 seed.operation = aa::Operation::OfBalance(std::move(balanceOp));
 aa::Amount seedAmount;
 seedAmount.balance =
-    AdjustmentAmount::OfAbsolute(PositionSize::FromString("1000"));
+    AdjustmentAmount::Absolute(PositionSize::FromString("1000"));
 seed.amount = std::move(seedAmount);
 
 const openpit::AdjustmentResult seedResult =
@@ -1324,7 +1327,7 @@ balanceOp.asset = ::openpit::param::Asset("USD");
 seed.operation = aa::Operation::OfBalance(std::move(balanceOp));
 aa::Amount seedAmount;
 seedAmount.balance =
-    AdjustmentAmount::OfAbsolute(PositionSize::FromString("1000"));
+    AdjustmentAmount::Absolute(PositionSize::FromString("1000"));
 seed.amount = std::move(seedAmount);
 
 const openpit::AdjustmentResult seedResult =

@@ -89,6 +89,9 @@ return-type table above for the per-language name).
 - `rollback` cancels it.
 - Dropping a Rust reservation without finalization rolls it back
   automatically.
+- Destroying an unresolved C++ reservation rolls it back automatically. Call
+  `Commit()` or `Rollback()` explicitly when the decision is known; RAII is the
+  exception-safety fallback.
 - In Python, finalizing the same reservation twice raises `RuntimeError`.
 
 The reservation also carries a [pre-trade lock](Pre-Trade-Lock): the
@@ -660,11 +663,12 @@ if (result.accountBlocks.length > 0) {
 // Execution reports feed realized outcomes back into cumulative policy state.
 const openpit::PostTradeResult result = engine.ApplyExecutionReport(report);
 for (const auto& outcome : result.accountPnls) {
-  std::cout << "account P&L outcome for " << outcome.accountId.Raw() << '\n';
+  std::cout << "account P&L outcome for " << outcome.accountId.ToString()
+            << '\n';
 }
 for (const auto& outcome : result.accountAdjustments) {
   std::cout << "account adjustment from group "
-            << outcome.policyGroupId.Raw() << '\n';
+            << outcome.policyGroupId.Value() << '\n';
 }
 if (!result.accountBlocks.empty()) {
   std::cout << "halt new orders until the blocked state is cleared" << '\n';

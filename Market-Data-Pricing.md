@@ -296,6 +296,8 @@ if (rejected.ok || rejected.rejects[0]?.code !== "MarkPriceUnavailable") {
 
 <!-- Test mirror: pit/bindings/cpp/test/wiki/market_data_pricing_test.cpp -->
 ```cpp
+#include <openpit/openpit.hpp>
+
 #include <cassert>
 
 // A shared market-data service feeds the policy's market-order pricing.
@@ -340,7 +342,7 @@ balanceOp.asset = ::openpit::param::Asset("USD");
 seed.operation =
     openpit::accountadjustment::Operation::OfBalance(std::move(balanceOp));
 openpit::accountadjustment::Amount seedAmount;
-seedAmount.balance = openpit::param::AdjustmentAmount::OfAbsolute(
+seedAmount.balance = openpit::param::AdjustmentAmount::Absolute(
     openpit::param::PositionSize::FromString("1000"));
 seed.amount = std::move(seedAmount);
 assert(engine

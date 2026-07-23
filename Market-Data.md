@@ -278,6 +278,8 @@ using openpit::param::Price;
 // default bucket. Service::Get accepts any object exposing
 // `std::optional<AccountGroupId> AccountGroup() const`; in policy code this is
 // usually the pre-trade context. Here we use a no-group stub.
+#include <optional>
+
 struct NoGroupInfo {
   std::optional<AccountGroupId> AccountGroup() const { return std::nullopt; }
 };
@@ -496,6 +498,12 @@ const md::InstrumentId aaplId = registration.instrumentId.value();
 
 const Price mark = Price::FromString("150");
 const AccountGroupId groupId = AccountGroupId::FromUint32(7);
+
+#include <optional>
+
+struct NoGroupInfo {
+  std::optional<AccountGroupId> AccountGroup() const { return std::nullopt; }
+};
 
 // Fan out to two accounts and one group simultaneously.
 assert(service.PushFor(
@@ -733,6 +741,14 @@ const Price newMark = Price::FromString("105");
 assert(service.PushPatch(aaplId, md::Quote().WithMark(newMark)) ==
        md::RegisterStatus::Ok);
 
+#include <optional>
+
+struct NoGroupInfo {
+  std::optional<openpit::param::AccountGroupId> AccountGroup() const {
+    return std::nullopt;
+  }
+};
+
 const AccountId accountId = AccountId::FromUint64(1);
 const std::optional<md::Quote> quote =
     service.Find(aaplId, accountId, NoGroupInfo{},
@@ -954,6 +970,14 @@ const md::RegisterResult registration =
 assert(registration.status == md::RegisterStatus::Ok);
 assert(registration.instrumentId.has_value());
 const md::InstrumentId aaplId = registration.instrumentId.value();
+
+#include <optional>
+
+struct NoGroupInfo {
+  std::optional<openpit::param::AccountGroupId> AccountGroup() const {
+    return std::nullopt;
+  }
+};
 
 const AccountId accountId = AccountId::FromUint64(1);
 assert(service.Push(aaplId, md::Quote().WithMark(Price::FromString("200"))) ==

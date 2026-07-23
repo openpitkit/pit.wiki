@@ -120,7 +120,8 @@ OpenPit is intentionally narrow:
 - It is a pre-trade engine, not an OMS or EMS.
 - It does not provide persistence or external data sources.
 - It does not provide venue connectivity.
-- The current built-in policies are all `start stage` policies.
+- Built-in policies may participate in the start, main, post-trade, and
+  account-adjustment stages according to their state and reconciliation needs.
 
 ## Related Pages
 
