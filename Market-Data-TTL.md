@@ -26,7 +26,8 @@ a stale price.
 <details>
 <summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_market_data_test.go -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_market_data_test.go -->
 ```go
 // noGroupInfo is a minimal AccountInfo whose reading account has no group.
 type noGroupInfo struct{}
@@ -103,7 +104,7 @@ if got, _ := quote.Mark().Get(); !got.Equal(fresh) {
 <summary>Python</summary>
 
 <!-- markdownlint-disable-next-line MD013 -->
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_market_data.py -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_market_data.py -->
 ```python
 import time
 import types
@@ -149,7 +150,8 @@ assert read() is not None
 <details>
 <summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/examples_market_data.test.ts -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/examples_market_data.test.ts -->
 ```ts
 import { Engine } from "@openpit/engine";
 import {
@@ -213,7 +215,8 @@ if (
 <details>
 <summary>C++</summary>
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/market_data_ttl_test.cpp -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/market_data_ttl_test.cpp -->
 ```cpp
 #include "openpit/param/account_id.hpp"
 #include "openpit/marketdata.hpp"
@@ -278,7 +281,8 @@ assert(quote->Mark()->ToString() == "205");
 <details>
 <summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_market_data.rs -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_market_data.rs -->
 ```rust
 use std::time::Duration;
 
@@ -341,6 +345,11 @@ resolved by walking the following tiers in order and stopping at the
 A set `Infinite` TTL stops the cascade immediately and means "no expiry". The
 TTL is resolved for the **requested** `(account, group)`, independent of which
 bucket (account, group, or default) the quote was actually found in.
+
+Tiers 2 and 5 use the same lazy group resolution as quote selection, and it
+shares its three-valued answer: a group, no group, or an accessor that could not
+answer. The last case fails the read instead of skipping the group tiers - see
+[Resolving the Account Group](Market-Data#resolving-the-account-group).
 
 TTL cells are set and cleared via the `set * ttl` / `clear * ttl` family:
 

@@ -21,7 +21,8 @@ fallback to `mark`: once a replace drops the `ask`, a market buy is rejected wit
 <details>
 <summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_market_data_test.go -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_market_data_test.go -->
 ```go
 eb := openpit.NewEngineBuilder().FullSync()
 
@@ -141,7 +142,7 @@ if len(execRejects) == 0 ||
 <summary>Python</summary>
 
 <!-- markdownlint-disable-next-line MD013 -->
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_market_data.py -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_market_data.py -->
 ```python
 import openpit
 import openpit.marketdata
@@ -222,7 +223,8 @@ assert rejected.rejects[0].code == openpit.pretrade.RejectCode.MARK_PRICE_UNAVAI
 <details>
 <summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/examples_market_data.test.ts -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/examples_market_data.test.ts -->
 ```ts
 import { Engine } from "@openpit/engine";
 import { QuoteTtl } from "@openpit/engine/marketdata";
@@ -294,7 +296,8 @@ if (rejected.ok || rejected.rejects[0]?.code !== "MarkPriceUnavailable") {
 <details>
 <summary>C++</summary>
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/market_data_pricing_test.cpp -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/market_data_pricing_test.cpp -->
 ```cpp
 #include <openpit/openpit.hpp>
 
@@ -380,7 +383,8 @@ assert(second.rejects[0].code ==
 <details>
 <summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_market_data.rs -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_market_data.rs -->
 ```rust
 use std::sync::Arc;
 

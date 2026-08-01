@@ -150,6 +150,73 @@ Rust behavior:
 - `Notional::from_volume(v)` / `Volume::from_notional(n)` reinterpret between
   trade size and position exposure without numeric change.
 
+## JavaScript Decimals and Handles
+
+The JavaScript SDK carries the decimal contract in the language's own terms, so
+it needs a few rules of its own. Prices, quantities, and money cross the
+boundary as decimal **strings** - the only lossless form for full- and
+variable-scale instruments. This mirrors what major exchange APIs do on the
+wire, and it sidesteps the IEEE-754 rounding that silently corrupts trailing
+digits (`0.1 + 0.2 === 0.30000000000000004`).
+
+The `DecimalInput` type accepted on input is:
+
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/examples.readme.test.ts -->
+```ts
+type DecimalInput = string | number | bigint;
+```
+
+- `string` is the recommended, lossless form (`"100.50"`, `"0.00847000"`).
+- `bigint` is safe for exact integer values.
+- `number` is an IEEE-754 double and is accepted only as a convenience for
+  small exact integers. **Never use `number` for fractional money.**
+
+Value types are constructed from `DecimalInput` and serialize back to a decimal
+string; they never return a raw `number` for money.
+
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/examples.readme.test.ts -->
+```ts
+import { Price } from "@openpit/engine/param";
+
+const price = Price.fromString("100.50");
+price.toString(); // "100.50"
+price.toJSON(); // "100.50" (so JSON.stringify is lossless)
+
+// Quantize to an instrument tick with an explicit rounding strategy.
+Price.fromStringRounded("1.005", 2, "default").toString(); // "1.00"
+```
+
+The canonical rounding strategies are `"midpointNearestEven"`,
+`"midpointAwayFromZero"`, `"up"`, and `"down"`. Four ergonomic aliases are also
+available: `"default"` and `"banker"` map to midpoint nearest-even, and
+`"conservativeProfit"` and `"conservativeLoss"` map to round-down. The plain
+strings are accepted directly; the package also exports a `RoundingStrategies`
+constant, with a matching `RoundingStrategy` type, for autocomplete. Alongside
+it the package exports `RejectCode`, `RejectScope`, and
+`SpotFundsPricingSource` value sets for the stable strings it accepts, and the
+`param` subpath exports the `FillType` wire values and the `ParamKind` names
+used by cross-language error reporting.
+
+### Plain Values and Object Literals
+
+Wrapper classes are not required to feed the engine. Scalar inputs accept a
+plain value (an account id as a number, a side as `"BUY"`, a price as
+`"185.00"`), and every group accepts a plain object literal, so an order or an
+execution report can be written inline. The wrapper classes remain available as
+a typed alternative and are interchangeable with the plain forms.
+
+### Borrowed Versus Consumed Handles
+
+Ordinary setters and input coercions borrow or clone wrapper values, so passing
+a value type, a model group, or a similar value does not invalidate the caller's
+handle. The `clone` methods are available when an independent copy is useful,
+but are not required just to assign a value.
+
+Only lifecycle handles and staged builders intentionally become unusable after
+their terminal operation: `Request`, `Reservation`, `Mutation`, and a consumed
+engine builder. Using one again raises the lifecycle error described in
+[Errors](Errors#javascript-and-typescript).
+
 ## Public Constants and Errors
 
 Go exposes:
@@ -197,7 +264,7 @@ sentinels, Python and JS raise exceptions, C++ throws, and Rust returns
 <details>
 <summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 asset, err := param.NewAsset("AAPL")
 if err != nil {
@@ -235,7 +302,7 @@ if pnl.String() != "-12.5" {
 <details>
 <summary>Python</summary>
 
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 import openpit
 from decimal import Decimal
@@ -262,7 +329,7 @@ assert isinstance(price.decimal, Decimal)
 <details>
 <summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/examples_wiki.test.ts -->
 ```ts
 import { Pnl, Price, Quantity } from "@openpit/engine/param";
 
@@ -284,7 +351,7 @@ console.log(asset, quantity.toString(), price.toString(), pnl.toString());
 <details>
 <summary>C++</summary>
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/domain_types_test.cpp -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/domain_types_test.cpp -->
 ```cpp
 #include "openpit/openpit.hpp"
 
@@ -314,7 +381,7 @@ assert(pnl.ToString() == "-12.5");
 <details>
 <summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use openpit::param::{Asset, Pnl, Price, Quantity};
 
@@ -338,7 +405,7 @@ assert_eq!(pnl.to_string(), "-12.5");
 <details>
 <summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 var side param.Side = param.SideBuy
 var positionSide param.PositionSide = param.PositionSideLong
@@ -356,7 +423,7 @@ if positionSide != param.PositionSideLong {
 <details>
 <summary>Python</summary>
 
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 import openpit
 
@@ -374,7 +441,7 @@ assert position_side.opposite().value == "SHORT"
 <details>
 <summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/examples_wiki.test.ts -->
 ```ts
 import { PositionSide, Side } from "@openpit/engine/param";
 
@@ -391,7 +458,7 @@ console.log(positionSide.opposite().toString()); // => SHORT
 <details>
 <summary>C++</summary>
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/domain_types_test.cpp -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/domain_types_test.cpp -->
 ```cpp
 #include "openpit/openpit.hpp"
 
@@ -412,7 +479,7 @@ assert(positionSide == model::PositionSide::Long);
 <details>
 <summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use openpit::param::{PositionSide, Side};
 
@@ -429,7 +496,7 @@ assert_eq!(PositionSide::Long.opposite(), PositionSide::Short);
 <details>
 <summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 fromMultiplier := param.NewLeverageFromUint16(100)
 fromFloat := param.NewLeverageFromFloat32(100.5)
@@ -447,7 +514,7 @@ if fromFloat.Value() != 100.5 {
 <details>
 <summary>Python</summary>
 
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 import openpit
 
@@ -465,7 +532,7 @@ assert from_float.value == 100.5
 <details>
 <summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/examples_wiki.test.ts -->
 ```ts
 import { Leverage } from "@openpit/engine/param";
 
@@ -482,7 +549,7 @@ console.log(fromMultiplier.value, fromFloat.value); // => 100 100.5
 <details>
 <summary>C++</summary>
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/domain_types_test.cpp -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/domain_types_test.cpp -->
 ```cpp
 #include "openpit/openpit.hpp"
 
@@ -504,7 +571,7 @@ assert(fromFloat.Value() == 100.5F);
 <details>
 <summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use openpit::param::Leverage;
 

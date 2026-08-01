@@ -54,7 +54,8 @@ Two entry points mirror the real pre-trade API:
 
 <details><summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 report, err := engine.ExecutePreTradeDryRun(order)
 if err != nil {
@@ -62,10 +63,18 @@ if err != nil {
 }
 defer report.Close()
 
-if report.IsPass() {
+pass, err := report.IsPass()
+if err != nil {
+  panic(err)
+}
+if pass {
   fmt.Println("order would be admitted")
 } else {
-  for _, r := range report.Rejects() {
+  rejects, err := report.Rejects()
+  if err != nil {
+    panic(err)
+  }
+  for _, r := range rejects {
     fmt.Printf(
       "would reject by %s [%d]: %s (%s)\n",
       r.Policy,
@@ -81,7 +90,8 @@ if report.IsPass() {
 
 <details><summary>Python</summary>
 
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 report = engine.execute_pre_trade_dry_run(order=order)
 if report.is_pass:
@@ -98,7 +108,8 @@ else:
 
 <details><summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/dry_run.test.ts -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/dry_run.test.ts -->
 ```ts
 import { Engine } from "@openpit/engine";
 import { TradeAmount } from "@openpit/engine/param";
@@ -133,7 +144,8 @@ if (report.isPass) {
 
 <details><summary>C++</summary>
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/non_mutating_dry_run_test.cpp -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/non_mutating_dry_run_test.cpp -->
 ```cpp
 const openpit::pretrade::DryRunReport report =
     engine.ExecutePreTradeDryRun(order);
@@ -152,7 +164,8 @@ if (report.Passed()) {
 
 <details><summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 let report = engine.execute_pre_trade_dry_run(order);
 if report.is_pass() {
@@ -175,7 +188,8 @@ A common pattern: probe first, then commit only when the probe passes.
 
 <details><summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 // Probe without spending any budget or creating any reservation.
 probe, err := engine.ExecutePreTradeDryRun(order)
@@ -184,7 +198,11 @@ if err != nil {
 }
 defer probe.Close()
 
-if !probe.IsPass() {
+pass, err := probe.IsPass()
+if err != nil {
+  panic(err)
+}
+if !pass {
   return // would have been rejected - skip the real call
 }
 
@@ -204,7 +222,8 @@ reservation.Commit()
 
 <details><summary>Python</summary>
 
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 # Probe without spending any budget or creating any reservation.
 probe = engine.execute_pre_trade_dry_run(order=order)
@@ -221,7 +240,8 @@ else:
 
 <details><summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/dry_run.test.ts -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/dry_run.test.ts -->
 ```ts
 import { Engine } from "@openpit/engine";
 import { TradeAmount } from "@openpit/engine/param";
@@ -271,7 +291,8 @@ if (!probe.isPass) {
 
 <details><summary>C++</summary>
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/non_mutating_dry_run_test.cpp -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/non_mutating_dry_run_test.cpp -->
 ```cpp
 // Probe without spending any budget or creating any reservation.
 const openpit::pretrade::DryRunReport probe =
@@ -291,7 +312,8 @@ if (result.Passed()) {
 
 <details><summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 // Probe without spending any budget or creating any reservation.
 let probe = engine.execute_pre_trade_dry_run(order.clone());
@@ -331,7 +353,8 @@ The `DryRunPolicy` interface carries the two dry-run hooks. When a policy
 satisfies `DryRunPolicy`, the engine uses the dry-run methods instead of the
 normal ones for the dry-run path.
 
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 <!-- markdownlint-disable MD013 -->
 ```go
 type MyCountingPolicy struct {
@@ -407,7 +430,8 @@ Defining `check_pre_trade_start_dry_run` or
 read-only mode on the dry-run path. Methods that are absent fall back to the
 normal hooks.
 
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 class MyCountingPolicy(openpit.pretrade.Policy):
     def __init__(self) -> None:
@@ -441,7 +465,8 @@ Define `checkPreTradeStartDryRun` or `performPreTradeCheckDryRun` to provide a
 read-only variant of a stateful hook. When either method is absent, the JS
 binding falls back to the corresponding normal hook.
 
-<!-- Test mirror: pit/bindings/js/tests/dry_run.test.ts -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/dry_run.test.ts -->
 ```ts
 import { Engine } from "@openpit/engine";
 import { TradeAmount } from "@openpit/engine/param";
@@ -516,7 +541,8 @@ Define `CheckPreTradeStartDryRun` or `PerformPreTradeCheckDryRun` on the
 handler type passed to `CustomPolicy<Handler>`. Hooks that are absent fall back
 to their normal counterparts.
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/non_mutating_dry_run_test.cpp -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/non_mutating_dry_run_test.cpp -->
 ```cpp
 class MyCountingPolicy {
  public:
@@ -563,7 +589,8 @@ Override `check_pre_trade_start_dry_run` and/or
 `perform_pre_trade_check_dry_run` on the `PreTradePolicy` trait. Methods that
 are not overridden delegate to the normal hooks automatically.
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use openpit::pretrade::{
     PolicyPreTradeResult, PostTradeContext, PreTradeContext, PreTradePolicy, Rejects,

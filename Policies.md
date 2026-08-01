@@ -66,7 +66,8 @@ concurrent - it does not require a fixed OS thread. The standard Go pattern is
 a sharded worker pool: hash the account ID to one of N channels; one goroutine
 drains each channel, so the same account always lands on the same worker.
 
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 const shards = 256
 
@@ -157,14 +158,16 @@ The choice depends on the embedding; the SDK does not impose a default.
 The engine maintains an internal blocked-accounts registry next to the
 policy chain. When a policy emits a reject with `scope = account` or signals
 a kill switch from `apply execution report`, the engine records the affected
-account and short-circuits every subsequent pre-trade request for that
-account before any policy runs.
+account and short-circuits every subsequent ordinary pre-trade request for
+that account before any policy runs.
 
 The block is owned by the engine, not by the policy. A policy must not keep
 its own "this account is blocked" flag and must not re-check the condition
 on every order - returning the reject once is the entire contract. Once a
 block is recorded, the engine guarantees the policy is not invoked again
-for that account until the block is cleared.
+for an ordinary pre-trade request on that account until the block is cleared.
+Drop copy still invokes the policy because it records an order that already
+happened.
 
 ### When the engine records a block
 
@@ -172,6 +175,12 @@ for that account until the block is cleared.
 - A `main stage` callback returns rejects that include `scope = account`.
 - `apply execution report` returns a non-empty list of `AccountBlock` values
   (a kill switch).
+- In Go, an `ApplyExecutionReport` policy callback panics; the binding recovers
+  it as a `SystemUnavailable` account block.
+- A mutation commit or rollback callback reports a failure. That finalizer had no
+  right to fail, so the engine arms a `SystemUnavailable` kill switch rather than
+  dropping the failure; see
+  [Account Blocking - Mutation Finalizer Contract](Account-Blocking#mutation-finalizer-contract).
 
 **Caution:** returning a `Reject` with `scope = account` from any pre-trade
 stage triggers an engine-recorded account block. A policy that intends to
@@ -192,9 +201,34 @@ not affect the registry.
 
 - If the offending order or report exposes an `account id`, only that account
   is blocked, across every settlement asset and instrument.
-- If the order or report cannot produce an `account id`, the engine activates
-  a global block and rejects every subsequent pre-trade request, regardless of
-  account.
+- If an **execution report** cannot produce an `account id`, the engine
+  activates an engine-wide block and rejects every subsequent pre-trade request,
+  regardless of account. The report describes exposure that already exists and
+  the engine cannot attribute it, so it stops everything.
+- If a **pre-trade order** cannot produce an `account id`, nothing is recorded.
+  The order is still rejected, but a rejected request created no exposure, so it
+  never justifies stopping every account.
+- If a **mutation finalizer** fails, the reach follows the mutation's
+  provenance, not the pipeline: a built-in policy's mutation blocks the
+  pipeline's account, while a custom policy's mutation - which every mutation
+  registered through a binding is - blocks every account. See
+  [Account Blocking - Mutation Finalizer Contract](Account-Blocking#mutation-finalizer-contract).
+- Drop copy never reaches this decision: an order whose `account id` cannot be
+  read is rejected with `MissingRequiredField` before any policy runs, because
+  the account is the engine's routing and account-control key. No block of
+  either kind is recorded.
+
+### Drop-copy exception
+
+Existing account and account-group blocks do not gate drop copy. Account-scoped
+rejects remain non-enforcing for the historical order, but on the accepted path
+the engine applies their ordered account-control operations before returning the
+operation. Those effects persist across caller rollback, so later ordinary
+pre-trade requests are stopped. The accepted operation reports both the first
+block requested by that call and a snapshot of the effective state at apply
+return, which may already be blocked by an older account or group block. A fatal
+evaluation failure returns rejects instead of an operation and abandons the
+recorded account-control operations.
 
 ### What the caller observes
 
@@ -214,7 +248,10 @@ is rebuilt. There is no implicit unblock: rerunning the original check,
 replaying the order, retrying the request, or letting time pass does not lift
 the block. A block recorded by the engine can also be lifted explicitly without
 a rebuild by calling `accounts().unblock(account)` on the engine's `accounts`
-handle; see [Account Blocking](Account-Blocking) for the full admin API.
+handle. An engine-wide block is cleared by its own call, `unblock all`, which
+leaves accounts and account groups blocked individually intact; see
+[Account Blocking](Account-Blocking) for the full admin API and the per-language
+names.
 
 ## Built-in Policies
 
@@ -268,7 +305,8 @@ Rejects:
 
 <details><summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 engine, err := openpit.NewEngineBuilder().
 	NoSync().
@@ -280,7 +318,8 @@ engine, err := openpit.NewEngineBuilder().
 
 <details><summary>Python</summary>
 
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 import openpit
 import openpit.pretrade.policies
@@ -298,7 +337,8 @@ engine = (
 
 <details><summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/examples_wiki.test.ts -->
 ```ts
 import { Engine } from "@openpit/engine";
 import { buildSpotFunds } from "@openpit/engine/pretrade/policies";
@@ -311,7 +351,8 @@ const engine = Engine.builder().builtin(buildSpotFunds()).build();
 
 <details><summary>C++</summary>
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/policies_test.cpp -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/policies_test.cpp -->
 ```cpp
 namespace policies = openpit::pretrade::policies;
 
@@ -325,7 +366,8 @@ const openpit::Engine engine = builder.Build();
 
 <details><summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use openpit::pretrade::policies::{SpotFundsPolicy, SpotFundsSettings};
 use openpit::{
@@ -359,6 +401,10 @@ let engine = builder.pre_trade(policy).build()?;
 Validates basic order structure before more expensive checks. Does not validate
 price, side, instrument, or account.
 
+This is a live-admission policy and is intentionally inert for drop copy. A
+completed historical order is not revalidated, and missing validation-only
+fields do not abort its bookkeeping.
+
 **What it controls:**
 
 - Rejects zero quantity `trade amount`
@@ -383,7 +429,8 @@ Rejects:
 
 <details><summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 engine, err := openpit.NewEngineBuilder().
 	NoSync().
@@ -397,7 +444,8 @@ engine, err := openpit.NewEngineBuilder().
 
 <details><summary>Python</summary>
 
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 import openpit
 import openpit.pretrade.policies
@@ -416,7 +464,8 @@ engine = (
 
 <details><summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/examples_wiki.test.ts -->
 ```ts
 import { Engine } from "@openpit/engine";
 import { buildOrderValidation } from "@openpit/engine/pretrade/policies";
@@ -430,7 +479,8 @@ const engine = Engine.builder()
 
 <details><summary>C++</summary>
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/policies_test.cpp -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/policies_test.cpp -->
 ```cpp
 namespace policies = openpit::pretrade::policies;
 
@@ -443,7 +493,8 @@ const openpit::Engine engine = builder.Build();
 
 <details><summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use openpit::pretrade::policies::OrderValidationPolicy;
 use openpit::{Engine, OrderOperation};
@@ -460,6 +511,11 @@ let engine = Engine::builder::<OrderOperation, (), ()>()
 
 Counts start-stage attempts inside a time window. Flood semantics: rejected
 attempts count against the limit to prevent bypass by retrying.
+
+Drop copy spends the same budget at the same start-stage point as an ordinary
+request. The attempt remains counted even if a later policy cannot evaluate the
+historical order or the caller rolls back the returned operation; rate-limit
+counters are not deferred or rolled back specially for drop copy.
 
 **What it controls (by axis):**
 
@@ -511,7 +567,8 @@ Rejects:
 
 <details><summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 engine, err := openpit.NewEngineBuilder().
 	NoSync().
@@ -533,7 +590,8 @@ engine, err := openpit.NewEngineBuilder().
 
 <details><summary>Python</summary>
 
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 import datetime
 import openpit
@@ -561,7 +619,8 @@ engine = (
 
 <details><summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/examples_wiki.test.ts -->
 ```ts
 import { Engine } from "@openpit/engine";
 import {
@@ -584,7 +643,8 @@ const engine = Engine.builder()
 
 <details><summary>C++</summary>
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/policies_test.cpp -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/policies_test.cpp -->
 ```cpp
 namespace policies = openpit::pretrade::policies;
 
@@ -599,7 +659,8 @@ const openpit::Engine engine = builder.Build();
 
 <details><summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use std::time::Duration;
 
@@ -638,6 +699,10 @@ let engine = builder.pre_trade(policy).build()?;
 
 Limits the size of a single order by quantity and notional value. Prevents
 fat-finger errors.
+
+This is a live-admission policy and is intentionally inert for drop copy. It
+does not recalculate a size verdict or require quantity, notional, price, or
+instrument fields for an order that already executed.
 
 **What it controls (by axis):**
 
@@ -693,7 +758,8 @@ Rejects:
 
 <details><summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 usd, err := param.NewAsset("USD")
 maxQty, err := param.NewQuantityFromString("100")
@@ -728,7 +794,8 @@ engine, err := openpit.NewEngineBuilder().
 
 <details><summary>Python</summary>
 
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 import openpit
 import openpit.pretrade.policies
@@ -764,7 +831,8 @@ engine = (
 
 <details><summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/examples_wiki.test.ts -->
 ```ts
 import { Engine } from "@openpit/engine";
 import {
@@ -792,7 +860,8 @@ const engine = Engine.builder()
 
 <details><summary>C++</summary>
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/policies_test.cpp -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/policies_test.cpp -->
 ```cpp
 namespace policies = openpit::pretrade::policies;
 
@@ -814,7 +883,8 @@ const openpit::Engine engine = builder.Build();
 
 <details><summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use openpit::param::{Asset, Quantity, Volume};
 use openpit::pretrade::policies::{
@@ -862,6 +932,12 @@ configured bounds. After a kill switch triggers, the engine blocks the
 affected `account id` from every subsequent pre-trade request across all
 settlement assets - see [Account Blocking by Engine](#account-blocking-by-engine)
 for how the block is recorded and cleared.
+
+Unlike pure admission policies, this kill switch remains active during drop
+copy. A triggered account-scoped verdict does not reject the historical order;
+the engine records its effects and then blocks the account for later ordinary
+pre-trade calls. Fields are required only after a configured barrier is found
+to apply to that account and settlement asset.
 
 **What it controls (by axis):**
 
@@ -924,7 +1000,8 @@ Rejects:
 
 <details><summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 usd, err := param.NewAsset("USD")
 lowerBound, err := param.NewPnlFromString("-1000")
@@ -949,7 +1026,8 @@ engine, err := openpit.NewEngineBuilder().
 
 <details><summary>Python</summary>
 
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 import openpit
 import openpit.pretrade.policies
@@ -975,7 +1053,8 @@ engine = (
 
 <details><summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/examples_wiki.test.ts -->
 ```ts
 import { Engine } from "@openpit/engine";
 import {
@@ -997,7 +1076,8 @@ const engine = Engine.builder()
 
 <details><summary>C++</summary>
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/policies_test.cpp -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/policies_test.cpp -->
 ```cpp
 namespace policies = openpit::pretrade::policies;
 
@@ -1015,7 +1095,8 @@ const openpit::Engine engine = builder.Build();
 
 <details><summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use openpit::param::{Asset, Pnl};
 use openpit::pretrade::policies::{

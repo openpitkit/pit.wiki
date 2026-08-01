@@ -75,7 +75,7 @@ starts for that account are already rejected.
 <details>
 <summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 accountID := param.NewAccountIDFromUint64(99224416)
 
@@ -152,7 +152,7 @@ if len(result.AccountBlocks) != 0 {
 <details>
 <summary>Python</summary>
 
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 import openpit
 import openpit.pretrade.policies
@@ -204,7 +204,7 @@ assert not result.account_blocks
 <details>
 <summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/examples_wiki.test.ts -->
 ```ts
 import { Engine } from "@openpit/engine";
 import { type AccountAdjustmentInit } from "@openpit/engine/model";
@@ -251,7 +251,7 @@ if (result.accountBlocks.length !== 0) {
 <details>
 <summary>C++</summary>
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/account_adjustments_test.cpp -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/account_adjustments_test.cpp -->
 ```cpp
 #include <openpit/openpit.hpp>
 
@@ -311,7 +311,7 @@ assert(result.accountBlocks.empty());
 <details>
 <summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use openpit::param::{
     AccountId, AdjustmentAmount, Asset, PositionMode, PositionSize, Price,
@@ -432,6 +432,12 @@ The pre-trade pipeline is different: a reservation may be observed by
 external systems between creation and finalization, so pre-trade policies
 should prefer delta-based rollback.
 
+What both pipelines share is that a registered commit or rollback callback is a
+finalizer with no right to fail: the batch is never stopped by one, and a
+reported failure arms the engine kill switch instead of being dropped. For a
+custom policy's mutation that block covers every account. See
+[Account Blocking - Mutation Finalizer Contract](Account-Blocking#mutation-finalizer-contract).
+
 ### Example: Balance Limit Policy
 
 The policy below tracks cumulative adjustment totals per asset and rejects the
@@ -441,7 +447,7 @@ accumulated totals are rolled back to their state before the batch started.
 <details>
 <summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 type CumulativeLimitPolicy struct {
   maxCumulative param.PositionSize
@@ -570,7 +576,7 @@ func (v *CumulativeLimitPolicy) ApplyAccountAdjustment(
 <details>
 <summary>Python</summary>
 
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 import openpit
 
@@ -701,7 +707,7 @@ assert after_rollback.ok
 <details>
 <summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/examples_wiki.test.ts -->
 ```ts
 import { Engine } from "@openpit/engine";
 import { type AccountAdjustmentContext } from "@openpit/engine/accountadjustment";
@@ -855,7 +861,7 @@ later elements in the same batch see it, then register commit and rollback
 callbacks with `tx::Mutations::Push`. If any policy rejects an element, OpenPit
 runs the preceding rollbacks in reverse order and rejects the whole batch.
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/account_adjustments_test.cpp -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/account_adjustments_test.cpp -->
 ```cpp
 #include <openpit/openpit.hpp>
 
@@ -997,7 +1003,7 @@ assert(state->rollbacks == 1);
 <details>
 <summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use std::sync::Arc;
 

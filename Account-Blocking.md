@@ -9,6 +9,16 @@ which triggers a block automatically when a policy returns a
 `scope = account` reject or when `apply execution report` emits an
 `AccountBlock` value.
 
+The same engine-owned path covers a recovered panic from a Go policy's
+`ApplyExecutionReport` callback. The binding converts it to a
+`SystemUnavailable` account block before the engine records it; see
+[When the engine records a block](Policies#when-the-engine-records-a-block).
+
+A third engine-owned trigger is a failed mutation finalizer. That one is
+documented in full below, in
+[Mutation Finalizer Contract](#mutation-finalizer-contract), because its reach
+is not always one account.
+
 The admin API is reached through `engine.accounts()`. The same handle
 also owns the [account group membership registry](Account-Groups).
 
@@ -20,6 +30,20 @@ on the blocked account - no policy runs, and the caller receives an
 `AccountBlocked` reject immediately. Account adjustments (non-trade
 operations on balances and positions) continue to work regardless of
 block state; the block is strictly a pre-trade signal.
+
+Drop copy is the intentional exception. It applies an order that already
+happened, so existing account and account-group blocks do not gate it. Policies
+still run and may request another account block after recording the historical
+effects. The accepted drop-copy operation distinguishes the first block
+requested by that call from the effective blocked state when apply returned.
+That state is a snapshot taken before the operation was returned, and the block
+itself is outside the finalization boundary: rolling the operation back does not
+undo it.
+
+The exception applies only after the engine has read the order account. That
+account is its routing and account-control key, so an unreadable `account_id`
+causes a fatal `MissingRequiredField` reject before any policy runs or state is
+changed. This does not create a global account block.
 
 ## By-Account Blocking
 
@@ -45,6 +69,112 @@ The default account group cannot be passed to `block group`,
 `unblock group`, or `replace group block reason` - these calls return
 an error for the reserved default.
 
+## Engine-Wide Blocking
+
+An engine-wide block stops every pre-trade request on every account, whatever
+its account group. No admin call raises it - `block` and `block group` are
+always scoped. The engine raises it itself, in two cases:
+
+- an execution report signals a kill switch but exposes no readable
+  `account id`, so exposure that already exists cannot be attributed to one
+  account;
+- a mutation finalizer registered by a custom policy fails - see
+  [Mutation Finalizer Contract](#mutation-finalizer-contract).
+
+The engine-wide block carries the cause the engine recorded for it, and it is
+clearable without rebuilding the engine. `unblock all` lifts it and lifts
+nothing else: accounts and account groups blocked individually stay blocked, and
+their own recorded cause still wins over the engine-wide one, so clear those
+with `unblock` and `unblock group`. Calling `unblock all` while no engine-wide
+block is active is a no-op.
+
+| Language | Clear the engine-wide block |
+| --- | --- |
+| Go | `accounts.UnblockAll()`; on the async engine `asyncAccounts.UnblockAll(ctx)` |
+| Python | `accounts.unblock_all()` |
+| JavaScript | `accounts.unblockAll()` |
+| C++ | `accounts.UnblockAll()` |
+| Rust | `accounts.unblock_all()` |
+| C | `openpit_engine_unblock_all_accounts(engine)` |
+
+An engine-wide block is the engine reporting that its own bookkeeping may no
+longer be trustworthy. Clear it once the inconsistency behind it has been
+investigated, not as a way to get order flow moving again.
+
+## Mutation Finalizer Contract
+
+A mutation finalizer - the commit or the rollback callback a policy registers
+with a mutation - has **no right to fail**. By the time it runs, the decision is
+already made and the state it finalizes was applied eagerly, so there is nothing
+left to compensate and no caller left to answer. `commit` and `rollback` are
+void on every surface, and they stay void when a finalizer reports failure.
+
+A reported failure is never ignored either. The engine's own bookkeeping is then
+in an unknown state, so the engine arms a kill switch under its own cause:
+
+| Field | Value |
+| --- | --- |
+| `policy` | `Engine` |
+| `code` | `SystemUnavailable` |
+| `reason` | `mutation finalizer failed` |
+| `details` | `a mutation commit or rollback callback failed; engine state may be inconsistent` |
+
+The reach of that kill switch follows the failed mutation's provenance:
+
+- a mutation registered by an engine-owned built-in policy has a bounded reach,
+  so the account the pipeline ran for is blocked;
+- a mutation registered by a custom policy has an unbounded reach - such a
+  policy may write engine-wide barriers such as a broker-level rate limit or a
+  P&L bound - so **every** account is blocked.
+
+Every mutation registered through a binding is a custom-policy mutation, so the
+engine-wide reach is what Go, Python, JavaScript, C++, and C policies get.
+
+The block is engine-owned and carries no account or account-group identifier.
+Nothing reports it to the caller that was finalizing; that caller learns the
+ordinary way, when the next pre-trade request is rejected with
+`SystemUnavailable`. Clear it with
+[the engine-wide unblock](#engine-wide-blocking).
+
+The contract holds on every pipeline - pre-trade reservation finalization,
+drop-copy operation finalization, compensation of a fatal drop-copy evaluation
+exit, and the account-adjustment batch - and on implicit finalization, where a
+handle released without `commit` or `rollback` rolls back and the block is the
+only channel left.
+
+### What This Means for a Policy Author
+
+A custom policy that cannot guarantee its finalizer will succeed is choosing an
+engine-wide outage as its failure mode. Everything that can fail belongs
+*before* the mutation is registered: apply the tentative state first, then leave
+the pair with nothing but bookkeeping that cannot fail - no allocation that may
+throw, no I/O, no lock that may be poisoned, no call back into the engine. A
+finalizer that only adjusts a counter or restores a value captured at
+registration time has no failure mode to report.
+
+### Language-Level Surfacing
+
+Arming the kill switch does not replace a binding's own callback-error channel.
+Both effects happen for the same failure:
+
+- Go recovers a panicking callback at the SDK boundary and reports it to the
+  core as exactly such a failure. `Commit`, `Rollback`, and `Close` stay void, so
+  the kill switch is the whole of what the caller can observe.
+- Python re-raises the original exception, with its original type and message,
+  from `commit()` or `rollback()` once every remaining callback of the batch has
+  run.
+- JavaScript throws `PolicyCallbackError` with the original value as `cause`.
+- C++ rethrows the original exception from `Commit()` or `Rollback()`, likewise
+  after the batch finishes. A destructor cannot rethrow, so on implicit rollback
+  the kill switch is the only channel.
+- Rust adds no containment around policy or mutation callbacks, so a native
+  Rust finalizer must not panic.
+
+On the one path that has a reject channel of its own - compensation of a fatal
+drop-copy evaluation exit - the `SystemUnavailable` reject is **appended** after
+the fatal policy rejects, so `rejects[0]` still answers why the operation
+failed rather than how the cleanup failed.
+
 ## Reason
 
 The reason is an operator-supplied free-text cause string. It may be empty;
@@ -61,7 +191,7 @@ and show a one-line group block/unblock.
 <details>
 <summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 engine, err := openpit.NewEngineBuilder().
  FullSync().
@@ -98,7 +228,7 @@ if err := accounts.UnblockGroup(desk); err != nil {
 <details>
 <summary>Python</summary>
 
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 engine = (
     openpit.Engine.builder()
@@ -126,7 +256,7 @@ accounts.unblock_group(desk)
 <details>
 <summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/examples_wiki.test.ts -->
 ```ts
 import { Engine } from "@openpit/engine";
 import { buildOrderValidation } from "@openpit/engine/pretrade/policies";
@@ -154,7 +284,7 @@ accounts.unblockGroup(desk);
 <details>
 <summary>C++</summary>
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/account_blocking_test.cpp -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/account_blocking_test.cpp -->
 ```cpp
 #include "openpit/accounts/accounts.hpp"
 #include "openpit/engine.hpp"
@@ -190,7 +320,7 @@ if (auto err = accounts.UnblockGroup(desk)) {
 <details>
 <summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use openpit::param::{AccountGroupId, AccountId};
 use openpit::pretrade::policies::OrderValidationPolicy;
@@ -226,5 +356,7 @@ accounts.unblock_group(desk)?;
   and the `account group id` type
 - [Pre-trade Pipeline](Pre-trade-Pipeline): request and reservation
   semantics, including how blocked accounts surface in results
+- [Policy API](Policy-API): custom policy hooks and the mutation pair a
+  policy registers
 - [Reject Codes](Reject-Codes): standard business reject codes,
-  including `AccountBlocked`
+  including `AccountBlocked` and `SystemUnavailable`

@@ -44,12 +44,32 @@ npm install @openpit/engine
 Node.js 18 and later load the packaged Node WebAssembly build. Browser and edge
 bundles use the base64-inlined WebAssembly build, so they do not need `fetch`,
 `fs`, or a separately hosted `.wasm` file. Both runtimes initialize
-synchronously on import for the common path.
+synchronously on import for the common path. See
+[Runtime Delivery](Runtime-Delivery) for the full resolution matrix.
+
+No build step is needed in a browser or in Deno: import the package straight
+from a CDN.
+
+```html
+<script type="module">
+  import { Engine } from "https://esm.sh/@openpit/engine";
+  // or: https://cdn.jsdelivr.net/npm/@openpit/engine/+esm
+</script>
+```
+
+Deno also accepts the npm specifier directly.
+
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/examples.readme.test.ts -->
+```ts
+import { Engine as DenoEngine } from "npm:@openpit/engine";
+```
 
 ### C++
 
-The C++ binding is a CMake target. Pull it in with `FetchContent` and link the
-`OpenPit::openpit` alias; the prebuilt runtime is resolved automatically.
+The C++ binding is a CMake config package. Pull it in with `FetchContent` and
+link the `OpenPit::openpit` alias; the prebuilt runtime is resolved
+automatically.
 
 ```cmake
 include(FetchContent)
@@ -63,6 +83,74 @@ FetchContent_MakeAvailable(openpit)
 target_link_libraries(my_app PRIVATE OpenPit::openpit)
 ```
 
+Include `<openpit/openpit.hpp>` for the complete SDK surface, or
+`<openpit/fwd.hpp>` in precompiled headers when forward declarations are
+enough. See [Runtime Delivery](Runtime-Delivery) for how the package finds the
+runtime library and for the Windows DLL-copy helper.
+
+#### C++ Through vcpkg
+
+[vcpkg](https://vcpkg.io/) is the packaged alternative. Declare the dependency
+in the project manifest, `vcpkg.json`:
+
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/e2e/scripts/cpp-vcpkg.sh -->
+```json
+{
+  "name": "your-project",
+  "version-string": "0",
+  "builtin-baseline": "<microsoft-vcpkg-commit>",
+  "dependencies": ["openpit"]
+}
+```
+
+`builtin-baseline` is a commit of the `microsoft/vcpkg` checkout the project
+builds against; `vcpkg x-update-baseline --add-initial-baseline` fills it in. It
+fixes the package versions of the whole build and is required for both
+installation paths below.
+
+Consume the port like any other CMake package, then configure the project with
+the vcpkg toolchain file. The normal runtime resolver takes over from there.
+
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/e2e/clients/cpp/CMakeLists.txt -->
+```cmake
+find_package(OpenPit CONFIG REQUIRED)
+target_link_libraries(your_target PRIVATE OpenPit::openpit)
+```
+
+##### Public microsoft/vcpkg registry
+
+The preferred path. The manifest above is the whole setup, because vcpkg
+resolves the package from the registry it already ships with. Ports land there
+through upstream review, so a fresh release becomes installable this way with a
+delay.
+
+##### Managed OpenPit registry
+
+The [managed registry](https://github.com/openpitkit/vcpkg-registry) receives
+every release first. Use it when the release you need has not reached the
+public registry yet, or when pinning an exact version. The cost is one extra
+file next to the manifest, `vcpkg-configuration.json`:
+
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/e2e/scripts/cpp-vcpkg.sh -->
+```json
+{
+  "registries": [
+    {
+      "kind": "git",
+      "repository": "https://github.com/openpitkit/vcpkg-registry.git",
+      "baseline": "<openpit-registry-commit>",
+      "packages": ["openpit"]
+    }
+  ]
+}
+```
+
+This `baseline` is a commit of the managed registry, not of `microsoft/vcpkg`;
+every release note publishes the commit to use.
+
 ### Rust
 
 ```bash
@@ -74,7 +162,8 @@ cargo add openpit
 <details>
 <summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 package main
 
@@ -259,7 +348,7 @@ func main() {
 <summary>Python</summary>
 
 <!-- markdownlint-disable-next-line MD013 -->
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_readme.py -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_readme.py -->
 ```python
 import datetime
 import openpit
@@ -398,7 +487,8 @@ assert not result.account_blocks
 <details>
 <summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/examples_wiki.test.ts -->
 ```ts
 import { Engine } from "@openpit/engine";
 import { TradeAmount } from "@openpit/engine/param";
@@ -534,7 +624,8 @@ if (result.accountBlocks.length > 0) {
 <details>
 <summary>C++</summary>
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/getting_started_test.cpp -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/getting_started_test.cpp -->
 ```cpp
 #include <openpit/openpit.hpp>
 #include <openpit/pretrade/policies.hpp>
@@ -661,7 +752,8 @@ int main() {
 <details>
 <summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use std::time::Duration;
 
@@ -839,7 +931,8 @@ assert!(result.account_blocks.is_empty());
 <details>
 <summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 reservation, rejects, err := engine.ExecutePreTrade(order)
 if err != nil {
@@ -866,7 +959,8 @@ reservation.Commit()
 <details>
 <summary>Python</summary>
 
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 # The shortcut runs start stage and main stage as one convenience call.
 execute_result = engine.execute_pre_trade(order=order)
@@ -886,7 +980,8 @@ else:
 <details>
 <summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/examples_wiki.test.ts -->
 ```ts
 import { Engine } from "@openpit/engine";
 import { TradeAmount } from "@openpit/engine/param";
@@ -928,7 +1023,8 @@ if (execute.ok) {
 <details>
 <summary>C++</summary>
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/getting_started_test.cpp -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/getting_started_test.cpp -->
 ```cpp
 // The shortcut runs start stage and main stage as one convenience call.
 openpit::pretrade::ExecuteResult executed = engine.ExecutePreTrade(order);
@@ -949,7 +1045,8 @@ if (executed.Passed()) {
 <details>
 <summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 // The shortcut runs start stage and main stage as one convenience call.
 match engine.execute_pre_trade(order) {
@@ -978,7 +1075,8 @@ match engine.execute_pre_trade(order) {
 <details>
 <summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 request, rejects, err := engine.StartPreTrade(order)
 if err != nil {
@@ -1023,7 +1121,8 @@ reservation.Commit()
 <details>
 <summary>Python</summary>
 
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 start_result = engine.start_pre_trade(order=order)
 if not start_result:
@@ -1049,7 +1148,8 @@ execute_result.reservation.commit()
 <details>
 <summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/examples_wiki.test.ts -->
 ```ts
 import { Engine } from "@openpit/engine";
 import { TradeAmount } from "@openpit/engine/param";
@@ -1100,7 +1200,8 @@ reservation.commit();
 <details>
 <summary>C++</summary>
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/getting_started_test.cpp -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/getting_started_test.cpp -->
 ```cpp
 openpit::pretrade::StartResult start = engine.StartPreTrade(order);
 if (!start.Passed()) {
@@ -1130,7 +1231,8 @@ executed.reservation->Commit();
 <details>
 <summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 let request = match engine.start_pre_trade(order) {
     Ok(request) => request,
@@ -1174,7 +1276,8 @@ reservation.commit();
 <details>
 <summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 // Execution reports feed realized outcomes back into cumulative policy state.
 result, err := engine.ApplyExecutionReport(report)
@@ -1197,7 +1300,8 @@ if len(result.AccountBlocks) > 0 {
 <details>
 <summary>Python</summary>
 
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 result = engine.apply_execution_report(report=report)
 for outcome in result.account_pnls:
@@ -1213,7 +1317,8 @@ if result.account_blocks:
 <details>
 <summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/examples_wiki.test.ts -->
 ```ts
 import { Engine } from "@openpit/engine";
 import { type ExecutionReportInit } from "@openpit/engine/model";
@@ -1248,7 +1353,8 @@ if (result.accountBlocks.length > 0) {
 <details>
 <summary>C++</summary>
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/getting_started_test.cpp -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/getting_started_test.cpp -->
 ```cpp
 // Execution reports feed realized outcomes back into cumulative policy state.
 const openpit::PostTradeResult result = engine.ApplyExecutionReport(report);
@@ -1270,7 +1376,8 @@ if (!result.accountBlocks.empty()) {
 <details>
 <summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 let result = engine.apply_execution_report(&report);
 for outcome in &result.account_pnls {

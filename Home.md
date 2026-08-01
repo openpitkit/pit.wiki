@@ -66,6 +66,10 @@ directory of the main repository.
 
 - [Getting Started](Getting-Started): Install the SDK and run a first end-to-end
   flow
+- [Building From Source](Building-From-Source): Contributor-facing build and
+  test recipes for every language in the repository
+- [Runtime Delivery](Runtime-Delivery): How each SDK obtains and loads the
+  native runtime, plus the environment overrides
 - [Architecture](Architecture): Public integration model and current SDK surfaces
 - [Pre-trade Pipeline](Pre-trade-Pipeline): Lifecycle, result handling, and
   finalization rules
@@ -75,7 +79,8 @@ directory of the main repository.
   engine membership registry, and the lazy per-context `account group` accessor
 - [Account Blocking](Account-Blocking): Admin API for blocking and unblocking
   accounts and account groups from outside a policy, including group-level live
-  predicate semantics
+  predicate semantics, the engine-wide block, and the mutation finalizer
+  contract
 - [Policies](Policies): Start-stage and main-stage behavior, built-ins, and
   custom policies
 - [Spot Funds](Spot-Funds): Per-account funds policy - holdings lifecycle,
@@ -98,6 +103,8 @@ directory of the main repository.
   without spending budget, creating reservations, or recording account blocks
 - [Reject Codes](Reject-Codes): Standard business reject codes and their
   meanings
+- [Errors](Errors): Per-language split between business rejects returned as
+  values and failures raised as errors
 - [Threading Contract](Threading-Contract): Single-threaded-per-call execution,
   thread-portable sequential usage, and `user data` ownership contract
 - [Storage](Storage): Built-in synchronization-aware key-value storage for

@@ -36,9 +36,14 @@ The reserve reported by `PreTradeReservation` is real engine state — it is wha
 makes the held funds unavailable to the next order — but it is *provisional*, and
 that changes how you reconcile it:
 
-- **`commit` and `rollback` themselves report nothing.** The outcome is delivered
+- **`commit` and `rollback` report no balances.** The outcome is delivered
   once, on the reservation. `commit` only makes the already-applied reserve
-  durable; `rollback` releases it. Neither returns a fresh outcome list.
+  durable; `rollback` releases it. Neither returns a fresh outcome list. Both
+  calls are void, which is not the same as consequence-free: a mutation
+  finalizer that fails during either one arms the engine kill switch, so
+  reconcile against the last delivered outcome and expect the next pre-trade
+  call to be rejected. See
+  [Account Blocking - Mutation Finalizer Contract](Account-Blocking#mutation-finalizer-contract).
 - **Reservations emit an `incoming` leg.** A buy reservation produces two
   outcome entries: one for the settlement asset (`available` down, `held` up)
   and one for the base asset (`incoming` up). A priced sell reservation produces
@@ -87,7 +92,8 @@ double-count.
 
 <details><summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 engine, err := openpit.NewEngineBuilder().
     FullSync().
@@ -157,7 +163,8 @@ if !secondUSD.Absolute.Equal(want15000) {
 
 <details><summary>Python</summary>
 
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 import openpit
 import openpit.pretrade.policies
@@ -202,7 +209,8 @@ assert usd.absolute == openpit.param.PositionSize(15000)
 
 <details><summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/examples_wiki.test.ts -->
 ```ts
 import { Engine } from "@openpit/engine";
 import { type AccountAdjustmentInit } from "@openpit/engine/model";
@@ -235,7 +243,8 @@ console.log(usd.delta.toString(), usd.absolute.toString()); // => "5000" "15000"
 
 <details><summary>C++</summary>
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/balance_reconciliation_test.cpp -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/balance_reconciliation_test.cpp -->
 ```cpp
 #include "openpit/accountadjustment/account_adjustment.hpp"
 #include "openpit/engine.hpp"
@@ -295,7 +304,8 @@ assert(secondUSD.absolute == param::PositionSize::FromString("15000"));
 
 <details><summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use openpit::param::{AccountId, AdjustmentAmount, Asset, PositionSize};
 use openpit::pretrade::policies::{SpotFundsPolicy, SpotFundsSettings};

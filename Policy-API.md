@@ -16,9 +16,83 @@ Behavioral contract first, then language-specific examples.
 - Main-stage context provides read-only access to request data.
 - Main-stage mutations are committed only when the full `execute request`
   step succeeds.
+- A registered mutation's commit and rollback callbacks are finalizers and have
+  no right to fail; a failure arms an engine kill switch whose reach follows the
+  registering policy. See
+  [Account Blocking - Mutation Finalizer Contract](Account-Blocking#mutation-finalizer-contract).
 
 For account-adjustment batch policy hooks, see
 [Account Adjustments](Account-Adjustments).
+
+### Context Lifetime
+
+Every stage hook receives a context as its first argument. How long that
+context stays usable is language-specific:
+
+- Go: the context itself is non-owning and callback-scoped - valid only for
+  that call; do not retain it or use it after the hook returns. An
+  `AccountControl` obtained from it remains valid through the reservation's
+  commit or rollback, or through finalization of a drop-copy operation, and may
+  be captured by a mutation callback for deferred blocking; do not use it after
+  that transaction completes. See
+  [Custom Go Types](Custom-Go-Types).
+- Python: the context owns its state, so holding a reference is safe; the
+  `AccountControl` it exposes still records a block only within its own
+  pre-trade transaction, from the callback through that request's commit or
+  rollback. A block recorded after that transaction completes is unspecified.
+- JavaScript: the context owns its state and may be retained; once the owning
+  operation is finalized, its `AccountControl` and drop-copy mutation recorder
+  throw `LifecycleError` rather than writing into a finished transaction.
+- C++: the context is non-owning and callback-scoped, and is neither copyable
+  nor movable - valid only for that call. See
+  [Custom Cpp Types](Custom-Cpp-Types).
+- Rust: the hook borrows the context, so the compiler already bounds its use
+  to the call.
+
+For drop copy, account-control operations requested through these contexts are
+applied in order before the accepted operation is returned. They are not
+retained as caller rollback callbacks and are not undone by a later operation
+rollback.
+
+## Drop-Copy Policy Hooks
+
+Drop copy runs the same start and main policy hooks in registration order. The
+context flag tells a policy that ordinary risk or compliance rejects are
+non-enforcing because the order already happened. A policy should branch on the
+flag only when necessary to preserve bookkeeping - for example, Spot Funds
+forces TrackOnly. Pure admission policies such as order validation and order
+size limits do no work in drop-copy mode.
+
+The context surfaces use each language's native naming:
+
+| Language | Detect drop copy | Register a start-stage mutation |
+| --- | --- | --- |
+| Go | `ctx.IsDropCopy()` | `ctx.RecordDropCopyStartMutation(commit, rollback)` |
+| Python | `ctx.is_drop_copy` | `ctx.record_drop_copy_start_mutation(mutation)` |
+| JavaScript | `ctx.isDropCopy` | `ctx.recordDropCopyStartMutation(mutation)` |
+| C++ | `ctx.IsDropCopy()` | `ctx.RecordDropCopyStartMutation(commit, rollback)` |
+| Rust | `ctx.is_drop_copy()` | `ctx.record_drop_copy_start_mutation(mutation)` |
+
+Start-stage hooks have no ordinary mutation return channel, so stateful custom
+policies use this recorder only during an active drop-copy callback. Apply
+tentative state before registering a start-stage or main-stage mutation. Both
+recorders take the same infallible commit and rollback pair as an ordinary
+main-stage mutation: the commit callback runs when the caller commits the
+returned operation, and the rollback callback runs when the caller rolls it
+back or releases it unfinalized. If evaluation fails, the engine runs every
+collected rollback in reverse registration order before returning the rejects,
+and no operation is produced. Main-stage policies keep using their ordinary
+mutation channel.
+
+There is no public `record drop-copy account block` hook. A custom policy asks
+for a block in the normal way by returning an account-scoped reject. Drop copy
+does not use that reject to deny the historical order. Ordered account-control
+operations are applied before the accepted operation is returned and remain in
+effect even if the caller later rolls the operation back. To abort the
+bookkeeping because the policy cannot calculate or apply the historical effect,
+return a standardized code for which
+the binding's evaluation-failure classifier is true; see
+[Reject Codes](Reject-Codes#evaluation-failures-and-drop-copy).
 
 ## Concurrency and Policy State
 
@@ -32,6 +106,79 @@ calls on the same engine instance.
   host application (locks, serialized access, actor loop, etc.).
 - Preferred pattern: keep policy state mutations inside engine calls and
   feed external corrections through `apply account adjustments`.
+
+### Calling Back Into the Engine From a Callback
+
+A callback must not re-enter the engine that invoked it. The call is already
+inside that engine's storage access, so re-entering it aliases state the sync
+mode cannot protect.
+
+In JavaScript the rule is enforced across engine methods, retained `accounts`
+and `configure` facades, requests, reservations, and drop-copy operations. They
+throw `LifecycleError` when the same engine is re-entered synchronously from one
+of its own policy or mutation callbacks. The guard also covers the implicit
+rollback that runs when a `Reservation` or `DropCopyOperation` is released
+without `commit` or `rollback`, so a mutation `rollback` closure cannot reach
+back into its own engine during release. Driving a *different* engine instance
+from a callback remains allowed. Match on the error class rather than its
+message.
+
+In Python and C++, a nested engine or market-data call made from inside a
+callback does not disturb the exception owned by the operation that encloses
+it. Each operation owns its own callback-exception slot. A policy may catch a
+nested lookup failure without losing the enclosing operation's failure, and a
+failing account-group lookup is reported by the call that asked for it rather
+than being read as "this account has no group". Python keeps the first callback
+exception raised within one operation; remaining callbacks still run, but a
+later exception does not replace the first.
+
+### When a Callback Itself Fails
+
+A callback that raises or throws is an evaluation failure, not a verdict, and
+drop copy handles it exactly like an ordinary pre-trade call: the engine
+compensates the mutations it collected and reports the failure through the
+binding's own channel. Python rethrows the original callback exception. C++
+rethrows the original exception too, once cleanup has finished. JavaScript
+throws `PolicyCallbackError` with the original value as `cause`, whatever its
+class. An operation that an engine defect abandoned reports that
+`InternalError` instead of wrapping it.
+
+A mutation finalizer is the one callback that has no right to fail. When one
+fails during a caller-driven `commit` or `rollback` it still reaches the same
+binding-native channel as the equivalent reservation callback, and the void call
+still returns normally - but the failure is not dropped: the engine arms a kill
+switch, and for a mutation registered by a custom policy that block covers every
+account, not only the pipeline's. Every mutation registered through a binding is
+a custom-policy mutation. Implicit rollback on release performs the same cleanup
+without intentionally throwing, because no caller is left to receive an error;
+the kill switch is then the only channel. The full contract, including the cause
+the engine records and how a policy author should avoid it, is in
+[Account Blocking - Mutation Finalizer Contract](Account-Blocking#mutation-finalizer-contract).
+
+Go does not let a panic cross the cgo boundary. A panic from either pre-trade
+hook - including a drop-copy hook - from either dry-run hook, or from the
+account-adjustment hook becomes an order-level `SystemUnavailable` reject whose
+details contain the recovered value. A panic
+from `ApplyExecutionReport` becomes a `SystemUnavailable` account block
+that the engine records for that account. A panic from policy teardown has no
+result channel left, so it is contained and reported to the process-wide handler
+installed with `openpit.SetTeardownFailureHandler`; without one it leaves no
+trace.
+
+A native Rust callback that panics unwinds to the caller unchanged; the SDK
+adds no containment around policy or mutation callbacks in any pipeline,
+including drop copy. Rust policy and mutation callbacks must therefore not
+panic. The foreign bindings above convert their own callback failures before
+this boundary, so their documented channels are unaffected.
+
+A Rust panic at the JavaScript WebAssembly boundary surfaces as
+`InternalError`, not a bare trap. It permanently poisons the loaded module
+instance: every later call that would reach core state returns the same
+`InternalError` instead of running. That covers the whole state-bearing
+surface - `Engine`, `Request`, `Reservation`, `Accounts`, `Configurator`,
+`AccountControl`, `Context`, `MarketDataService`, and `ReferenceBook`. The
+instance never recovers: discard every handle from it and reload the module
+before continuing.
 
 ## Language Interfaces
 
@@ -143,9 +290,10 @@ wrapper:
 
 The adapter is registered through `openpit::pretrade::CustomPolicy<Adapter>` on
 the `EngineBuilder`. `CustomPolicy` contains callback exceptions inside the SDK
-boundary and the invoking C++ engine method rethrows them after the call
-returns. Exceptions represent API failures; expected business outcomes are
-returned as `Reject` / `PolicyDecision` values.
+boundary; the invoking C++ engine method, drop copy included, rethrows the
+original exception after the call returns. Exceptions represent API
+failures; expected business outcomes are returned as `Reject` /
+`PolicyDecision` values.
 
 ### Rust Interface
 
@@ -165,7 +313,7 @@ contracts:
 <details>
 <summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 package main
 
@@ -300,7 +448,7 @@ func (p *NotionalCapPolicy) ApplyAccountAdjustment(
 <details>
 <summary>Python</summary>
 
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 import openpit
 
@@ -368,7 +516,7 @@ class NotionalCapPolicy(openpit.pretrade.Policy):
 <details>
 <summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/examples_wiki.test.ts -->
 ```ts
 import { Order } from "@openpit/engine/model";
 import { Volume } from "@openpit/engine/param";
@@ -473,7 +621,7 @@ function notionalCapPolicy(maxAbsNotional: Volume): Policy {
 <details>
 <summary>C++</summary>
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/policy_api_test.cpp -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/policy_api_test.cpp -->
 ```cpp
 #include <openpit/openpit.hpp>
 
@@ -586,7 +734,7 @@ class NotionalCapPolicy {
 <details>
 <summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use openpit::param::{TradeAmount, Volume};
 use openpit::pretrade::{
@@ -724,7 +872,7 @@ the same policy decides that the request must be rejected.
 <details>
 <summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 package main
 
@@ -823,7 +971,7 @@ func (p *ReserveThenValidatePolicy) ApplyAccountAdjustment(
 <details>
 <summary>Python</summary>
 
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 import openpit
 
@@ -890,7 +1038,7 @@ class ReserveThenValidatePolicy(openpit.pretrade.Policy):
 <details>
 <summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/examples_wiki.test.ts -->
 ```ts
 import { Order } from "@openpit/engine/model";
 import { Volume } from "@openpit/engine/param";
@@ -963,7 +1111,7 @@ function reserveThenValidatePolicy(): Policy {
 <details>
 <summary>C++</summary>
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/policy_api_test.cpp -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/policy_api_test.cpp -->
 ```cpp
 #include <openpit/openpit.hpp>
 
@@ -1037,7 +1185,7 @@ class ReserveThenValidatePolicy {
 <details>
 <summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -1128,7 +1276,7 @@ order and report types:
 <details>
 <summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 package main
 
@@ -1264,7 +1412,7 @@ access project-specific attributes by casting the received base type.
 <details>
 <summary>Python</summary>
 
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 import typing
 
@@ -1408,7 +1556,7 @@ with the application model types to keep those fields typed in callbacks.
 <details>
 <summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/examples_wiki.test.ts -->
 ```ts
 import { Engine } from "@openpit/engine";
 import { ExecutionReport, Order } from "@openpit/engine/model";
@@ -1511,7 +1659,7 @@ engine builder through `openpit::pretrade::CustomPolicy`.
 <details>
 <summary>C++</summary>
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/policy_api_test.cpp -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/policy_api_test.cpp -->
 ```cpp
 #include <openpit/openpit.hpp>
 
@@ -1625,7 +1773,7 @@ project-only fields plus `Deref` to inherit required capabilities.
 <details>
 <summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use std::ops::Deref;
 
@@ -1695,7 +1843,7 @@ it does not mutate account blocking as an unreported callback side effect.
 <details>
 <summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 type BlockOnAdjustmentPolicy struct{}
 
@@ -1757,7 +1905,7 @@ func (p *BlockOnAdjustmentPolicy) ApplyAccountAdjustment(
 <details>
 <summary>Python</summary>
 
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 import openpit
 
@@ -1824,7 +1972,7 @@ assert blocked.rejects[0].code == openpit.pretrade.RejectCode.ACCOUNT_BLOCKED
 <details>
 <summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/examples_wiki.test.ts -->
 ```ts
 import { Engine } from "@openpit/engine";
 import { type AccountAdjustmentContext } from "@openpit/engine/accountadjustment";
@@ -1906,7 +2054,7 @@ start-check.
 <details>
 <summary>C++</summary>
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/policy_api_test.cpp -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/policy_api_test.cpp -->
 ```cpp
 #include <openpit/openpit.hpp>
 
@@ -1993,7 +2141,7 @@ openpit::pretrade::StartResult blocked =
 <details>
 <summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 struct BlockOnAdjustmentPolicy;
 
@@ -2080,6 +2228,8 @@ used by [Pre-Trade Lock](Pre-Trade-Lock); see
 - [Pre-Trade Lock](Pre-Trade-Lock): emit `lock_prices` from a policy's
   `PolicyPreTradeResult` and reconcile them on execution reports
 - [Account Adjustments](Account-Adjustments): batch rollback semantics
+- [Account Blocking](Account-Blocking): the mutation finalizer contract, the
+  engine-wide block, and the admin blocking API
 - [Account Groups](Account-Groups): account-group registry and the lazy
   `account group` accessor on the policy contexts
 - [Custom Go Types](Custom-Go-Types): Go ClientEngine and typed model composition

@@ -94,7 +94,8 @@ distinguish an unknown instrument from a quote that exists but is unusable
 <details>
 <summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_market_data_test.go -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_market_data_test.go -->
 ```go
 // noGroupInfo is a minimal AccountInfo whose reading account has no group.
 type noGroupInfo struct{}
@@ -167,7 +168,7 @@ if !ok || resolved.String() != aaplID.String() {
 <summary>Python</summary>
 
 <!-- markdownlint-disable-next-line MD013 -->
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_market_data.py -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_market_data.py -->
 ```python
 import types
 import openpit
@@ -215,7 +216,8 @@ assert service.resolve(aapl) == aapl_id
 <details>
 <summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/examples_market_data.test.ts -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/examples_market_data.test.ts -->
 ```ts
 import { Engine } from "@openpit/engine";
 import { Quote, QuoteTtl } from "@openpit/engine/marketdata";
@@ -265,7 +267,8 @@ if (service.resolve(new Instrument("AAPL", "USD"))!.value !== aaplId) {
 <details>
 <summary>C++</summary>
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/market_data_test.cpp -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/market_data_test.cpp -->
 ```cpp
 #include <cassert>
 
@@ -326,7 +329,8 @@ assert(service.Resolve(aapl) == aaplId);
 <details>
 <summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_market_data.rs -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_market_data.rs -->
 ```rust
 use openpit::param::{AccountId, AccountGroupId, Asset, Price};
 use openpit::{Engine, Instrument, Quote, QuoteResolution, QuoteTtl};
@@ -365,6 +369,36 @@ assert_eq!(service.resolve(&aapl), Some(aapl_id));
 
 </details>
 
+### Resolving the Account Group
+
+`account info` is consulted lazily: the group is read only when the per-account
+bucket misses and the selected mode still has a group tier to try. The answer is
+three-valued, not two-valued:
+
+- **a group** - the group bucket (and the group TTL tier) is consulted;
+- **no group** - the account genuinely has none, so the lookup falls through to
+  the default bucket;
+- **could not be determined** - the accessor failed.
+
+The third case fails the whole read. It is never folded into "no group",
+because that would silently move the read onto the default bucket and skip
+every group-scoped rule and TTL override that should have applied.
+
+How the failure is reported follows each language:
+
+- Go: `Service.Get` returns `ErrAccountGroupResolution`, an
+  `*AccountGroupResolutionError` carrying the recovered panic value;
+  `Service.GetOptional` yields nothing.
+- Python: the exception raised by the `account_group` attribute is re-raised by
+  the lookup that asked for it.
+- JavaScript: a throwing `accountGroup` getter propagates out of the read, and
+  an `accountGroup` that is neither an `AccountGroupId` nor `null` is a
+  `TypeError`.
+- C++: an exception thrown by `AccountGroup()` is rethrown from `Service::Get`
+  with its original type once the native frame has unwound.
+- Rust: the `AccountInfo` trait answers with `Option<AccountGroupId>` and has no
+  failure channel, so this case does not arise in the pure-Rust SDK.
+
 ## Targeted Fan-Out: `push for`
 
 `push for` (and `push for patch` for patch semantics) fans a single quote out to
@@ -376,7 +410,8 @@ the default bucket. Calling `push for` with both lists empty is a caller error
 <details>
 <summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_market_data_test.go -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_market_data_test.go -->
 ```go
 groupID, _ := param.NewAccountGroupIDFromUint32(7)
 
@@ -415,7 +450,7 @@ if !gotMark.Equal(mark) {
 <summary>Python</summary>
 
 <!-- markdownlint-disable-next-line MD013 -->
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_market_data.py -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_market_data.py -->
 ```python
 group_id = openpit.param.AccountGroupId.from_int(7)
 
@@ -446,7 +481,8 @@ assert quote.mark == openpit.param.Price("150")
 <details>
 <summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/examples_market_data.test.ts -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/examples_market_data.test.ts -->
 ```ts
 import { Engine } from "@openpit/engine";
 import { Quote, QuoteTtl } from "@openpit/engine/marketdata";
@@ -476,7 +512,8 @@ if (!quote.mark!.equals(Price.fromString("150"))) {
 <details>
 <summary>C++</summary>
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/market_data_test.cpp -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/market_data_test.cpp -->
 ```cpp
 #include <cassert>
 
@@ -523,7 +560,8 @@ assert(quote.has_value() && quote->Mark() == mark);
 <details>
 <summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_market_data.rs -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_market_data.rs -->
 ```rust
 use openpit::param::{AccountGroupId, AccountId, Asset, Price};
 use openpit::{Engine, Instrument, Quote, QuoteResolution, QuoteTtl};
@@ -566,7 +604,8 @@ and `push for patch`.
 <details>
 <summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_market_data_test.go -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_market_data_test.go -->
 ```go
 service, err := NewEngineBuilder().
     FullSync().
@@ -633,7 +672,7 @@ if !gotAsk.Equal(ask) {
 <summary>Python</summary>
 
 <!-- markdownlint-disable-next-line MD013 -->
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_market_data.py -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_market_data.py -->
 ```python
 import types
 import openpit
@@ -673,7 +712,8 @@ assert quote.ask == openpit.param.Price("101")
 <details>
 <summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/examples_market_data.test.ts -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/examples_market_data.test.ts -->
 ```ts
 import { Engine } from "@openpit/engine";
 import { Quote, QuoteTtl } from "@openpit/engine/marketdata";
@@ -710,7 +750,8 @@ if (!quote.ask!.equals(Price.fromString("101"))) {
 <details>
 <summary>C++</summary>
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/market_data_test.cpp -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/market_data_test.cpp -->
 ```cpp
 #include <cassert>
 
@@ -764,7 +805,8 @@ assert(quote->Ask() == ask);
 <details>
 <summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_market_data.rs -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_market_data.rs -->
 ```rust
 use openpit::param::{AccountId, AccountGroupId, Asset, Price};
 use openpit::{Engine, Instrument, Quote, QuoteResolution, QuoteTtl};
@@ -809,7 +851,8 @@ restores visibility. Clearing an unknown instrument is a no-op.
 <details>
 <summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_market_data_test.go -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_market_data_test.go -->
 ```go
 service, err := NewEngineBuilder().
     FullSync().
@@ -871,7 +914,7 @@ if got, _ := quote.Mark().Get(); !got.Equal(recovered) {
 <summary>Python</summary>
 
 <!-- markdownlint-disable-next-line MD013 -->
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_market_data.py -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_market_data.py -->
 ```python
 import types
 import openpit
@@ -920,7 +963,8 @@ assert (
 <details>
 <summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/examples_market_data.test.ts -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/examples_market_data.test.ts -->
 ```ts
 import { Engine } from "@openpit/engine";
 import { Quote, QuoteTtl } from "@openpit/engine/marketdata";
@@ -952,7 +996,8 @@ if (read() === undefined) {
 <details>
 <summary>C++</summary>
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/market_data_test.cpp -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/market_data_test.cpp -->
 ```cpp
 #include <cassert>
 
@@ -1004,7 +1049,8 @@ assert(service
 <details>
 <summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_market_data.rs -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_market_data.rs -->
 ```rust
 use openpit::param::{AccountId, AccountGroupId, Asset, Price};
 use openpit::{Engine, Instrument, Quote, QuoteResolution, QuoteTtl};

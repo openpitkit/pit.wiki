@@ -97,7 +97,8 @@ funds reconcile cleanly.
 
 <details><summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 // Limit-only spot funds: the lock price is required to reconcile fills.
 engine, err := openpit.NewEngineBuilder().
@@ -153,7 +154,10 @@ if execRejects != nil {
 }
 
 // Persist the lock with its built-in JSON serialization before committing.
-lock := reservation.Lock()
+lock, err := reservation.Lock()
+if err != nil {
+    panic(err)
+}
 payload, err := json.Marshal(lock)
 if err != nil {
     panic(err)
@@ -196,7 +200,8 @@ if len(result.AccountBlocks) > 0 {
 
 <details><summary>Python</summary>
 
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 import openpit
 import openpit.pretrade.policies
@@ -234,7 +239,7 @@ order = openpit.Order(
 result = engine.execute_pre_trade(order=order)
 
 # Persist the lock with its built-in JSON serialization before committing.
-payload = result.reservation.lock().to_json()
+payload = result.reservation.lock.to_json()
 result.reservation.commit()
 
 # --- After a process restart, rebuild the lock from your store. ---
@@ -266,7 +271,8 @@ assert not post.account_blocks
 
 <details><summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/examples_wiki.test.ts -->
 ```ts
 import { Engine } from "@openpit/engine";
 import { AdjustmentAmount, TradeAmount } from "@openpit/engine/param";
@@ -333,7 +339,8 @@ const post = engine.applyExecutionReport({
 
 <details><summary>C++</summary>
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/pre_trade_lock_test.cpp -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/pre_trade_lock_test.cpp -->
 ```cpp
 #include "openpit/accountadjustment/account_adjustment.hpp"
 #include "openpit/engine.hpp"
@@ -423,7 +430,8 @@ assert(postTradeResult.accountBlocks.empty());
 
 <details><summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use openpit::param::{
     AccountId, AdjustmentAmount, Asset, PositionSize, Price, Quantity, Side,

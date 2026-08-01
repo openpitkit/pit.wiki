@@ -1,4 +1,4 @@
-<!-- markdownlint-disable MD013 MD033 -->
+<!-- markdownlint-disable MD033 -->
 # Account Groups
 
 An `account group` is a compact identifier (the [`account group id`](#the-account-group-id-type),
@@ -125,7 +125,8 @@ and unregister the group.
 <details>
 <summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 engine, err := openpit.NewEngineBuilder().
  FullSync().
@@ -167,7 +168,8 @@ if err := accounts.UnregisterGroup(members, hedgeBook); err != nil {
 <details>
 <summary>Python</summary>
 
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 engine = (
     openpit.Engine.builder()
@@ -200,7 +202,8 @@ assert engine.accounts().group_of(openpit.param.AccountId.from_int(10)) is None
 <details>
 <summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/examples_wiki.test.ts -->
 ```ts
 import { Engine } from "@openpit/engine";
 import { buildOrderValidation } from "@openpit/engine/pretrade/policies";
@@ -229,7 +232,8 @@ console.log(accounts.groupOf(10)); // => undefined
 <details>
 <summary>C++</summary>
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/account_groups_test.cpp -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/account_groups_test.cpp -->
 ```cpp
 #include <openpit/accounts/accounts.hpp>
 #include <openpit/engine.hpp>
@@ -272,7 +276,8 @@ if (auto err = accounts.UnregisterGroup(members, hedgeBook)) {
 <details>
 <summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use openpit::param::{AccountGroupId, AccountId};
 use openpit::pretrade::policies::OrderValidationPolicy;

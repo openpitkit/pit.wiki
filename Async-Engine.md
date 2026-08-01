@@ -39,6 +39,14 @@ the hot path stays branch-free in steady state.
 - C++: `openpit::asyncengine::MakeTypedAsyncEngine(engine, workers)` or
   `TypedBuilder<Driver>(driver).Sharded(workers)`
 
+The two C++ forms differ only in who owns the engine adapter. The typed builder
+borrows a driver that the caller keeps alive, which is what a custom driver
+needs. `MakeTypedAsyncEngine` is the shortcut for the common case of wrapping a
+plain engine: it owns the default adapter itself and exposes the typed async
+methods - start pre-trade, execute pre-trade, apply execution report, apply
+account adjustment, and apply drop copy - without any driver lifetime plumbing.
+The source engine must still outlive the async wrapper.
+
 - A fixed number of worker queues created up front. Go runs one goroutine per
   shard; C++ runs one worker thread per shard.
 - The account ID is hashed (Fibonacci mix) into one of the shards.
@@ -96,8 +104,9 @@ allocating shards would be wasteful.
 
 `MaxQueues` defaults to `runtime.NumCPU() * 32`, a value designed to be
 effectively non-restrictive on typical hosts while still bounding
-pathological growth (e.g. ephemeral per-request accounts). Override
-with `MaxQueues(0)` for unbounded growth.
+pathological growth (e.g. ephemeral per-request accounts). The limit counts
+account queues only: `MaxQueues(n)` permits n usable account queues, and
+`MaxQueues(1)` permits one. Override with `MaxQueues(0)` for unbounded growth.
 
 ## Result Delivery: Future
 
@@ -109,6 +118,20 @@ Go operations that mirror one return value use `future.Future[T]`; tuple-shaped
 operations use `future.Future2[A, B]`. C++ typed operations return
 `Future<StartOutcome>`, `Future<ExecuteOutcome>`, or the concrete result type.
 `AsyncRequest::Execute` uses `PairFuture` for its reservation-or-rejects pair.
+Drop copy carries the same accepted-or-rejected pair as the main stage:
+`future.Future2[*AsyncDropCopyOperation, []reject.Reject]` in Go and
+`Future<asyncengine::DropCopyOutcome<Driver>>` in C++, whose outcome holds a
+`std::shared_ptr<AsyncDropCopyOperation<Driver>>` and the rejects.
+
+As with reservations, the accepted value is an async wrapper, not the
+direct-engine handle: `AsyncDropCopyOperation` wraps
+`pretrade.DropCopyOperation` in Go and `pretrade::DropCopyOperation` in C++ so
+that finalization re-enters the producing account queue.
+
+The wrapper also forwards the operation snapshots: `Lock`,
+`AccountAdjustments`, `AccountBlock`, and `IsAccountBlocked`. These reads are
+synchronous and serialize with finalization on the same wrapper; they do not
+enqueue a separate engine call.
 
 Go future operations:
 
@@ -120,7 +143,9 @@ Go future operations:
 
 The future and the wrapped engine objects are decoupled: cancelling the
 context passed to `Await` does not stop the underlying engine call; it
-only stops the caller from waiting.
+only stops the caller from waiting. In Go the future still owns any eventual
+drop-copy operation after cancellation; await it again or use `TryGet`, then
+commit or roll it back and close it. Abandoning the future is not a commit.
 
 In C++, `Await()` returns the value or throws the carried async error on the
 waiting thread; `Await(timeout)` returns `std::nullopt` when the timeout expires.
@@ -143,9 +168,38 @@ shard). Neither relaxes the per-account invariant above.
 The [Threading Contract](Threading-Contract) of the engine itself is
 respected end-to-end.
 
-`AsyncRequest` and `AsyncReservation` keep the same per-account queue
-across the boundary: calling `Execute` on a started request, or `Commit`
-on a reservation, re-enters the same per-account chain.
+`AsyncRequest`, `AsyncReservation`, and `AsyncDropCopyOperation` keep the same
+per-account queue across the boundary. Executing a started request, or
+committing, rolling back, or closing a reservation or drop-copy operation
+through its wrapper, re-enters the same per-account chain.
+
+That routing covers explicit calls only. Neither wrapper installs a destructor
+hook: Go has no finalizer at all, and the C++ wrapper's implicit release runs
+when the last `shared_ptr` owner goes away, on whatever thread drops it. So
+releasing a reservation or drop-copy operation without an explicit
+`Close`-flavored call performs its implicit rollback off the account queue.
+Finish every wrapper with `CommitAndClose`, `RollbackAndClose`, or `Close` when
+that lane matters.
+
+Finalizing through a wrapper does not change what a mutation finalizer owes the
+engine: it has no right to fail, and a failure arms the engine kill switch
+instead of failing the void call. Because every mutation a Go or C++ policy
+registers is a custom-policy mutation, that block covers every account, so the
+next queued pre-trade operation for any account resolves with a
+`SystemUnavailable` reject. Go can clear it in the lane with
+`asyncEngine.Accounts().UnblockAll(ctx)`; in C++ clear it on the wrapped
+engine's own `Accounts()` handle. See
+[Account Blocking](Account-Blocking#mutation-finalizer-contract).
+
+`ApplyDropCopy` uses the same account queue as every other operation for that
+account. A readable account ID is required: an order that does not expose one
+is refused up front, without being queued, and the future resolves immediately
+with `ErrMissingAccountID` in Go or `ErrorCode::MissingAccountId` in C++ -
+exactly as `StartPreTrade` and `ExecutePreTrade` already behave. The core would
+reject such an order with `MissingRequiredField` before any policy callback
+runs, so there is nothing to gain by queueing it. Existing account and
+account-group blocks do not prevent a queued drop copy from reaching the
+engine.
 
 The C++ typed facade is non-copyable but move-constructible. Its dispatch state
 keeps a stable address, so already-issued request and reservation wrappers stay
@@ -191,9 +245,15 @@ Available callbacks: `OnEnqueue`, `OnDequeue`, `OnComplete`,
 Observer callbacks are diagnostic only. In C++, exceptions thrown by an
 observer are ignored so observability cannot change queue or task semantics.
 
+Every callback carries the account ID the task was routed by, and that ID is
+always a real account: the dispatcher never queues work it cannot key and never
+substitutes a sentinel. `AccountID(0)` in a callback therefore means account
+zero, nothing else.
+
 ## Example
 
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 package main
 
@@ -325,10 +385,11 @@ bundle the work into a single `Submit` whose `fn` does both halves.
 ## Lifecycle Notes
 
 - Aborted tasks resolve their future with `ErrStopped` in Go or
-  `ErrorCode::Stopped` in C++. For
-  reservation methods that "and close" (`Close`, `CommitAndClose`,
-  `RollbackAndClose`) the underlying reservation is still released as a safety
-  net even on abort.
+  `ErrorCode::Stopped` in C++. For the
+  `AsyncReservation` and `AsyncDropCopyOperation` methods that "and close"
+  (`Close`, `CommitAndClose`, `RollbackAndClose`) the underlying handle is
+  still released as a safety net even on abort. An aborted plain `Commit` or
+  `Rollback` does not release it, so the caller must still close the wrapper.
 - An aborted `AsyncRequest.Execute` releases the underlying request
   before resolving the future. The caller does not need a separate
   cleanup path.
@@ -344,3 +405,5 @@ bundle the work into a single `Submit` whose `fn` does both halves.
   lifecycle that AsyncRequest/AsyncReservation wraps.
 - [Getting Started](Getting-Started): the synchronous flow that
   AsyncEngine layers on top of.
+- [Account Blocking](Account-Blocking): the engine-wide block and the mutation
+  finalizer contract that queued finalization is subject to.

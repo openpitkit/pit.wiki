@@ -61,10 +61,11 @@ signature, so a policy implements only the hooks it needs:
 <!-- markdownlint-enable MD013 -->
 
 Callbacks run on the engine hot path. `CustomPolicy` contains callback
-exceptions inside the SDK boundary and the invoking C++ method rethrows them
-after the call returns. Exceptions represent API failures; rejects remain
-values. In `SafeSlow` mode, an order payload mismatch is reported as a value
-reject (see below).
+exceptions inside the SDK boundary until cleanup finishes. The engine call then
+rethrows the original exception. Drop copy is no exception: it compensates the
+mutations it collected and rethrows that same exception.
+Exceptions represent API failures; rejects remain values. In `SafeSlow` mode,
+an order payload mismatch is reported as a value reject (see below).
 
 ## Payload Types
 
@@ -134,11 +135,20 @@ The custom payload type and the policy object follow the SDK ownership rules:
   request, preserving its concrete type until `Request::Execute()`. Type-erased
   code passes a `std::shared_ptr<const openpit::Order>` explicitly; the request
   retains that owner, so execution never depends on caller lifetime.
-- Callback exceptions are captured inside the SDK boundary and rethrown from
-  the invoking C++ engine method after the call returns. Use that channel
-  for API failures; use `Reject` / `PolicyDecision` for expected business
-  outcomes. `SafeSlow` already turns an order payload mismatch into a value
-  reject and skips a mismatched report hook.
+- Callback exceptions are captured inside the SDK boundary until cleanup
+  finishes, then the invoking engine method rethrows the original exception -
+  `ApplyDropCopy` included, after it compensates the mutations it collected.
+  Use that channel for API failures; use `Reject` /
+  `PolicyDecision` for expected business outcomes. `SafeSlow` already turns an
+  order payload mismatch into a value reject and skips a mismatched report
+  hook.
+- A mutation commit or rollback callback registered through `tx::Mutations::Push`
+  is a finalizer and has no right to fail. It is rethrown from `Commit()` or
+  `Rollback()` on the same channel, once the batch has finished, and the engine
+  additionally arms its kill switch across every account - a C++ mutation is
+  always a custom-policy mutation. On the destructor's implicit rollback nothing
+  can be rethrown, so the block is the only channel. See
+  [Account Blocking - Mutation Finalizer Contract](Account-Blocking#mutation-finalizer-contract).
 
 ## Why a Polymorphic Base Instead of One Record
 
@@ -177,6 +187,8 @@ align that state's thread-safety with the sync policy chosen on the builder. See
   finalization
 - [Threading Contract](Threading-Contract): sync policies and callback
   concurrency rules
+- [Account Blocking](Account-Blocking): the mutation finalizer contract and the
+  engine-wide block
 - [Custom Go Types](Custom-Go-Types): typed Go client payloads
 - [Custom Python Types](Custom-Python-Types): Python model subclasses
 - [Custom JS Types](Custom-JS-Types): typed JavaScript policy payloads

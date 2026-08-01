@@ -89,6 +89,10 @@ releases it synchronously:
 All policy callbacks run synchronously within the same call, so policies
 can read the typed payload freely without extending its lifetime.
 
+The same holds for the `pretrade.Context` handed to a policy hook: it is
+non-owning and callback-scoped, valid only for that call - do not retain it
+or use it after the hook returns.
+
 ## UnsafeFastClientPayloadCallbacks
 
 By default, each callback adapter validates that the arriving payload type

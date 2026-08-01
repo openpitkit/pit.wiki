@@ -120,7 +120,7 @@ rejected against the new limit, proving the live policy reads the retuned value.
 
 <details><summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 // Register the rate-limit policy through Builtin so the engine keeps a
 // handle to its settings; built-in policies are configurable by name.
@@ -182,7 +182,7 @@ fmt.Println(rejects[0].Reason) // "rate limit exceeded: broker barrier"
 
 <details><summary>Python</summary>
 
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 import datetime
 
@@ -236,7 +236,7 @@ assert execute_result.rejects[0].reason == "rate limit exceeded: broker barrier"
 
 <details><summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/configure.test.ts -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/configure.test.ts -->
 ```ts
 import { Engine } from "@openpit/engine";
 import { TradeAmount } from "@openpit/engine/param";
@@ -298,7 +298,7 @@ console.log(rejected.rejects[0]!.reason); // "rate limit exceeded: broker barrie
 
 <details><summary>C++</summary>
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/dynamic_policy_reconfiguration_test.cpp -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/dynamic_policy_reconfiguration_test.cpp -->
 ```cpp
 namespace policies = openpit::pretrade::policies;
 
@@ -339,7 +339,7 @@ std::cout << rejected.rejects[0].reason << "\n";
 
 <details><summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use std::time::Duration;
 
@@ -432,7 +432,7 @@ account is rejected against the breached lower bound.
 
 <details><summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 usd, err := param.NewAsset("USD")
 lowerBound, err := param.NewPnlFromString("-100")
@@ -494,7 +494,7 @@ fmt.Println(rejects[0].Reason) // "pnl kill switch triggered: broker barrier"
 
 <details><summary>Python</summary>
 
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 import openpit
 import openpit.pretrade.policies
@@ -540,7 +540,7 @@ assert execute_result.rejects[0].reason == "pnl kill switch triggered: broker ba
 
 <details><summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/configure.test.ts -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/configure.test.ts -->
 ```ts
 import { Engine } from "@openpit/engine";
 import { TradeAmount } from "@openpit/engine/param";
@@ -602,7 +602,7 @@ console.log(rejected.rejects[0]!.reason); // "pnl kill switch triggered: broker 
 
 <details><summary>C++</summary>
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/dynamic_policy_reconfiguration_test.cpp -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/dynamic_policy_reconfiguration_test.cpp -->
 ```cpp
 namespace policies = openpit::pretrade::policies;
 
@@ -642,7 +642,7 @@ std::cout << rejected.rejects[0].reason << "\n";
 
 <details><summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use openpit::param::{Asset, Pnl};
 use openpit::pretrade::policies::{
@@ -706,7 +706,7 @@ the deficit. Switching back to Enforce rejects again.
 
 <details><summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 engine, err := openpit.NewEngineBuilder().
 	NoSync().
@@ -788,7 +788,7 @@ fmt.Println(rejects[0].Reason) // "spot funds insufficient"
 
 <details><summary>Python</summary>
 
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 import openpit
 import openpit.pretrade.policies
@@ -850,7 +850,7 @@ assert result.rejects[0].reason == "spot funds insufficient"
 
 <details><summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/configure.test.ts -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/configure.test.ts -->
 ```ts
 import { Engine } from "@openpit/engine";
 import { TradeAmount } from "@openpit/engine/param";
@@ -914,7 +914,7 @@ console.log(result.rejects[0]!.reason); // "spot funds insufficient"
 
 <details><summary>C++</summary>
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/dynamic_policy_reconfiguration_test.cpp -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/dynamic_policy_reconfiguration_test.cpp -->
 ```cpp
 namespace aa = openpit::accountadjustment;
 namespace policies = openpit::pretrade::policies;
@@ -980,7 +980,7 @@ std::cout << rejected.rejects[0].reason << "\n";
 
 <details><summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use openpit::param::{
     AccountId, AdjustmentAmount, Asset, PositionSize, Price, Quantity, Side, TradeAmount,
@@ -1083,7 +1083,7 @@ restores the cascade fall-through and the account is gated again.
 
 <details><summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 engine, err := openpit.NewEngineBuilder().
 	NoSync().
@@ -1167,7 +1167,7 @@ fmt.Println(rejects[0].Reason) // "spot funds insufficient"
 
 <details><summary>Python</summary>
 
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 import openpit
 import openpit.pretrade.policies
@@ -1239,7 +1239,7 @@ assert result.rejects[0].reason == "spot funds insufficient"
 
 <details><summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/configure.test.ts -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/configure.test.ts -->
 ```ts
 import { Engine } from "@openpit/engine";
 import { TradeAmount } from "@openpit/engine/param";
@@ -1305,7 +1305,7 @@ console.log(result.rejects[0]!.reason); // "spot funds insufficient"
 
 <details><summary>C++</summary>
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/dynamic_policy_reconfiguration_test.cpp -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/dynamic_policy_reconfiguration_test.cpp -->
 ```cpp
 namespace aa = openpit::accountadjustment;
 namespace policies = openpit::pretrade::policies;
@@ -1374,7 +1374,7 @@ std::cout << rejected.rejects[0].reason << "\n";
 
 <details><summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use openpit::param::{
     AccountId, AdjustmentAmount, Asset, PositionSize, Price, Quantity, Side, TradeAmount,

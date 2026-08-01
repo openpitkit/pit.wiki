@@ -5,6 +5,11 @@ OpenPit uses stable reject codes for standard business reject conditions.
 Each code names a class of failure; the `reason` and `details` fields carry
 the human-readable context for the specific case.
 
+The vocabulary is standardized in the core and identical in every binding -
+Go, Python, JavaScript, C++, Rust, and C - so a code observed in one language
+means the same thing in all of them. Application logic should branch on the
+code rather than on `reason` or `details` text.
+
 ## Validation and Shape
 
 | Code | Meaning |
@@ -35,6 +40,7 @@ the human-readable context for the specific case.
 | `UnknownCollateralAsset` | The collateral asset is not recognized |
 | `RiskConfigurationMissing` | Required risk configuration is missing |
 | `ReferenceDataUnavailable` | Required reference data is unavailable |
+| `MarkPriceUnavailable` | A required mark price is missing or stale |
 
 ## Funds, Margin, and Exposure
 
@@ -52,6 +58,7 @@ the human-readable context for the specific case.
 | `ConcentrationLimitExceeded` | A concentration limit would be exceeded |
 | `LeverageLimitExceeded` | A leverage limit would be exceeded |
 | `OrderValueCalculationFailed` | The policy could not evaluate notional, cash flow, or derived quantity safely; this includes missing `price` when the policy needs it |
+| `AccountAdjustmentBoundsExceeded` | An account adjustment would violate its configured bounds |
 
 ## Rate, Account, and Blocking State
 
@@ -84,10 +91,46 @@ the human-readable context for the specific case.
 | Code | Meaning |
 | --- | --- |
 | `SystemUnavailable` | The system cannot process the request right now |
+| `ArithmeticOverflow` | Exact decimal arithmetic exceeded the supported range during evaluation |
 | `Other` | A standard code does not describe the case precisely enough |
+
+`SystemUnavailable` is also the engine's own code for a failed mutation
+finalizer, under policy `Engine` and reason `mutation finalizer failed`. That is
+how a caller learns its kill switch is armed, since the finalizing `commit` or
+`rollback` call itself is void; see
+[Account Blocking - Mutation Finalizer Contract](Account-Blocking#mutation-finalizer-contract).
+
+## Evaluation Failures and Drop Copy
+
+Drop copy distinguishes a policy verdict from a failure to calculate or apply
+the historical order. An evaluation failure makes apply compensate the
+collected mutations and return the rejects instead of an operation.
+Ordinary risk and compliance rejects do not enforce admission because the
+order already happened.
+
+Use the binding-native classifier instead of copying this list into application
+code:
+
+- Go: `Code.IsEvaluationFailure()`
+- Python: `RejectCode.is_evaluation_failure()`
+- JavaScript: `isEvaluationFailure(code)`
+- C++: `IsEvaluationFailure(code)`
+- Rust: `RejectCode::is_evaluation_failure()`
+
+The current evaluation-failure codes are `MissingRequiredField`,
+`UnknownInstrument`, `UnknownAccount`, `UnknownVenue`,
+`UnknownClearingAccount`, `UnknownCollateralAsset`,
+`RiskConfigurationMissing`, `ReferenceDataUnavailable`,
+`OrderValueCalculationFailed`, `SystemUnavailable`, `MarkPriceUnavailable`,
+and `ArithmeticOverflow`. `AccountAdjustmentBoundsExceeded`, `Custom`, and
+`Other` are ordinary verdicts and are not evaluation failures.
 
 ## Related Pages
 
 - [Pre-trade Pipeline](Pre-trade-Pipeline): How rejects are returned
+- [Errors](Errors): Which failures are returned as rejects and which are raised
+  as errors in each language
 - [Policies](Policies): Which built-in policies emit standard reject codes
+- [Account Blocking](Account-Blocking): Blocking causes, the engine-wide block,
+  and the mutation finalizer contract
 <!-- markdownlint-enable MD013 -->

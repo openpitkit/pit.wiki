@@ -260,7 +260,8 @@ embedding only submits priced orders.
 
 <details><summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 // Limit-only spot funds: register first in the policy list.
 engine, err := openpit.NewEngineBuilder().
@@ -323,7 +324,8 @@ reservation.CommitAndClose()
 
 <details><summary>Python</summary>
 
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 import openpit
 import openpit.pretrade.policies
@@ -371,7 +373,8 @@ result.reservation.commit()
 
 <details><summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/examples_wiki.test.ts -->
 ```ts
 import { Engine } from "@openpit/engine";
 import { type AccountAdjustmentInit, type OrderInit } from "@openpit/engine/model";
@@ -419,7 +422,8 @@ reservation.commit();
 
 <details><summary>C++</summary>
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/spot_funds_test.cpp -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/spot_funds_test.cpp -->
 ```cpp
 #include <cassert>
 
@@ -470,7 +474,8 @@ if (result.Passed()) {
 
 <details><summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use openpit::param::{
     AccountId, AdjustmentAmount, Asset, PositionSize, Price, Quantity, Side, TradeAmount,
@@ -561,7 +566,8 @@ A market order whose worst-case commitment exceeds `available` is rejected with
 
 <details><summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 // Obtain the market-data builder from the engine builder so the sync mode
 // is derived automatically.
@@ -646,7 +652,8 @@ reservation.CommitAndClose()
 
 <details><summary>Python</summary>
 
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 import openpit
 import openpit.marketdata
@@ -701,7 +708,8 @@ result.reservation.commit()
 
 <details><summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/examples_wiki.test.ts -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/examples_wiki.test.ts -->
 ```ts
 import { Engine } from "@openpit/engine";
 import { Quote, QuoteTtl } from "@openpit/engine/marketdata";
@@ -759,7 +767,8 @@ reservation.commit();
 
 <details><summary>C++</summary>
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/spot_funds_test.cpp -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/spot_funds_test.cpp -->
 ```cpp
 #include <cassert>
 
@@ -829,7 +838,8 @@ if (result.Passed()) {
 
 <details><summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use std::sync::Arc;
 
@@ -915,6 +925,14 @@ TrackOnly is useful for observation windows (recording what *would* have been
 rejected without rejecting it), for desks where a settlement layer handles
 shortfalls externally, or as a staged rollout before enforcement is enabled.
 
+Drop copy always uses TrackOnly for Spot Funds, regardless of the configured
+global, group, or account mode. The completed order is recorded even when it
+makes `available` negative; `InsufficientFunds` does not reject it. This does
+not authorize live repricing of a historical market order. If the order does
+not carry a usable historical price, Spot Funds returns an evaluation failure
+instead of using the current mark. Apply then compensates the collected
+mutations and returns those rejects instead of a drop-copy operation.
+
 ### Cascade
 
 The mode is resolved at reservation time through three tiers, from lowest to
@@ -993,7 +1011,8 @@ its settings the barriers instead - at construction or at runtime.
 
 <details><summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 account := param.NewAccountIDFromUint64(99224416)
 lower, _ := param.NewPnlFromString("-1000")
@@ -1026,7 +1045,8 @@ defer engine.Stop()
 
 <details><summary>Python</summary>
 
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 import openpit
 import openpit.pretrade.policies
@@ -1062,7 +1082,8 @@ engine = (
 
 <details><summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/configure.test.ts -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/configure.test.ts -->
 ```ts
 import { Engine } from "@openpit/engine";
 import {
@@ -1093,7 +1114,8 @@ const engine = Engine.builder()
 
 <details><summary>C++</summary>
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/spot_funds_test.cpp -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/spot_funds_test.cpp -->
 ```cpp
 namespace policies = openpit::pretrade::policies;
 using openpit::param::AccountId;
@@ -1121,7 +1143,8 @@ openpit::Engine engine = builder.Build();
 
 <details><summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use openpit::param::{AccountId, Pnl};
 use openpit::pretrade::policies::{
@@ -1259,7 +1282,8 @@ can move the account into a blocked state but never out of one; only an explicit
 
 <details><summary>Go</summary>
 
-<!-- Test mirror: pit/bindings/go/examples_wiki_test.go -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 account := param.NewAccountIDFromUint64(99224416)
 newLower, _ := param.NewPnlFromString("-500")
@@ -1296,7 +1320,8 @@ if len(result.AccountBlocks) != 1 {
 
 <details><summary>Python</summary>
 
-<!-- Test mirror: pit/bindings/python/tests/integration/test_examples_wiki.py -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 import openpit
 import openpit.pretrade.policies
@@ -1324,7 +1349,8 @@ assert len(result.account_blocks) == 1
 
 <details><summary>JavaScript</summary>
 
-<!-- Test mirror: pit/bindings/js/tests/configure.test.ts -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/configure.test.ts -->
 ```ts
 import { Engine } from "@openpit/engine";
 import {
@@ -1374,7 +1400,8 @@ if (result.accountBlocks.length !== 1) {
 
 <details><summary>C++</summary>
 
-<!-- Test mirror: pit/bindings/cpp/test/wiki/spot_funds_test.cpp -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/spot_funds_test.cpp -->
 ```cpp
 namespace policies = openpit::pretrade::policies;
 using openpit::param::AccountId;
@@ -1399,7 +1426,8 @@ assert(result.accountBlocks.size() == 1);
 
 <details><summary>Rust</summary>
 
-<!-- Test mirror: pit/crates/openpit/tests/examples_wiki.rs -->
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 use openpit::param::Pnl;
 use openpit::pretrade::policies::{
