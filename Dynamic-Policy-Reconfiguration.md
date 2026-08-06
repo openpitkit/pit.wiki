@@ -3,15 +3,19 @@
 
 **Retune a policy while the engine is running, without rebuilding it.**
 
-The engine owns synchronization. Reconfiguration is a rare write against
-settings read on every order: reads stay on the hot-path optimal; the small
-coordination cost is paid only on the write.
+The engine owns synchronization. Ordinary setting lookups stay on the hot path,
+but a Spot Funds P&L barrier retune or account-group membership change is a rare
+global transition: concurrent account-state operations can wait across all
+accounts until it completes.
 
 A settings retune never resets live counters or accumulated state. A rate-limit
-barrier key that survives a replacement keeps counting in the same window; a
-spot-funds override change applies from the next order onward. The one
-deliberate exception is force-setting a P&L accumulator - an explicit call
-covered in [Force-set Accumulated P&L](#force-set-accumulated-pl) below.
+barrier key that survives a replacement keeps counting in the same window.
+Rate-limit, order-size, and Spot Funds pricing, slippage, or limit-mode changes
+apply from the next order onward. Spot Funds P&L barrier retunes are immediate:
+the same call sweeps the affected known accounts, and a halted or breached
+account is blocked before configuration returns. Force-setting a P&L
+accumulator is immediate too; it is the explicit call covered in
+[Force-set Accumulated P&L](#force-set-accumulated-pl) below.
 
 ## How It Works
 
@@ -62,27 +66,68 @@ The singular C++ Spot Funds global P&L barrier follows the same pattern through
 `Set(barrier)`. Stale `std::nullopt` and direct-barrier calls fail to compile
 rather than silently changing meaning.
 
-`initial pnl` is mandatory only when constructing a P&L account barrier, where
-it seeds P&L accumulated before engine startup. Runtime barrier replacement has
-no `initial pnl` and never re-seeds state: it always evaluates the engine's
-current live accumulated P&L. If tightened bounds are already breached by that
-P&L, subsequent orders fail; otherwise behavior continues normally. To set the
-live accumulator deliberately - instead of retuning the bounds around it - use
-the explicit call in [Force-set Accumulated P&L](#force-set-accumulated-pl).
+For the standalone P&L bounds kill switch, `initial pnl` is mandatory when an
+account+asset barrier is constructed because it seeds P&L accumulated before
+engine startup. Runtime barrier replacement has no `initial pnl` and never
+re-seeds state. The replacement is applied to the current live accumulator on
+the next policy check; if tightened bounds are already breached, subsequent
+orders fail.
 
-Unlike the standalone account+asset barrier described above, a Spot Funds
-barrier contains bounds only: it has no `initial pnl` and never seeds account
-state. Spot Funds P&L bounds are optional. A plain Spot Funds policy starts with
-no barriers and can receive its first barrier through the runtime configurator.
+Spot Funds follows a different runtime contract. Its barriers contain bounds
+only and never seed account state. The same configuration call bounds its
+candidate sweep by the barrier axes that changed. A global change sweeps
+accounts known through the Spot Funds P&L ledger, holdings, explicit account
+barriers, registered account-group membership, or explicit account currency.
+An active in-flight holdings mutation also keeps its account in the holdings
+candidate set after the provisional row is physically pruned while rollback
+can still restore it. Finalized pruned history is excluded; this is not a
+historical seen registry.
+An account/group-only change sweeps the changed account targets and members of
+the changed groups. An unset ledger is evaluated as implicit zero without
+storing or publishing an outcome. An entirely unseen future account is checked
+on its first policy access. An already halted or out-of-bounds candidate gets
+an individual block before the call returns. The retune result contains
+per-account outcomes - an account plus its block - only for blocks newly
+recorded by that call. It is not the current set of blocked accounts: an
+account already blocked for an earlier cause is absent because the Engine
+preserves its first cause. To set the live accumulator deliberately - instead
+of retuning the bounds around it - use the explicit call described in
+[Spot Funds runtime reconfiguration](Spot-Funds#runtime-reconfiguration).
+
+Spot Funds P&L barrier retunes and account-group membership changes use one
+global state-transition coordinator. While either rare administrative
+operation waits for current state readers and publishes its transition, new
+account-state writes pause for every account, not only the changed accounts.
+The coordinator yields briefly and then waits in short sleeps; this global
+pause is the intentional coordination cost of making the transition atomic.
+
+**Warning:** account currency has a separate, deliberately unchecked SDK
+contract. Its effective value resolves through the explicit account currency,
+the account's group, then `DEFAULT_ACCOUNT_GROUP`, and then no currency at all
+when none of those levels has one. Stored realized PnL and cost basis are bare
+numbers whose denomination is implied by the effective currency at the time
+they were computed. Changing or clearing an effective currency while those
+values exist leaves them expressed in the previous currency, while the engine
+treats them according to the newly resolved currency state. The SDK writes
+whatever currency the caller requests, on any level and at any time. It does
+not inspect the chain, convert existing values, detect or report the mismatch,
+halt any PnL line, sweep holdings, or block an account because of the currency
+change. Every consequence is entirely the caller's responsibility.
+
+Spot Funds P&L bounds are optional. A plain Spot Funds policy starts with no
+barriers and can receive its first barrier through the runtime configurator.
 The global PATCH value uses each binding's existing tri-state container with
 cardinality at most one; account-group and account axes use iterables. An
 omitted axis is unchanged, a supplied value replaces the axis wholesale, and an
 engaged empty iterable clears it. Clearing all three axes disables only bounds
 checks and fail-closed account blocking. Account and position PnL calculation,
 state, and publication continue. Only the dedicated construction-time Spot
-Funds P&L builder requires at least one barrier. Tightened numeric bounds are
-evaluated when the next post-trade account-PnL contribution is applied; a
-resulting engine block then rejects subsequent pre-trade requests.
+Funds P&L builder requires at least one barrier. Clearing a barrier returns no
+block for an account when the call records no new individual block - for
+example because no fallback becomes effective, the state is inside that
+fallback, or the account already has a stored block. A newly exposed fallback
+is evaluated for candidates selected by the changed axes in the same call.
+Clearing never releases an existing engine-level account block.
 
 ### Policy Names
 

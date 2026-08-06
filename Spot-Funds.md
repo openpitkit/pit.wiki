@@ -4,7 +4,7 @@
 **Never let an order spend money the account does not have.** Spot Funds is
 OpenPit's real-time solvency gate. A single registration turns the engine into a
 hard pre-trade control that sees every order, reserves the exact funds it would
-consume, and rejects — deterministically, in microseconds — anything the account
+consume, and rejects - deterministically, in microseconds - anything the account
 cannot actually pay for. No order can bypass it.
 
 It is the control most teams adopt first, because it eliminates the single most
@@ -20,7 +20,7 @@ building.
   never commit to more than it holds.
 - **Penny-accurate accounting.** A per-`(account, asset)` ledger tracks
   spendable, reserved, and incoming funds across the full order lifecycle, with
-  exact-decimal arithmetic — no floating-point drift.
+  exact-decimal arithmetic - no floating-point drift.
 - **Built for the hot path.** A pure in-memory control with no I/O on the
   critical path: solvency checks run inline with order submission at trading
   latency.
@@ -32,20 +32,22 @@ building.
 
 ## What It Can Do
 
-- **Solvency gating on every order** — buys are gated against the settlement
+- **Solvency gating on every order** - buys are gated against the settlement
   asset, sells against the underlying asset.
-- **Two ways to size an order** — by **quantity** (units of the instrument) or
-  by **volume** (notional to spend in the settlement currency). See
+- **Two ways to size an order** - by **quantity** (units of the instrument) or
+  by **volume** (a notional magnitude in the settlement currency, which the side
+  and the price sign turn into an outflow or an inflow). See
   [Order Sizing](#order-sizing).
-- **Limit and market orders** — priced orders out of the box; market orders
+- **Limit and market orders** - priced orders out of the box; market orders
   priced live from a [market-data](Market-Data) feed with a configurable
   worst-case slippage cushion.
-- **Configurable market-order pricing** — price from the quote mark or from the
+- **Configurable market-order pricing** - price from the quote mark or from the
   top of book (`ask` for buys, `bid` for sells), with per-instrument slippage
   overrides that can be further narrowed to a specific account or
   [account group](Account-Groups).
-- **Full holdings lifecycle** — reserve on accept, consume on fill, release on
-  cancel or partial, all handled automatically.
+- **Full holdings lifecycle** - reserve on accept, consume on every fill,
+  release the unfilled remainder on the order's final report, all handled
+  automatically.
 - **Average entry price and position PnL** - tracked independently for each
   `(account, asset)` holdings slot and published with that asset.
 - **Account PnL** - one engine-computed accumulator per account, published
@@ -54,16 +56,20 @@ building.
 - **Self-computed PnL kill switch** - optionally block an account when its
   account-wide PnL breaches a configured bound or the account PnL becomes
   halted. See [Self-Computed PnL Kill Switch](#self-computed-pnl-kill-switch).
-- **Negative and zero prices** — handled correctly, including the rare cases
-  where a sell *reserves* settlement instead of acquiring it.
-- **Explicit commit / rollback** — reservations are two-phase, so a failed
+- **Negative and zero explicit prices** - negative prices are handled,
+  including the rare cases where a sell *reserves* settlement instead of
+  acquiring it. An ordinary Buy or Sell volume order at an explicit zero price
+  is rejected with `OrderValueCalculationFailed`. Drop copy alone accepts it
+  and records empty reservation and incoming legs plus a zero lock price. See
+  [Order Sizing](#order-sizing).
+- **Explicit commit / rollback** - reservations are two-phase, so a failed
   downstream submission never leaks held funds.
-- **Manager-driven balances** — seed and adjust funds through the auditable
+- **Manager-driven balances** - seed and adjust funds through the auditable
   [account-adjustment](Account-Adjustments) pipeline; the policy never invents
   funds.
-- **Venue-side shortfall modelling** — manager-set `held` adjustments may go
+- **Venue-side shortfall modelling** - manager-set `held` adjustments may go
   negative to reflect funds encumbered outside the engine.
-- **Binding parity** — identical behaviour and examples across Go, Python,
+- **Binding parity** - identical behaviour and examples across Go, Python,
   JavaScript, C++, and Rust.
 
 ## What It Controls
@@ -99,17 +105,38 @@ kill switch.
 Separately, Spot Funds maintains one **account PnL** accumulator per account.
 It aggregates the account-level contributions produced by reconciled fills and
 fees and is published without an asset. This account-wide value is the only PnL
-state evaluated by the Spot Funds kill switch.
+state evaluated by the Spot Funds kill switch. An account that has never
+recorded a realized contribution has no account-PnL state yet; opening and
+same-direction fills without a non-zero fee leave that state unset.
 
 The account currency is optional account metadata managed through
-`engine.accounts()`. Resolution cascades from the explicit account currency to
-`group_of(account)`, then to `DEFAULT_ACCOUNT_GROUP`, then to no currency.
-Setting, changing, or clearing an account currency does not validate existing
-holdings and does not recompute already stored average entry price or PnL. The
-currency is used only to calculate comparable PnL contributions; it is not a
-key for account PnL or a barrier axis. If you change that metadata after
-positions exist, you own the migration risk until a future control or recompute
-tool is available.
+`engine.accounts()`. Its effective value resolves through the explicit account
+currency, the account's current group, `DEFAULT_ACCOUNT_GROUP`, then no
+currency. Changing or clearing any level, or changing account-group membership,
+can therefore change the effective currency. The currency is calculation
+metadata, not an account-PnL key or barrier axis.
+
+**Warning:** stored realized PnL and cost basis are bare numbers whose
+denomination is implied by the effective currency at the time they were
+computed. Changing or clearing the effective currency while those values exist
+leaves them expressed in the previous currency, while the engine treats them
+according to the newly resolved currency state. The SDK writes whatever
+currency the caller requests, on any level and at any time. It does not inspect
+the chain, convert existing values, detect or report the mismatch, halt any PnL
+line, sweep holdings, or block an account because of the currency change. Every
+consequence is entirely the caller's responsibility.
+
+For an example of good practice in building a control plane on this SDK, see
+[Pit Officer](http://officer.openpit.dev/).
+
+Group membership can also replace the effective account, group, or global
+fallback PnL barrier without changing the account currency. After a successful
+`register_group` or `unregister_group`, the same call evaluates the current
+account-PnL state whenever that effective barrier changed: an unset ledger is
+implicit zero, `Halted` is a violation, and a numeric value is compared with the
+new bounds. A halt or breach latches the account block before the membership
+call returns. If the effective barrier is unchanged, the call does not recheck
+or reblock the account.
 
 Position and account PnL are independent sticky states. If a required
 contribution cannot be calculated, the affected state becomes `Halted` with an
@@ -130,21 +157,31 @@ block.
 - If no account currency resolves, the holdings mutation still applies. The
   position ledger halts with `MissingAccountCurrency` on every fill that touches
   the position, because it stores a cost basis for each of them. The account
-  line halts with the same reason only where it has a contribution to
-  denominate: a fill carrying a non-zero fee, or one that reduces, closes, or
-  reverses the position. An opening or same-direction fill with no fee or an
-  explicitly zero fee contributes and publishes a computable zero, so it
-  leaves the account PnL running.
+  line halts with the same reason where it has a contribution to denominate - a
+  fill carrying a non-zero fee, or one that reduces, closes, or reverses the
+  position. If owned-position arithmetic overflows before that classification,
+  both PnL lines halt with `ArithmeticOverflow`, not
+  `MissingAccountCurrency`. An opening or same-direction fill with no fee or an
+  explicitly zero fee does not engage the account line and leaves an unset
+  account ledger unset. Only position accounting halts on that fill, because it
+  needs the currency to store cost basis.
 - If the instrument quote equals the account currency, no FX market data is
   needed and tracking continues from the fill values directly.
-- An opening or same-direction fill with no fee or an explicitly zero fee has
-  no realized contribution, so it does not need FX. A reducing or closing fill
-  needs FX whenever its realized contribution must be converted into the
-  account currency.
+- An opening or same-direction fill with no fee or an explicitly zero fee has no
+  realized contribution, so the account ledger needs no FX and stays unset.
+  Position accounting still needs FX when the quote differs from the account
+  currency so it can write or update cost basis. Without that FX the fill
+  applies, but position PnL halts immediately with `MissingFx`. A reducing or
+  closing fill likewise needs FX whenever its realized contribution must be
+  converted into the account currency.
 - If the quote differs from the account currency, Spot Funds uses the
   market-data `mark` of `Instrument(quote, account_currency)`. If only the
-  inverse `Instrument(account_currency, quote)` is registered, it uses
-  `1 / mark`.
+  inverse `Instrument(account_currency, quote)` is registered, a non-zero mark
+  is applied as `1 / mark`. A mark of exactly zero performs an exact zero
+  conversion in either quote direction; an inverse zero is not divided or
+  reciprocated. Negative marks are valid in both directions: a direct mark is a
+  signed multiplier and a non-zero inverse mark uses its signed reciprocal.
+  This rule is the same for prices, fees, and every other P&L component.
 - Fresh and stale FX are both usable for accounting. A stale quote may surface
   as an expired-quote error that carries the stale quote, but Spot Funds still
   uses that last available quote. `MissingFx` means that no usable quote has
@@ -154,44 +191,74 @@ block.
   PnL state that needs that contribution emits `MissingFx` and halts. A halted
   account PnL blocks the account when a barrier resolves; without a barrier it
   remains a published non-blocking state.
-- Missing initial position PnL or cost basis halts the affected position. The
-  account calculation independently evaluates whether it can derive the same
-  economic contribution in account currency; it halts only when one of its own
-  required inputs is unavailable.
+- A position ledger without a cost basis halts with `MissingCostBasis` when an
+  event needs that basis. `MissingInitialPnl` is the reserved lowest-priority
+  catch-all when a required PnL contribution cannot be established and no more
+  specific missing-input reason applies. A valid unset initial position PnL does
+  not halt by itself. The account calculation independently evaluates whether it
+  can derive the same economic contribution in account currency; it halts only
+  when one of its own required inputs is unavailable.
+- When one event makes several halt reasons applicable, the published reason is
+  the most specific operator action, not the first one the evaluation hit. The
+  fixed order is `ArithmeticOverflow`, `MissingAccountCurrency`,
+  `MissingFx`, `MissingCostBasis`, `MissingInitialPnl`.
 
 Account adjustments expose two PnL paths. An account-PnL operation carries
-only a numeric PnL or a halt reason; it has no asset. Position PnL is the
-optional realized-PnL state of an asset-scoped balance operation, supplied as a
-numeric PnL or a halt reason. That balance operation can correct the position
-PnL together with its account-currency average entry price. Each supplied PnL
-state replaces only its exact state. Spot Funds does not apply FX to
-manager-supplied values.
+only a numeric PnL or a halt reason; it has no asset, and an adjustment that
+carries one is handled as that operation alone - its asset-scoped balance,
+`held`, and `incoming` fields are not applied and it publishes no per-asset
+outcome. Position PnL is the optional realized-PnL state of an asset-scoped
+balance operation, supplied as a numeric PnL or a halt reason. That balance
+operation can correct the position PnL together with its account-currency
+average entry price. Each supplied PnL state replaces only its exact state.
+Spot Funds does not apply FX to manager-supplied values. When an asset-scoped
+adjustment leaves the position flat - `available` plus `held` at zero - the
+average entry price of that slot is cleared.
 
 ## Order Sizing
 
 An order's size can be expressed two ways, and the policy reserves the correct
 funds for either:
 
-- **By quantity** (`TradeAmount::Quantity`) — a number of instrument units. This
+- **By quantity** (`TradeAmount::Quantity`) - a number of instrument units. This
   is the familiar "buy 10 AAPL" form.
-- **By volume** (`TradeAmount::Volume`) — a notional amount to spend in the
-  settlement currency, e.g. "buy 2000 USD worth of AAPL". The policy derives the
-  rest from the price.
+- **By volume** (`TradeAmount::Volume`) - a non-negative notional magnitude in
+  the settlement currency, e.g. "2000 USD worth of AAPL". It is not necessarily
+  spent: the side and price sign determine which legs are outflows or inflows,
+  and the policy derives the quantity and reservation legs from the price.
 
 How each is reserved:
 
 <!-- markdownlint-disable MD013 MD060 -->
 | Side | By quantity | By volume |
 |------|-------------|-----------|
-| **Buy** | Holds `price × quantity` of the settlement asset. | Holds the volume directly — exactly the notional you named — as settlement. |
-| **Sell** | Reserves `quantity` of the underlying asset. | Derives `quantity = volume / price`, then reserves that quantity of the underlying. |
+| **Buy** | Holds `price × quantity` of the settlement asset. | At a positive price, holds the declared volume in settlement and projects the derived underlying quantity as incoming. At a negative price, holds no settlement outflow but still projects the derived quantity as incoming. An ordinary order at an explicit zero price is rejected with `OrderValueCalculationFailed`. |
+| **Sell** | Reserves `quantity` of the underlying asset. | At a positive price, reserves the derived underlying quantity and projects `price × quantity` to settlement `incoming` - the declared volume, up to the rounding of the quantity division. At a negative price, reserves that quantity and the settlement outflow produced by the negative price. An ordinary order at an explicit zero price is rejected with `OrderValueCalculationFailed`. |
 <!-- markdownlint-enable MD013 MD060 -->
 
-Every sell — quantity or volume — requires a resolvable price. A volume sell
-derives its quantity from the order's limit price or a live quote; a quantity
-sell uses the order's limit price or a live quote for the settlement lock and
-`incoming` projection. A sell with no order price and no market-data price is
-rejected with `MarkPriceUnavailable` before any reservation is attempted.
+An ordinary volume order with an explicit price derives quantity as
+`volume / abs(price)`. A negative price therefore produces the same quantity
+magnitude as its positive counterpart, while its sign still determines which
+settlement leg is an outflow. An explicit zero price is rejected with
+`OrderValueCalculationFailed` before reservation for both Buy and Sell. Drop
+copy is the sole exception: a historical volume order carrying its own zero
+price derives `Quantity::ZERO`, records empty reservation and incoming legs,
+and records a zero lock price.
+
+A market order is different, because its price is derived from market data
+rather than supplied. When no order price is present and the policy carries a
+market-data bundle, the order is rejected before any reservation is attempted if
+that derivation cannot produce a price. `MarkPriceUnavailable` covers the
+inputs that are absent: an unregistered instrument, no usable quote at all, a
+quote that is stale, or a quote missing the field the pricing source needs.
+`OrderValueCalculationFailed` covers the inputs that are present but
+unusable: a pricing field of zero or below, and a price left at zero or below
+once slippage is applied. In [limit-only mode](#limit-only-mode-default) there
+is no bundle at all, so the same priceless order is rejected earlier with
+`UnsupportedOrderType`. Drop copy never takes this path at all: a historical
+order replayed without its own price is rejected with `MissingRequiredField`
+rather than priced from the current market - see
+[Funds Limit Mode](#funds-limit-mode).
 
 Both forms compose with limit and market orders alike, and the sign of the price
 is honoured throughout (a negative price flips which leg actually carries the
@@ -201,37 +268,45 @@ reservation).
 
 The policy moves funds between buckets across the order lifecycle:
 
-1. **Reserve** — a passing order moves the outflow amount from `available` to
+1. **Reserve** - a passing order moves the outflow amount from `available` to
    `held`, and simultaneously records the expected inflow as `incoming` on the
    acquiring leg. A buy of 10 units at a price of 200:
    - settlement (USD): `available` drops by 2000, `held` rises by 2000.
    - base (AAPL): `incoming` rises by 10.
-2. **Fill** — an execution report consumes the filled portion from `held`
+2. **Fill** - an execution report consumes the filled portion from `held`
    (outflow leg) and credits the acquired asset to `available` (inflow leg).
    Simultaneously, the acquiring leg's `incoming` is reduced by the filled
    quantity. A full fill of the example order:
    - settlement (USD): 2000 consumed from `held`; `available` credited with the
      fill proceeds (net of any price improvement).
    - base (AAPL): `available` credited with 10; `incoming` reduced by 10.
-3. **Cancel / partial** — when an order ends with an unfilled remainder, that
+3. **Cancel / partial** - when an order ends with an unfilled remainder, that
    remainder is released from `held` back to `available`, and the corresponding
-   `incoming` on the acquiring leg is released. A cancel after filling 4 of 10
-   units:
+   `incoming` on the acquiring leg is released. The release runs only on the
+   report that marks the order final and still reports a remaining quantity; an
+   intermediate partial fill reconciles only what it filled and releases
+   nothing. A cancel after filling 4 of 10 units:
    - settlement (USD): 6 × 200 = 1200 released from `held` back to `available`.
    - base (AAPL): `incoming` reduced by 6 (the unfilled remainder).
+
+Each step emits one outcome entry per asset it moved, in a fixed order: a buy
+emits settlement then underlying, a sell underlying then settlement. A leg that
+moves neither `held` nor `incoming` is a clean no-op - no holdings slot is
+created and no entry is emitted for it - so consume the entries a result
+actually carries rather than expecting one per instrument leg.
 
 Reservations are explicit: after `execute_pre_trade` accepts an order the caller
 must `commit` the reservation once the order is accepted downstream, or
 `rollback` if submission fails.
 
 > **The lock price is mandatory for reconciliation.** The fill and cancel steps
-> above do not re-price from a live quote — they reconcile against the exact
+> above do not re-price from a live quote - they reconcile against the exact
 > price the order was *reserved* at, carried in the order's
 > [pre-trade lock](Pre-Trade-Lock). You **must** read the lock off the
 > reservation, persist it, and attach it to every execution report for the
-> order until the final report. An execution report — for a **buy or a sell** —
+> order until the final report. An execution report - for a **buy or a sell** -
 > that arrives without its lock price cannot be reconciled and blocks the account
-> with `MissingRequiredField`. This also governs restart recovery — see
+> with `MissingRequiredField`. This also governs restart recovery - see
 > [Pre-Trade Lock → Surviving a Restart](Pre-Trade-Lock#surviving-a-restart).
 
 ## Seeding Balances
@@ -242,14 +317,23 @@ is treated as zero, so an unseeded account cannot buy or sell anything.
 
 Use an absolute balance adjustment to establish a starting balance and a delta
 adjustment to move it. Manager-initiated `held` adjustments are allowed to go
-negative to model a venue-side shortfall: net spendable is `available` plus
-`held`, so a `held` of -2000 against an `available` of 2000 leaves nothing
-spendable.
+negative to model a venue-side shortfall: a negative `held` is added to
+`available` to give net spendable, so a `held` of -2000 against an `available`
+of 2000 leaves nothing spendable. A positive `held` is ordinary reserved money
+and does not add to what a new order may commit.
 
-Every adjustment returns a per-asset outcome carrying both the applied `delta`
-and the resulting `absolute` value. Persisting those deltas is how an embedding
-keeps its own books in step with the engine — see
-[Balance Reconciliation](Balance-Reconciliation).
+An adjustment may carry its own `balance`, `held`, and `incoming` bounds. Each
+field is applied first and then checked against the bounds that arrived with it;
+the bounds are inclusive, so landing exactly on one is accepted, and a field
+outside them rejects the adjustment with `AccountAdjustmentBoundsExceeded`
+before any of it is kept.
+
+An asset-scoped adjustment returns a per-asset outcome carrying both the applied
+`delta` and the resulting `absolute` value for each field it set. Persisting
+those deltas is how an embedding keeps its own books in step with the engine -
+see [Balance Reconciliation](Balance-Reconciliation). An adjustment that sets
+none of `balance`, average entry price, realized PnL, `held`, or `incoming` is
+a clean no-op and returns no outcome at all.
 
 ## Limit-Only Mode (Default)
 
@@ -549,17 +633,24 @@ cushion so the held amount is conservative.
 
 The bundle has three parameters:
 
-- **global slippage** in basis points: the buffer added to the quoted price when
-  computing the worst-case commitment. 1500 bps means the policy holds 15% more
-  than the quote implies. The value must not exceed 10000 bps (100%).
+- **global slippage** in basis points: the buffer applied to the quoted price
+  when computing the worst-case commitment. It always moves against the
+  account - a buy prices at `quote × (1 + bps)`, a sell at `quote × (1 - bps)` -
+  so 1500 bps means a buy holds 15% more than the quote implies. It must not
+  exceed 10000 bps (100%); a larger one is a configuration error, at
+  construction and at runtime alike, and leaves the prior value unchanged. Note
+  that exactly 10000 bps prices every market sell at zero, which is rejected
+  with `OrderValueCalculationFailed`.
 - **pricing source**: `Mark` (default) prices from the quote's mark; `BookTop`
   prices a buy from the `ask` and a sell from the `bid`. `BookTop` does not fall
-  back to mark — a market buy with no `ask` is rejected with
+  back to mark - a market buy with no `ask` is rejected with
   `MarkPriceUnavailable`.
 - **instrument overrides**: per-instrument slippage that replaces the global for
   a specific registered instrument. An override can be further scoped to a
   specific account or [account group](Account-Groups); resolution order is
-  account - group - instrument - global.
+  account - group - instrument - global. Every override is range-checked like
+  the global value, and one that carries no slippage is ignored so the cascade
+  falls through to the next tier.
 
 A market order whose worst-case commitment exceeds `available` is rejected with
 `InsufficientFunds`, exactly like a priced order.
@@ -927,9 +1018,12 @@ shortfalls externally, or as a staged rollout before enforcement is enabled.
 
 Drop copy always uses TrackOnly for Spot Funds, regardless of the configured
 global, group, or account mode. The completed order is recorded even when it
-makes `available` negative; `InsufficientFunds` does not reject it. This does
-not authorize live repricing of a historical market order. If the order does
-not carry a usable historical price, Spot Funds returns an evaluation failure
+makes `available` negative; `InsufficientFunds` does not reject it. A halted
+account PnL does not stop it either: where a pre-trade request would be
+rejected, drop copy records the order and reports the account as blocked
+instead, so the historical event lands and the account is still flagged. This
+does not authorize live repricing of a historical market order. If the order
+does not carry its own price, Spot Funds rejects it with `MissingRequiredField`
 instead of using the current mark. Apply then compensates the collected
 mutations and returns those rejects instead of a drop-copy operation.
 
@@ -975,10 +1069,10 @@ for converting fill and fee contributions.
 A barrier sets an optional `lower bound` (a loss limit, typically negative), an
 optional `upper bound` (a profit-taking limit, typically positive), or both.
 At least one bound must be set; a barrier with neither is a configuration error.
-Bounds are exclusive: equality with a configured
+Bounds are inclusive: equality with a configured
 lower or upper bound is accepted; only values below the lower bound or above
-the upper bound breach. Barriers resolve per order through a three-tier
-cascade, most specific wins:
+the upper bound breach. Barriers resolve per order and per candidate account
+during a configuration call through a three-tier cascade, most specific wins:
 
 <!-- markdownlint-disable MD013 MD060 -->
 | Tier | Scope | Overrides |
@@ -1195,24 +1289,40 @@ let engine = builder.pre_trade(policy).build()?;
 
 ### What Is Tracked, What Is Not
 
-Spot Funds maintains its account-PnL accumulator for every account whose report
-touches a position or carries a fee, whether or not a barrier resolves. A
-resolving barrier adds only the bounds check and account-blocking behavior. With
-no resolving barrier, PnL is still accumulated and emitted, and the same account
-currency and FX inputs are required, but neither a bound breach nor a halted PnL
-state can block the account.
+Spot Funds engages the account-PnL accumulator only when a fill reduces, closes,
+or reverses a position, or when a report carries a non-zero fee. An opening or
+same-direction fill with no fee or an explicitly zero fee realizes nothing: it
+publishes no account-PnL outcome and leaves an unset account ledger unset. A
+zero-quantity fill without a non-zero fee likewise leaves the account line
+untouched. If the policy cannot classify a non-zero fill because owned-position
+arithmetic overflows, both PnL lines halt with `ArithmeticOverflow`; the account
+line is not treated as unengaged. Whether a barrier resolves does not change
+what is tracked. It adds only the bounds check and account-blocking behavior;
+without one, PnL is still accumulated and emitted, but a breach or halt does
+not block the account.
 
-Each position-touching fill is evaluated for two account-currency ledgers:
+Position accounting and account PnL have separate engagement requirements:
 
 - Position average entry price and position realized PnL belong to the
   `(account, underlying asset)` holdings slot. The same slot is used when that
-  asset is traded against multiple quote currencies.
+  asset is traded against multiple quote currencies. An opening or
+  same-direction fill needs the account currency to store a cost basis at all,
+  and uses FX to denominate it when the quote differs. It publishes no realized
+  PnL of its own and leaves a previously unset position ledger unset.
 - The account contribution is calculated independently and accumulated across
-  positions. Both calculations convert through the market-data `mark` of
-  `Instrument` (or the inverse `1 / mark`) when the quote differs from account
-  currency.
+  positions. Both calculations convert through the market-data `mark` when the
+  instrument quote differs from the account currency, under the FX rules stated
+  in [What It Controls](#what-it-controls).
 - An optional **fee** on the execution report, given as a `{amount, currency}`
-  pair. The fee has two independent effects, described next.
+  pair, engages both lines when it is non-zero, whatever the fill does to the
+  position: each line converts it independently, so a non-zero fee requires the
+  account currency and whatever FX its own currency needs. The position line
+  starts numerical tracking when its ledger is unset, including when the
+  account has never held the report's underlying asset. A position ledger that
+  is already halted remains halted and does not accept a partial numeric fee
+  contribution. An exact zero fee is a complete no-op that contributes to
+  neither line and requires nothing of either. [Fees](#fees) covers the fee's
+  second, unconditional effect on the balance.
 
 Position and account PnL are calculated independently, but an account PnL must
 not silently omit a required contribution. A missing contribution - including
@@ -1231,8 +1341,10 @@ asset.
 
 ### Fees
 
-A fee attached to an execution-report fill is a structured `{amount, currency}`
-value and acts on two ledgers at once:
+A fee on an execution report is a structured `{amount, currency}` value and acts
+on two ledgers at once. The amount is signed the way a cost is: a positive
+amount debits the balance and reduces PnL, and a negative one is a rebate that
+credits and increases them.
 
 - **Fee-asset balance debit - unconditional.** The fee amount is debited from
   the account's holdings in the fee currency, whether or not a PnL barrier
@@ -1251,67 +1363,127 @@ If the fee already uses a ledger's currency, that ledger needs no FX. The debit
 against the fee-asset balance never needs FX. A zero fee is a complete PnL
 no-op and cannot halt either ledger.
 
+The fee belongs to the report, not to its fill. A report that carries a fee and
+no fill - a commission correction booked on its own - goes through the same
+balance debit and the same two PnL conversions, and can halt or block on the
+same inputs. It moves no position and needs no lock price.
+
 ### Runtime Reconfiguration
 
 Barriers are runtime-tunable through the [Configurator](Dynamic-Policy-Reconfiguration).
 An omitted axis is unchanged. The singular global PATCH value uses each
 binding's native tri-state `Unchanged | Clear | Set(barrier)`; account-group and
 account iterables replace their axes wholesale, and an engaged empty iterable
-clears its axis. Clearing every axis disables PnL bound checks and their account
-blocks, but does not stop accumulation. Supplying a barrier to an ordinary Spot
-Funds policy enables bound checks against its live accumulator. Replacing
+clears its axis. Clearing every axis disables PnL bound checks and prevents new
+PnL-triggered blocks, but does not stop accumulation or release existing engine
+blocks. Supplying a barrier to an ordinary Spot Funds policy enables bound
+checks against its live accumulator. Replacing
 barriers retunes bounds only - it **never resets the accumulator**.
-The live accumulated PnL is checked as a level condition. Tightening a bound
-does not reset the accumulator; the next pre-trade check rejects an already
-out-of-bounds account even before another fill arrives.
+The same configurator call evaluates candidates bounded by the barrier axes
+that changed. A global change sweeps accounts visible in the account-PnL ledger
+or holdings, explicit account-barrier targets, registered account-group
+membership, and accounts with an explicit account currency. An
+active in-flight holdings mutation also keeps its account in the holdings
+candidate set after the provisional row is physically pruned while rollback
+can still restore it. Finalized pruned history is excluded; this is not a
+historical seen registry. An account/group-only change sweeps changed account
+targets and members of changed groups. An unset ledger is evaluated as implicit
+zero without storing or publishing a PnL outcome. An entirely unseen future
+account is checked against
+the published barrier on its first policy access. If a candidate's state is
+halted or beyond its new barrier, the Engine records an individual account
+block before returning. The retune result contains per-account outcomes - an
+account plus its block - only for blocks newly recorded by that call. It is not
+the current set of blocked accounts: an account already blocked for an earlier
+cause is absent because the Engine preserves its first cause.
+Removing the last effective barrier reports no block and does not release an
+existing one. Clearing an override can expose a fallback barrier; that
+effective-barrier change is evaluated normally and can record a block.
+Successful account-group registration and removal follow the same immediate
+rule when they change the account's effective barrier, even when its currency
+does not change. The membership call evaluates the current state, including
+implicit zero and `Halted`, and records a block before returning. An unchanged
+effective barrier does not cause another evaluation or block attempt.
 
 To move the accumulator itself - for example to reconcile against an external
 ledger after a restart - use the dedicated force-set call, which replaces the
 live state for one account with either a numeric PnL or an explicit halt reason.
 It has no asset argument. An accepted force-set call returns a configuration
-result whose `account_blocks` list contains every block caused by the
-correction. A numeric assignment beyond an effective bound is applied first,
-returns a `PnlKillSwitchTriggered` account block, and latches that block before
-the call returns. A `Halted` assignment under an effective barrier likewise
-returns a `PnlKillSwitchTriggered` account block.
-The Engine records that block before the successful correction call returns, so
-the next pre-trade check sees the engine-level account block. Without an
-effective barrier, the halt remains stored and the list is empty. Either path
-can move the account into a blocked state but never out of one; only an explicit
-[admin unblock](Account-Blocking) clears a latched block.
+result whose `account_blocks` list contains the block reported by the policy
+whenever the assigned state violates an effective barrier. Those entries are
+bare blocks rather than the per-account outcomes a retune returns: the call
+already names its account, so the entries do not repeat it. A numeric
+assignment beyond an effective bound is applied first and reports
+`PnlKillSwitchTriggered`; a `Halted` assignment under an effective barrier
+reports the same block. The Engine attempts to latch that block before the call
+returns. If the account already had an individual block, its first stored cause
+remains unchanged, but the result still contains the policy-reported block.
+The Engine processes that block request before the successful correction call
+returns, so the next pre-trade check sees the newly latched or pre-existing
+engine-level account block. Without an effective barrier, the halt remains
+stored and the list is empty. A force-set can move the account into a blocked
+state but never out of one; only an explicit [admin unblock](Account-Blocking)
+clears a latched block.
+
+The examples below start with a global lower bound of `-1000`. They first store
+`-600` for one account, which is inside that bound. Tightening the bound to
+`-500` immediately returns one outcome naming that stored account and carrying
+its block. Force-setting a second account to `-600` then returns a bare block
+under the current bound.
 
 <details><summary>Go</summary>
 
 <!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
-account := param.NewAccountIDFromUint64(99224416)
+retunedAccount := param.NewAccountIDFromUint64(99224416)
+forcedAccount := param.NewAccountIDFromUint64(99224417)
 newLower, _ := param.NewPnlFromString("-500")
-forced, _ := param.NewPnlFromString("-600")
+outside, _ := param.NewPnlFromString("-600")
 globalBarrier := policies.SpotFundsPnlBoundsBarrier{
     LowerBound: optional.Some(newLower),
 }
 
-// Retune the account PnL barrier; live accumulated PnL is untouched.
-if err := engine.Configure().SpotFundsPnlBoundsKillSwitch(
+// Seed live PnL inside the current -1000 barrier.
+seed, err := engine.Configure().SetSpotFundsAccountPnl(
     policies.SpotFundsPolicyName,
-    optional.Some(&globalBarrier),
-    nil,
-    nil,
-); err != nil {
-    panic(err)
-}
-
-// Force-set the live accumulated PnL for one account.
-result, err := engine.Configure().SetSpotFundsAccountPnl(
-    policies.SpotFundsPolicyName,
-    account,
-    model.NewPnlState(forced),
+    retunedAccount,
+    model.NewPnlState(outside),
 )
 if err != nil {
     panic(err)
 }
-if len(result.AccountBlocks) != 1 {
+if len(seed.AccountBlocks) != 0 {
+    panic("expected the initial force-set to stay within the old barrier")
+}
+
+// Tightening the barrier checks the known account and records the block now.
+retune, err := engine.Configure().SpotFundsPnlBoundsKillSwitch(
+    policies.SpotFundsPolicyName,
+    optional.Some(&globalBarrier),
+    nil,
+    nil,
+)
+if err != nil {
+    panic(err)
+}
+if len(retune.AccountBlocks) != 1 {
+    panic("expected the tightened barrier to block the stored account PnL")
+}
+if retune.AccountBlocks[0].AccountID != retunedAccount {
+    panic("expected the retune outcome to identify the stored account")
+}
+
+// A force-set beyond the current barrier also returns its recorded block.
+forced, err := engine.Configure().SetSpotFundsAccountPnl(
+    policies.SpotFundsPolicyName,
+    forcedAccount,
+    model.NewPnlState(outside),
+)
+if err != nil {
+    panic(err)
+}
+if len(forced.AccountBlocks) != 1 {
     panic("expected the force-set to trip the PnL barrier")
 }
 ```
@@ -1326,23 +1498,34 @@ if len(result.AccountBlocks) != 1 {
 import openpit
 import openpit.pretrade.policies
 
-account_id = openpit.param.AccountId.from_int(99224416)
+retuned_account = openpit.param.AccountId.from_int(99224416)
+forced_account = openpit.param.AccountId.from_int(99224417)
 
-# Retune the account PnL barrier; live accumulated PnL is untouched.
-engine.configure().spot_funds_pnl_bounds_killswitch(
+# Seed live PnL inside the current -1000 barrier.
+seed = engine.configure().set_spot_funds_account_pnl(
+    openpit.pretrade.policies.SpotFundsPnlBoundsKillswitchBuilder.NAME,
+    account=retuned_account,
+    state=openpit.param.Pnl(-600),
+)
+assert not seed.account_blocks
+
+# Tightening the barrier checks the known account and records the block now.
+retune = engine.configure().spot_funds_pnl_bounds_killswitch(
     openpit.pretrade.policies.SpotFundsPnlBoundsKillswitchBuilder.NAME,
     global_barrier=openpit.pretrade.policies.SpotFundsPnlBoundsBarrier(
         lower_bound=openpit.param.Pnl(-500),
     ),
 )
+assert len(retune.account_blocks) == 1
+assert retune.account_blocks[0].account_id == retuned_account
 
-# Force-set the live accumulated PnL for one account.
-result = engine.configure().set_spot_funds_account_pnl(
+# A force-set beyond the current barrier also returns its recorded block.
+forced = engine.configure().set_spot_funds_account_pnl(
     openpit.pretrade.policies.SpotFundsPnlBoundsKillswitchBuilder.NAME,
-    account=account_id,
+    account=forced_account,
     state=openpit.param.Pnl(-600),
 )
-assert len(result.account_blocks) == 1
+assert len(forced.account_blocks) == 1
 ```
 
 </details>
@@ -1355,12 +1538,12 @@ assert len(result.account_blocks) == 1
 import { Engine } from "@openpit/engine";
 import {
   buildSpotFundsPnlBoundsKillswitch,
-  SpotFundsPnlBoundsAccountBarrier,
   SpotFundsPnlBoundsBarrier,
   SpotFundsPnlBoundsKillswitchBuilder,
 } from "@openpit/engine/pretrade/policies";
 
-const accountId = 99_224_416n;
+const retunedAccount = 99_224_416n;
+const forcedAccount = 99_224_417n;
 const engine = Engine.builder()
   .builtin(
     buildSpotFundsPnlBoundsKillswitch().globalBarrier(
@@ -1369,29 +1552,45 @@ const engine = Engine.builder()
   )
   .build();
 
-// Retune the account PnL barriers; live accumulated PnL is untouched.
-engine.configure().spotFundsPnlBoundsKillswitch(
+// Seed live PnL inside the current -1000 barrier.
+const seed = engine.configure().setSpotFundsAccountPnl(
   SpotFundsPnlBoundsKillswitchBuilder.NAME,
   {
-    globalBarrier: new SpotFundsPnlBoundsBarrier("-500", undefined),
-    accountBarriers: [
-      new SpotFundsPnlBoundsAccountBarrier(
-        accountId,
-        new SpotFundsPnlBoundsBarrier("-250", "250"),
-      ),
-    ],
-  },
-);
-
-// Force-set the live accumulated PnL for one account.
-const result = engine.configure().setSpotFundsAccountPnl(
-  SpotFundsPnlBoundsKillswitchBuilder.NAME,
-  {
-    account: accountId,
+    account: retunedAccount,
     state: "-600",
   },
 );
-if (result.accountBlocks.length !== 1) {
+if (seed.accountBlocks.length !== 0) {
+  throw new Error(
+    "expected the initial force-set to stay within the old barrier",
+  );
+}
+
+// Tightening the barrier checks the known account and records the block now.
+const retune = engine.configure().spotFundsPnlBoundsKillswitch(
+  SpotFundsPnlBoundsKillswitchBuilder.NAME,
+  {
+    globalBarrier: new SpotFundsPnlBoundsBarrier("-500", undefined),
+  },
+);
+if (retune.accountBlocks.length !== 1) {
+  throw new Error(
+    "expected the tightened barrier to block stored account PnL",
+  );
+}
+if (retune.accountBlocks[0]!.accountId.value !== retunedAccount) {
+  throw new Error("expected the retune outcome to identify the stored account");
+}
+
+// A force-set beyond the current barrier also returns its recorded block.
+const forced = engine.configure().setSpotFundsAccountPnl(
+  SpotFundsPnlBoundsKillswitchBuilder.NAME,
+  {
+    account: forcedAccount,
+    state: "-600",
+  },
+);
+if (forced.accountBlocks.length !== 1) {
   throw new Error("expected the force-set to trip the PnL barrier");
 }
 ```
@@ -1407,19 +1606,27 @@ namespace policies = openpit::pretrade::policies;
 using openpit::param::AccountId;
 using openpit::param::Pnl;
 
-const AccountId accountId = AccountId::FromUint64(99224416);
+const AccountId retunedAccount = AccountId::FromUint64(99224416);
+const AccountId forcedAccount = AccountId::FromUint64(99224417);
 
-// Retune the account PnL barrier; live accumulated PnL is untouched.
+// Seed live PnL inside the current -1000 barrier.
+const auto seed = engine.Configure().SetSpotFundsAccountPnl(
+    policies::SpotFundsPolicyName, retunedAccount, Pnl::FromString("-600"));
+assert(seed.accountBlocks.empty());
+
+// Tightening the barrier checks the known account and records the block now.
 policies::SpotFundsPnlBoundsBarrier global;
 global.lowerBound = Pnl::FromString("-500");
-engine.Configure().SpotFundsPnlBoundsKillSwitch(
+const auto retune = engine.Configure().SpotFundsPnlBoundsKillSwitch(
     policies::SpotFundsPolicyName,
     policies::SpotFundsPnlBoundsGlobalBarrierUpdate::Set(std::move(global)));
+assert(retune.accountBlocks.size() == 1);
+assert(retune.accountBlocks[0].accountId == retunedAccount);
 
-// Force-set the live accumulated PnL for one account.
-const auto result = engine.Configure().SetSpotFundsAccountPnl(
-    policies::SpotFundsPolicyName, accountId, Pnl::FromString("-600"));
-assert(result.accountBlocks.size() == 1);
+// A force-set beyond the current barrier also returns its recorded block.
+const auto forced = engine.Configure().SetSpotFundsAccountPnl(
+    policies::SpotFundsPolicyName, forcedAccount, Pnl::FromString("-600"));
+assert(forced.accountBlocks.size() == 1);
 ```
 
 </details>
@@ -1429,17 +1636,28 @@ assert(result.accountBlocks.size() == 1);
 <!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
-use openpit::param::Pnl;
+use openpit::param::{AccountId, Pnl};
 use openpit::pretrade::policies::{
     SpotFundsConfigError, SpotFundsPnlBoundsBarrier, SpotFundsPolicy,
 };
 use openpit::FullSync;
 
+let retuned_account = AccountId::from_u64(99224416);
+let forced_account = AccountId::from_u64(99224417);
 let name = SpotFundsPolicy::<FullSync, FullSync>::NAME;
 let new_lower = Pnl::from_str("-500")?;
+let outside = Pnl::from_str("-600")?;
 
-// Retune the account PnL barrier; live accumulated PnL is untouched.
-engine
+// Seed live PnL inside the current -1000 barrier.
+let seed = engine.configure().set_spot_funds_account_pnl(
+    name,
+    retuned_account,
+    openpit::PnlState::Value(outside),
+)?;
+assert!(seed.account_blocks.is_empty());
+
+// Tightening the barrier checks the known account and records the block now.
+let retune = engine
     .configure()
     .spot_funds::<SpotFundsConfigError>(name, |settings| {
         settings.set_pnl_global_barrier(Some(SpotFundsPnlBoundsBarrier {
@@ -1447,16 +1665,18 @@ engine
             upper_bound: None,
         }))
     })?;
+assert_eq!(retune.account_blocks.len(), 1);
+assert_eq!(retune.account_blocks[0].account_id, retuned_account);
 
-// Force-set the live accumulated PnL for one account.
-let result = engine
+// A force-set beyond the current barrier also returns its recorded block.
+let forced = engine
     .configure()
     .set_spot_funds_account_pnl(
         name,
-        account,
-        openpit::PnlState::Value(Pnl::from_str("-600")?),
+        forced_account,
+        openpit::PnlState::Value(outside),
     )?;
-assert_eq!(result.account_blocks.len(), 1);
+assert_eq!(forced.account_blocks.len(), 1);
 ```
 
 </details>
@@ -1476,6 +1696,7 @@ requests are rejected by that latched engine block, exactly as described in
 | Trigger | Behavior |
 |---------|----------|
 | Numeric account PnL is below the lower bound or above the upper bound after a post-trade contribution. | Publish the outcome, then block the account with `PnlKillSwitchTriggered`; the engine block rejects subsequent pre-trade requests. |
+| A runtime barrier update selects an account from the changed axes, changes its effective barrier, and finds its current state - including implicit zero for an unset ledger - outside the new bounds or `Halted`. | Record and return `PnlKillSwitchTriggered` in the same configurator call; accounts not yet visible to the policy are checked on their next policy access. |
 | An administrative account-PnL force-set writes a value outside the effective bounds. | Apply the correction, return and latch `PnlKillSwitchTriggered` before the call returns. |
 | Account PnL is `Halted`, including `MissingFx`, while an effective account-PnL barrier resolves. | Reject directly on pre-trade with `PnlKillSwitchTriggered`; on post-trade, apply the report and publish any outcomes it produces before blocking with the same code. Without a barrier, retain and publish the halt without rejecting or blocking. |
 <!-- markdownlint-enable MD013 MD060 -->
@@ -1510,15 +1731,21 @@ watch.
 
 ## Rejects
 
+Scope tells you where the code lands, not only what it names. An `order`-scoped
+code refuses one pre-trade request and changes nothing. An `account`-scoped one
+raised while reconciling an execution report arrives as an account block rather
+than a reject, because the venue's report is already fact: the policy applies
+what it can, publishes the outcomes, and blocks the account.
+
 <!-- markdownlint-disable MD013 MD060 -->
 | Code | Scope | When |
 |------|-------|------|
 | `InsufficientFunds` | `order` | The reservation exceeds spendable funds for the asset. Emitted only under [Enforce](#funds-limit-mode); TrackOnly never emits it. |
 | `UnsupportedOrderType` | `order` | Market order received while in limit-only mode. |
-| `MarkPriceUnavailable` | `order` | Market order priced from a quote field that is missing or stale; or a sell order that has no order price and no market-data price to resolve. |
-| `OrderValueCalculationFailed` | `order` | The order value could not be produced: the slippage and pricing cascade failed to derive an effective price, or the notional or derived quantity could not be computed from the resolved price and the trade amount. |
-| `MissingRequiredField` | `order`, `account` | `order`: a required order field is absent. `account`: a required account-adjustment field is absent, or an execution report (fill or cancel) is missing a required field or the [pre-trade lock](Pre-Trade-Lock) price needed to reconcile its settlement legs. The lock price applies to both buys and sells. |
-| `InvalidFieldFormat` | `account` | An account-adjustment field is present but cannot be read as the type the policy requires. |
+| `MarkPriceUnavailable` | `order` | An order - buy or sell - carries no price and no usable market-data price resolves for it: the instrument is not registered, no quote is available, the quote is stale, or the field the pricing source requires (`mark`, or `ask` / `bid` under `BookTop`) is absent from the quote. |
+| `OrderValueCalculationFailed` | `order` | The order value could not be produced: the slippage and pricing cascade failed to derive an effective price, the notional or derived quantity overflowed for the price and trade amount, or an ordinary Buy or Sell [volume order](#order-sizing) carried an explicit zero price. Drop copy is the sole zero-price exception and records zero-sized legs instead of rejecting. |
+| `MissingRequiredField` | `order`, `account` | `order`: a required order field - instrument, account ID, side, trade amount, or price - is absent, or a [drop-copy](#funds-limit-mode) order carries no price of its own. `account`: the account-adjustment balance asset is absent, or an execution report (fill or cancel) is missing a required field or the [pre-trade lock](Pre-Trade-Lock) price needed to reconcile its settlement legs. The lock price applies to both buys and sells. |
+| `InvalidFieldFormat` | `account` | Any account-adjustment field other than the balance asset could not be read as the type the policy requires. |
 | `AccountAdjustmentBoundsExceeded` | `account` | An account adjustment would move `balance`, `held`, or `incoming` outside the bounds carried by the same request. |
 | `ArithmeticOverflow` | `order`, `account` | Decimal arithmetic left the representable range. `order`: while holding or projecting a reservation leg. `account`: while applying an account adjustment, reconciling an execution report, or rolling a reservation back. No funds limit mode suppresses it. |
 | `PnlKillSwitchTriggered` | `account` | An effective barrier resolves for the account and its [PnL](#self-computed-pnl-kill-switch) is outside a configured bound, or its PnL state is halted. |
@@ -1536,15 +1763,15 @@ with bundled [scenario tables](https://github.com/openpitkit/pit/tree/main/examp
 
 ## Related Pages
 
-- [Pre-Trade Lock](Pre-Trade-Lock) — persist and replay the lock price that
+- [Pre-Trade Lock](Pre-Trade-Lock) - persist and replay the lock price that
   reconciles every fill and cancel; required reading for restart recovery.
-- [Account Adjustments](Account-Adjustments) — how to seed and adjust balances.
-- [Balance Reconciliation](Balance-Reconciliation) — keep your own books in step
+- [Account Adjustments](Account-Adjustments) - how to seed and adjust balances.
+- [Balance Reconciliation](Balance-Reconciliation) - keep your own books in step
   with engine outcomes.
-- [Market Data Pricing](Market-Data-Pricing) — feed live quotes for market-order
+- [Market Data Pricing](Market-Data-Pricing) - feed live quotes for market-order
   pricing.
-- [Dynamic Policy Reconfiguration](Dynamic-Policy-Reconfiguration) — retune
+- [Dynamic Policy Reconfiguration](Dynamic-Policy-Reconfiguration) - retune
   barriers and force-set accumulated PnL at runtime.
-- [Account Blocking](Account-Blocking) — lift a latched kill-switch block.
-- [Policies](Policies) — the full built-in policy catalog, including the
+- [Account Blocking](Account-Blocking) - lift a latched kill-switch block.
+- [Policies](Policies) - the full built-in policy catalog, including the
   standalone [PnlBoundsKillSwitchPolicy](Policies#pnlboundskillswitchpolicy).
