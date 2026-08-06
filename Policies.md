@@ -278,11 +278,15 @@ page. To keep your own ledger aligned with the funds the policy moves, see
 - Rejects orders whose cost exceeds `available` plus `held` funds
 - Prices market orders from a [market data](Market-Data) bundle when configured
 - Optionally blocks an account when its single engine-computed account PnL
-  moves outside a configured bound or becomes halted. Account currency is used
-  to calculate contributions, not as a barrier axis. When missing FX halts the
-  account PnL while this kill switch is configured, the post-trade report is
-  processed and the account is then blocked; subsequent pre-trade requests are
-  rejected - see
+  moves outside a configured bound or becomes halted. The barrier axis stays the
+  account, but every barrier carries a currency. For an account with a known
+  effective currency, a level with another currency is skipped and the account
+  -> group -> global cascade continues; if no level matches, the account has no
+  control at all. Without an effective currency, no level is filtered by
+  currency and the first in-scope barrier is effective. Bounds are never
+  FX-converted. When missing FX halts the account PnL while an effective barrier
+  applies, the post-trade report is processed and the account is then blocked;
+  subsequent pre-trade requests are rejected - see
   [Spot Funds - Self-Computed PnL Kill Switch](Spot-Funds#self-computed-pnl-kill-switch)
 
 Required fields to populate:

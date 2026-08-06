@@ -73,8 +73,14 @@ re-seeds state. The replacement is applied to the current live accumulator on
 the next policy check; if tightened bounds are already breached, subsequent
 orders fail.
 
-Spot Funds follows a different runtime contract. Its barriers contain bounds
-only and never seed account state. The same configuration call bounds its
+Spot Funds follows a different runtime contract. Its barriers carry a mandatory
+currency and at least one bound, and never seed account state. For an account
+with a known effective currency, a mismatching level is skipped and the account
+-> group -> global cascade continues; if no level matches, the account has no
+control at all. Without an effective currency, no level is filtered by currency
+and the first in-scope barrier is effective. Bounds are plain
+numbers in the barrier's own currency and are never FX-converted. The same
+configuration call bounds its
 candidate sweep by the barrier axes that changed. A global change sweeps
 accounts known through the Spot Funds P&L ledger, holdings, explicit account
 barriers, registered account-group membership, or explicit account currency.
@@ -83,7 +89,14 @@ candidate set after the provisional row is physically pruned while rollback
 can still restore it. Finalized pruned history is excluded; this is not a
 historical seen registry.
 An account/group-only change sweeps the changed account targets and members of
-the changed groups. An unset ledger is evaluated as implicit zero without
+the changed groups. Every candidate is then resolved through the cascade with
+its own effective currency. A retune that changes only a barrier's currency is
+an ordinary effective-barrier change: accounts with a known currency that the
+new value matches are evaluated, and known-currency accounts it no longer
+matches lose their control without being unblocked. Accounts without an
+effective currency still select the first in-scope barrier and are evaluated
+when that barrier changes. An unset ledger is
+evaluated as implicit zero without
 storing or publishing an outcome. An entirely unseen future account is checked
 on its first policy access. An already halted or out-of-bounds candidate gets
 an individual block before the call returns. The retune result contains
@@ -101,21 +114,22 @@ account-state writes pause for every account, not only the changed accounts.
 The coordinator yields briefly and then waits in short sleeps; this global
 pause is the intentional coordination cost of making the transition atomic.
 
-**Warning:** account currency has a separate, deliberately unchecked SDK
-contract. Its effective value resolves through the explicit account currency,
-the account's group, then `DEFAULT_ACCOUNT_GROUP`, and then no currency at all
-when none of those levels has one. Stored realized PnL and cost basis are bare
-numbers whose denomination is implied by the effective currency at the time
-they were computed. Changing or clearing an effective currency while those
-values exist leaves them expressed in the previous currency, while the engine
-treats them according to the newly resolved currency state. The SDK writes
-whatever currency the caller requests, on any level and at any time. It does
-not inspect the chain, convert existing values, detect or report the mismatch,
-halt any PnL line, sweep holdings, or block an account because of the currency
-change. Every consequence is entirely the caller's responsibility.
+**Warning:** direct currency writes on an account or account group are
+unchecked and re-evaluate nothing. Stored PnL and cost basis accumulated under
+a different effective currency lose their meaning; the SDK guarantees nothing
+about them and does not convert, detect, or report the change. Barrier
+selection itself stays deterministic: the cascade is re-resolved with the new
+effective currency on the next policy access, and an existing block is neither
+released nor re-recorded. Account-group membership changes remain the
+exception: they
+re-evaluate the effective barrier, resolving the effective currency on each side
+of the transition.
 
 Spot Funds P&L bounds are optional. A plain Spot Funds policy starts with no
 barriers and can receive its first barrier through the runtime configurator.
+Every barrier carries a currency, so a policy can also hold barriers that no
+current account matches; those are configuration without control until an
+account resolves to that currency.
 The global PATCH value uses each binding's existing tri-state container with
 cardinality at most one; account-group and account axes use iterables. An
 omitted axis is unchanged, a supplied value replaces the axis wholesale, and an

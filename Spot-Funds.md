@@ -51,11 +51,14 @@ building.
 - **Average entry price and position PnL** - tracked independently for each
   `(account, asset)` holdings slot and published with that asset.
 - **Account PnL** - one engine-computed accumulator per account, published
-  without an asset dimension. Account currency is calculation metadata, not
-  part of the accumulator's identity.
+  without an asset dimension. Account currency denominates that accumulator but
+  is not part of its identity.
 - **Self-computed PnL kill switch** - optionally block an account when its
   account-wide PnL breaches a configured bound or the account PnL becomes
-  halted. See [Self-Computed PnL Kill Switch](#self-computed-pnl-kill-switch).
+  halted. Every barrier carries a currency. For accounts with a known effective
+  currency, only an exact match applies; without one, the first in-scope
+  barrier in the account -> group -> global cascade applies. See
+  [Self-Computed PnL Kill Switch](#self-computed-pnl-kill-switch).
 - **Negative and zero explicit prices** - negative prices are handled,
   including the rare cases where a sell *reserves* settlement instead of
   acquiring it. An ordinary Buy or Sell volume order at an explicit zero price
@@ -112,31 +115,34 @@ same-direction fills without a non-zero fee leave that state unset.
 The account currency is optional account metadata managed through
 `engine.accounts()`. Its effective value resolves through the explicit account
 currency, the account's current group, `DEFAULT_ACCOUNT_GROUP`, then no
-currency. Changing or clearing any level, or changing account-group membership,
-can therefore change the effective currency. The currency is calculation
-metadata, not an account-PnL key or barrier axis.
+currency. The currency denominates every calculation and configures the PnL
+barrier filter - see [Configuring Barriers](#configuring-barriers). It is not an
+account-PnL key: the account keeps exactly one accumulator whatever its
+currency is.
 
-**Warning:** stored realized PnL and cost basis are bare numbers whose
-denomination is implied by the effective currency at the time they were
-computed. Changing or clearing the effective currency while those values exist
-leaves them expressed in the previous currency, while the engine treats them
-according to the newly resolved currency state. The SDK writes whatever
-currency the caller requests, on any level and at any time. It does not inspect
-the chain, convert existing values, detect or report the mismatch, halt any PnL
-line, sweep holdings, or block an account because of the currency change. Every
-consequence is entirely the caller's responsibility.
+**Warning:** direct currency writes on an account or account group are
+unchecked and re-evaluate nothing. Stored PnL and cost basis accumulated under
+a different effective currency lose their meaning; the SDK guarantees nothing
+about them and does not convert, detect, or report the change. Barrier
+selection itself stays deterministic: the cascade is re-resolved with the new
+effective currency on the next policy access, and an existing block is neither
+released nor re-recorded.
 
 For an example of good practice in building a control plane on this SDK, see
 [Pit Officer](http://officer.openpit.dev/).
 
-Group membership can also replace the effective account, group, or global
-fallback PnL barrier without changing the account currency. After a successful
-`register_group` or `unregister_group`, the same call evaluates the current
-account-PnL state whenever that effective barrier changed: an unset ledger is
-implicit zero, `Halted` is a violation, and a numeric value is compared with the
-new bounds. A halt or breach latches the account block before the membership
-call returns. If the effective barrier is unchanged, the call does not recheck
-or reblock the account.
+Group membership can replace the effective account, group, or global fallback
+PnL barrier, with or without a currency change. It can also move the effective
+currency itself, when the old and the new group carry different ones. After a
+successful `register_group` or `unregister_group`, the same call resolves the
+effective currency on each side of the transition, compares the barriers those
+two currencies select, and evaluates the current account-PnL state whenever
+that effective barrier changed: an unset ledger is implicit zero, `Halted` is a
+violation, and a numeric value is compared with the new bounds. A halt or
+breach latches the account block before the membership call returns. If the
+effective barrier is unchanged, the call does not recheck or reblock the
+account. Setting or clearing a currency directly, on the account or on a group,
+never triggers this re-check - see the warning above.
 
 Position and account PnL are independent sticky states. If a required
 contribution cannot be calculated, the affected state becomes `Halted` with an
@@ -1059,15 +1065,17 @@ the standalone
 funds ledger, FX handling, and fee accounting that Spot Funds already owns. See
 [Two Ways to Watch PnL](#two-ways-to-watch-pnl) for how the two controls differ.
 
-The barrier axis is the **account**. There is no currency, position, asset, or
-settlement dimension: each account has exactly one PnL state, and the effective
-barrier watches only that state. Account currency remains calculation metadata
-for converting fill and fee contributions.
+The barrier axis is the **account**: each account has exactly one PnL state, and
+the effective barrier watches only that state. There is no position, asset, or
+settlement dimension. A barrier does carry a **currency**, but that currency is
+not a second axis - it decides whether the barrier applies to the account at
+all, not what the barrier watches.
 
 ### Configuring Barriers
 
-A barrier sets an optional `lower bound` (a loss limit, typically negative), an
-optional `upper bound` (a profit-taking limit, typically positive), or both.
+A barrier carries a mandatory `currency` and sets an optional `lower bound` (a
+loss limit, typically negative), an optional `upper bound` (a profit-taking
+limit, typically positive), or both.
 At least one bound must be set; a barrier with neither is a configuration error.
 Bounds are inclusive: equality with a configured
 lower or upper bound is accepted; only values below the lower bound or above
@@ -1082,16 +1090,41 @@ during a configuration call through a three-tier cascade, most specific wins:
 | Account | The specific account | Global and group |
 <!-- markdownlint-enable MD013 MD060 -->
 
+When an account has a known [effective currency](#what-it-controls), that
+currency filters the cascade. A level whose barrier carries a different
+currency is **skipped**, and the cascade continues to the next one: an account
+barrier in EUR does not shadow a global barrier in USD for a USD account - the
+global one becomes effective. If no level carries the account's currency, no
+barrier is effective, so the account has no PnL control at all: bounds are not
+evaluated, and neither a breach nor a halt blocks it. Its PnL is still
+accumulated and published.
+
+When an account has **no** effective currency, there is nothing to compare
+against, so no level is skipped: the first barrier reached by the account ->
+group -> global cascade is effective. The existing missing-currency behaviour
+is unchanged - the PnL line halts with `MissingAccountCurrency` where it owes a
+denominated value, and that halt blocks the account.
+
+Bounds are plain numbers in the barrier's own currency and are **never
+converted**. For an account with a known effective currency, the accumulator
+and the selected barrier have the same denomination. Without an effective
+currency, a stored numeric accumulator is compared as written, while an
+operation that owes a denominated value halts the PnL line. A missing FX quote
+can halt the accumulator, but it can never move a bound.
+
 P&L control is optional: an ordinary Spot Funds policy starts with no barriers,
 so it continues calculating and publishing PnL without evaluating bounds or
 blocking on a halt. The dedicated P&L builder requires at least one barrier at
 construction. A registered ordinary `SpotFundsPolicy` can instead receive its
-first barrier at runtime. Barriers contain bounds only; account PnL is seeded or
+first barrier at runtime. Barriers contain configuration only - a mandatory
+currency and at least one lower or upper bound. Account PnL is seeded or
 corrected through the separate account-PnL operation.
 
-The example below registers Spot Funds with a global loss barrier of -1000 and
-a tighter per-account barrier. Enabling the PnL kill switch is a distinct
-builder entry point that produces the same `SpotFundsPolicy` (registered under
+The example below registers Spot Funds with a global loss barrier of -1000 USD
+and a tighter per-account barrier, also in USD. For accounts with a known
+effective currency, both control only USD accounts. Enabling the PnL kill
+switch is a distinct builder entry point that produces the same
+`SpotFundsPolicy` (registered under
 the same name), so barriers and the funds ledger live in one policy.
 
 That entry point is a **preset**, not a bare constructor. Besides the barriers
@@ -1109,6 +1142,7 @@ its settings the barriers instead - at construction or at runtime.
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 account := param.NewAccountIDFromUint64(99224416)
+currency, _ := param.NewAsset("USD")
 lower, _ := param.NewPnlFromString("-1000")
 accountLower, _ := param.NewPnlFromString("-250")
 
@@ -1119,11 +1153,13 @@ engine, err := openpit.NewEngineBuilder().
     Builtin(
         policies.BuildSpotFundsPnlBoundsKillSwitch().
             GlobalBarrier(policies.SpotFundsPnlBoundsBarrier{
+                Currency:   currency,
                 LowerBound: optional.Some(lower),
             }).
             AccountBarriers(policies.SpotFundsPnlBoundsAccountBarrier{
                 AccountID: account,
                 Barrier: policies.SpotFundsPnlBoundsBarrier{
+                    Currency:   currency,
                     LowerBound: optional.Some(accountLower),
                 },
             }),
@@ -1156,6 +1192,7 @@ engine = (
         openpit.pretrade.policies.build_spot_funds_pnl_bounds_killswitch()
         .global_barrier(
             openpit.pretrade.policies.SpotFundsPnlBoundsBarrier(
+                currency=openpit.param.Asset("USD"),
                 lower_bound=openpit.param.Pnl(-1000),
             ),
         )
@@ -1163,6 +1200,7 @@ engine = (
             openpit.pretrade.policies.SpotFundsPnlBoundsAccountBarrier(
                 account_id=account_id,
                 barrier=openpit.pretrade.policies.SpotFundsPnlBoundsBarrier(
+                    currency=openpit.param.Asset("USD"),
                     lower_bound=openpit.param.Pnl(-250),
                 ),
             ),
@@ -1193,11 +1231,11 @@ const accountId = 99_224_416n;
 const engine = Engine.builder()
   .builtin(
     buildSpotFundsPnlBoundsKillswitch()
-      .globalBarrier(new SpotFundsPnlBoundsBarrier("-1000", undefined))
+      .globalBarrier(new SpotFundsPnlBoundsBarrier("USD", "-1000", undefined))
       .accountBarriers([
         new SpotFundsPnlBoundsAccountBarrier(
           accountId,
-          new SpotFundsPnlBoundsBarrier("-250", undefined),
+          new SpotFundsPnlBoundsBarrier("USD", "-250", undefined),
         ),
       ]),
   )
@@ -1219,10 +1257,11 @@ const AccountId accountId = AccountId::FromUint64(99224416);
 
 // The PnL kill switch is a distinct spot-funds builder entry point; it
 // produces the same SpotFundsPolicy, registered under the same name.
-policies::SpotFundsPnlBoundsBarrier global;
+policies::SpotFundsPnlBoundsBarrier global(openpit::param::Asset("USD"));
 global.lowerBound = Pnl::FromString("-1000");
 
-policies::SpotFundsPnlBoundsBarrier accountBarrier;
+policies::SpotFundsPnlBoundsBarrier accountBarrier(
+    openpit::param::Asset("USD"));
 accountBarrier.lowerBound = Pnl::FromString("-250");
 
 openpit::EngineBuilder builder(openpit::SyncPolicy::None);
@@ -1240,7 +1279,7 @@ openpit::Engine engine = builder.Build();
 <!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
-use openpit::param::{AccountId, Pnl};
+use openpit::param::{AccountId, Asset, Pnl};
 use openpit::pretrade::policies::{
     SpotFundsPnlBoundsAccountBarrier, SpotFundsPnlBoundsBarrier, SpotFundsPolicy,
 };
@@ -1258,14 +1297,17 @@ type SpotAdjustment = WithAccountAdjustmentAmount<
 >;
 
 let account = AccountId::from_u64(99224416);
+let usd = Asset::new("USD")?;
 
 // A global loss barrier of -1000, plus a tighter per-account barrier.
 let global_barrier = SpotFundsPnlBoundsBarrier {
+    currency: usd.clone(),
     lower_bound: Some(Pnl::from_str("-1000")?),
     upper_bound: None,
 };
 let account_barrier = SpotFundsPnlBoundsAccountBarrier {
     barrier: SpotFundsPnlBoundsBarrier {
+        currency: usd.clone(),
         lower_bound: Some(Pnl::from_str("-250")?),
         upper_bound: None,
     },
@@ -1387,7 +1429,11 @@ active in-flight holdings mutation also keeps its account in the holdings
 candidate set after the provisional row is physically pruned while rollback
 can still restore it. Finalized pruned history is excluded; this is not a
 historical seen registry. An account/group-only change sweeps changed account
-targets and members of changed groups. An unset ledger is evaluated as implicit
+targets and members of changed groups. Each candidate is resolved through the
+cascade with its own effective currency. A candidate with a known currency
+that no new barrier matches has no effective barrier and is not blocked. A
+candidate without an effective currency still selects the first in-scope
+barrier. An unset ledger is evaluated as implicit
 zero without storing or publishing a PnL outcome. An entirely unseen future
 account is checked against
 the published barrier on its first policy access. If a candidate's state is
@@ -1398,12 +1444,19 @@ the current set of blocked accounts: an account already blocked for an earlier
 cause is absent because the Engine preserves its first cause.
 Removing the last effective barrier reports no block and does not release an
 existing one. Clearing an override can expose a fallback barrier; that
-effective-barrier change is evaluated normally and can record a block.
+effective-barrier change is evaluated normally and can record a block. A
+retune that only changes a barrier's currency is an ordinary effective-barrier
+change: accounts with a known currency that the new value matches are
+evaluated, and known-currency accounts it no longer matches lose their control
+without being unblocked. Accounts without an effective currency remain under
+the first in-scope barrier and are evaluated when that barrier changes.
 Successful account-group registration and removal follow the same immediate
-rule when they change the account's effective barrier, even when its currency
-does not change. The membership call evaluates the current state, including
-implicit zero and `Halted`, and records a block before returning. An unchanged
-effective barrier does not cause another evaluation or block attempt.
+rule when they change the account's effective barrier, whether or not the
+membership also moves its effective currency. The membership call evaluates the
+current state, including implicit zero and `Halted`, and records a block before
+returning. An unchanged effective barrier does not cause another evaluation or
+block attempt. Setting or clearing a currency is not part of this contract: it
+is written blindly and re-checks nothing.
 
 To move the accumulator itself - for example to reconcile against an external
 ledger after a restart - use the dedicated force-set call, which replaces the
@@ -1425,7 +1478,9 @@ stored and the list is empty. A force-set can move the account into a blocked
 state but never out of one; only an explicit [admin unblock](Account-Blocking)
 clears a latched block.
 
-The examples below start with a global lower bound of `-1000`. They first store
+The examples below start with a global lower bound of `-1000` in USD, and the
+retune keeps that currency. Neither account has an effective currency of its
+own, so the barrier applies to both by scope. They first store
 `-600` for one account, which is inside that bound. Tightening the bound to
 `-500` immediately returns one outcome naming that stored account and carrying
 its block. Force-setting a second account to `-600` then returns a bare block
@@ -1438,9 +1493,11 @@ under the current bound.
 ```go
 retunedAccount := param.NewAccountIDFromUint64(99224416)
 forcedAccount := param.NewAccountIDFromUint64(99224417)
+currency, _ := param.NewAsset("USD")
 newLower, _ := param.NewPnlFromString("-500")
 outside, _ := param.NewPnlFromString("-600")
 globalBarrier := policies.SpotFundsPnlBoundsBarrier{
+    Currency:   currency,
     LowerBound: optional.Some(newLower),
 }
 
@@ -1513,6 +1570,7 @@ assert not seed.account_blocks
 retune = engine.configure().spot_funds_pnl_bounds_killswitch(
     openpit.pretrade.policies.SpotFundsPnlBoundsKillswitchBuilder.NAME,
     global_barrier=openpit.pretrade.policies.SpotFundsPnlBoundsBarrier(
+        currency=openpit.param.Asset("USD"),
         lower_bound=openpit.param.Pnl(-500),
     ),
 )
@@ -1547,7 +1605,7 @@ const forcedAccount = 99_224_417n;
 const engine = Engine.builder()
   .builtin(
     buildSpotFundsPnlBoundsKillswitch().globalBarrier(
-      new SpotFundsPnlBoundsBarrier("-1000", undefined),
+      new SpotFundsPnlBoundsBarrier("USD", "-1000", undefined),
     ),
   )
   .build();
@@ -1570,7 +1628,7 @@ if (seed.accountBlocks.length !== 0) {
 const retune = engine.configure().spotFundsPnlBoundsKillswitch(
   SpotFundsPnlBoundsKillswitchBuilder.NAME,
   {
-    globalBarrier: new SpotFundsPnlBoundsBarrier("-500", undefined),
+    globalBarrier: new SpotFundsPnlBoundsBarrier("USD", "-500", undefined),
   },
 );
 if (retune.accountBlocks.length !== 1) {
@@ -1615,7 +1673,7 @@ const auto seed = engine.Configure().SetSpotFundsAccountPnl(
 assert(seed.accountBlocks.empty());
 
 // Tightening the barrier checks the known account and records the block now.
-policies::SpotFundsPnlBoundsBarrier global;
+policies::SpotFundsPnlBoundsBarrier global(openpit::param::Asset("USD"));
 global.lowerBound = Pnl::FromString("-500");
 const auto retune = engine.Configure().SpotFundsPnlBoundsKillSwitch(
     policies::SpotFundsPolicyName,
@@ -1636,7 +1694,7 @@ assert(forced.accountBlocks.size() == 1);
 <!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
-use openpit::param::{AccountId, Pnl};
+use openpit::param::{AccountId, Asset, Pnl};
 use openpit::pretrade::policies::{
     SpotFundsConfigError, SpotFundsPnlBoundsBarrier, SpotFundsPolicy,
 };
@@ -1644,6 +1702,7 @@ use openpit::FullSync;
 
 let retuned_account = AccountId::from_u64(99224416);
 let forced_account = AccountId::from_u64(99224417);
+let usd = Asset::new("USD")?;
 let name = SpotFundsPolicy::<FullSync, FullSync>::NAME;
 let new_lower = Pnl::from_str("-500")?;
 let outside = Pnl::from_str("-600")?;
@@ -1661,6 +1720,7 @@ let retune = engine
     .configure()
     .spot_funds::<SpotFundsConfigError>(name, |settings| {
         settings.set_pnl_global_barrier(Some(SpotFundsPnlBoundsBarrier {
+            currency: usd.clone(),
             lower_bound: Some(new_lower),
             upper_bound: None,
         }))
@@ -1683,7 +1743,12 @@ assert_eq!(forced.account_blocks.len(), 1);
 
 ### When It Blocks the Account
 
-When a PnL barrier resolves, pre-trade checks reject an account whose PnL is
+A barrier resolves through the account -> group -> global cascade, as
+[Configuring Barriers](#configuring-barriers) describes. With a known
+effective currency, mismatching levels are skipped; without one, the first
+in-scope barrier resolves. Everything below is conditioned on a barrier
+resolving. When a PnL barrier resolves, pre-trade checks reject an account whose
+PnL is
 already `Halted` or numerically outside the effective bounds. Post-trade also
 checks the resulting account-PnL state after applying a contribution. It
 applies the report and publishes its
@@ -1702,7 +1767,9 @@ requests are rejected by that latched engine block, exactly as described in
 <!-- markdownlint-enable MD013 MD060 -->
 
 With no effective barrier, numeric updates and newly halted account-PnL states
-are stored and published without rejecting or blocking. An unchanged halt
+are stored and published without rejecting or blocking. That is also the state
+of an account whose effective currency no configured barrier carries: it is
+tracked, never gated. An unchanged halt
 remains stored but is not emitted again. Position PnL halts never participate in
 the kill-switch decision. Always consume account-adjustment and account-PnL
 outcomes even when the same result contains an account block.
@@ -1719,6 +1786,7 @@ boundaries; choose by who computes realized PnL.
 | Realized PnL source | Engine-computed from reconciled fills | Externally supplied on the report |
 | Barrier axis | Account | Settlement asset |
 | Barrier scopes | Global, account group, account | Broker (per settlement asset), account+asset |
+| Barrier currency | Mandatory; with a known effective currency, non-matching levels are skipped; without one, the first in-scope barrier resolves | The settlement asset is the axis itself, not a filter on it |
 | Fee | Structured `{amount, currency}`, debited from the fee asset and netted into PnL via FX | Scalar on the report, added to the accumulated total |
 | FX | Position and account contributions convert independently into account currency; only an account-PnL halt can drive this kill switch | Not involved |
 <!-- markdownlint-enable MD013 MD060 -->
