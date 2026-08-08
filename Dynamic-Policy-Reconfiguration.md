@@ -75,10 +75,11 @@ orders fail.
 
 Spot Funds follows a different runtime contract. Its barriers carry a mandatory
 currency and at least one bound, and never seed account state. For an account
-with a known effective currency, a mismatching level is skipped and the account
--> group -> global cascade continues; if no level matches, the account has no
-control at all. Without an effective currency, no level is filtered by currency
-and the first in-scope barrier is effective. Bounds are plain
+with a known effective currency, a mismatching account-specific barrier blocks
+the account. Mismatching account-group and global barriers are skipped; if no
+fallback matches and there is no account barrier, the account has no control.
+Without an effective currency, no level is filtered by currency and the first
+in-scope barrier is effective. Bounds are plain
 numbers in the barrier's own currency and are never FX-converted. The same
 configuration call bounds its
 candidate sweep by the barrier axes that changed. A global change sweeps
@@ -91,11 +92,11 @@ historical seen registry.
 An account/group-only change sweeps the changed account targets and members of
 the changed groups. Every candidate is then resolved through the cascade with
 its own effective currency. A retune that changes only a barrier's currency is
-an ordinary effective-barrier change: accounts with a known currency that the
-new value matches are evaluated, and known-currency accounts it no longer
-matches lose their control without being unblocked. Accounts without an
-effective currency still select the first in-scope barrier and are evaluated
-when that barrier changes. An unset ledger is
+an ordinary effective-barrier change. An account-specific mismatch blocks its
+account; group/global barriers evaluate accounts they newly match, while
+accounts they no longer match lose that fallback control without being
+unblocked. Accounts without an effective currency still select the first
+in-scope barrier and are evaluated when that barrier changes. An unset ledger is
 evaluated as implicit zero without
 storing or publishing an outcome. An entirely unseen future account is checked
 on its first policy access. An already halted or out-of-bounds candidate gets
@@ -121,15 +122,17 @@ about them and does not convert, detect, or report the change. Barrier
 selection itself stays deterministic: the cascade is re-resolved with the new
 effective currency on the next policy access, and an existing block is neither
 released nor re-recorded. Account-group membership changes remain the
-exception: they
-re-evaluate the effective barrier, resolving the effective currency on each side
-of the transition.
+exception: they resolve the effective currency on each side of the transition
+and re-evaluate when the effective barrier changes or an unchanged account
+barrier flips currency-match status. An otherwise unchanged group or global
+barrier does not trigger another evaluation.
 
 Spot Funds P&L bounds are optional. A plain Spot Funds policy starts with no
 barriers and can receive its first barrier through the runtime configurator.
-Every barrier carries a currency, so a policy can also hold barriers that no
-current account matches; those are configuration without control until an
-account resolves to that currency.
+Every barrier carries a currency, so a policy can hold group or global barriers
+that no current account matches; those are configuration without control until
+an account resolves to that currency. An account barrier remains control for its
+named account: a known-currency mismatch blocks rather than becoming inactive.
 The global PATCH value uses each binding's existing tri-state container with
 cardinality at most one; account-group and account axes use iterables. An
 omitted axis is unchanged, a supplied value replaces the axis wholesale, and an

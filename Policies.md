@@ -280,8 +280,11 @@ page. To keep your own ledger aligned with the funds the policy moves, see
 - Optionally blocks an account when its single engine-computed account PnL
   moves outside a configured bound or becomes halted. The barrier axis stays the
   account, but every barrier carries a currency. For an account with a known
-  effective currency, a level with another currency is skipped and the account
-  -> group -> global cascade continues; if no level matches, the account has no
+  effective currency, an account barrier in another currency is a
+  configuration fault: it blocks that account with `PnlKillSwitchTriggered`
+  and reason `pnl barrier currency mismatch`, without falling through to group
+  or global. Group and global barriers in another currency are skipped; if no
+  account barrier exists and neither fallback matches, the account has no
   control at all. Without an effective currency, no level is filtered by
   currency and the first in-scope barrier is effective. Bounds are never
   FX-converted. When missing FX halts the account PnL while an effective barrier
