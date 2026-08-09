@@ -272,9 +272,11 @@ Those are the direct `CustomPolicy<Handler>` signatures. A typed
 `const ClientOrder&` in the start and start dry-run signatures, and substitutes
 `const ClientReport&` in the post-trade signature. Missing dry-run hooks fall
 back to the corresponding normal hook. The adapter performs the selected
-checked or unchecked cast before invoking a hook. The
-name passed to `CustomPolicy` must match the client policy's `Name()` so engine
-registration and adapter-produced rejects carry one stable identity.
+checked or unchecked cast before invoking a hook. The name passed to
+`CustomPolicy` must match the client policy's `Name()` so engine registration
+and adapter type-mismatch diagnostics carry one stable identity. A type
+mismatch is an API wiring failure reported as `openpit::Error`; the adapter
+never converts it into a `Reject`.
 
 The handler is wrapped in an adapter that fixes the cast mode and the concrete
 order/report types. `PolicyAdapter` registers its main hook plus every optional
@@ -284,8 +286,9 @@ wrapper:
 
 - `StartPolicyAdapterWithSafeSlowArgType<Policy, Order, Report>` and
   `PolicyAdapterWithSafeSlowArgType<Policy, Order, Report>` - recover the typed
-  order/report from the context with a checked cast, turning a payload mismatch
-  into a value reject;
+  order/report from the context with a checked cast; a payload type mismatch
+  throws `openpit::Error` with the policy name, expected client type, and actual
+  type;
 - the `...WithUnsafeFastArgType` variants skip the check on SDK-controlled paths.
 
 The adapter is registered through `openpit::pretrade::CustomPolicy<Adapter>` on

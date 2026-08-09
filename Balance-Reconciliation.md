@@ -4,8 +4,8 @@
 When funds move, the engine reports each change twice: as a signed `delta` and
 as an `absolute` snapshot. The `delta` is the authoritative number for
 bookkeeping; the `absolute` is a convenience reading of the field at the moment
-the policy returned. A caller that maintains its own ledger — its own view of
-how much each account may spend — must reconcile from `delta` and treat
+the policy returned. A caller that maintains its own ledger - its own view of
+how much each account may spend - must reconcile from `delta` and treat
 `absolute` as diagnostic only.
 
 This matters because the engine is an embedded, in-process component, not the
@@ -22,7 +22,7 @@ Three engine surfaces return position outcomes, all carrying the same
 - `apply execution report` returns a post-trade result whose
   `account adjustments` list carries the same outcome shape, produced as fills settle.
 - the pre-trade path returns a `PreTradeReservation` whose `account adjustments`
-  list reports the **reserve** a passing order applied — typically `available`
+  list reports the **reserve** a passing order applied - typically `available`
   down and `held` up for the reserved amount. Read it with `account adjustments`
   from `reservation`.
 
@@ -32,8 +32,8 @@ amount carries both `delta` and `absolute`.
 
 ### The reservation outcome is provisional
 
-The reserve reported by `PreTradeReservation` is real engine state — it is what
-makes the held funds unavailable to the next order — but it is *provisional*, and
+The reserve reported by `PreTradeReservation` is real engine state - it is what
+makes the held funds unavailable to the next order - but it is *provisional*, and
 that changes how you reconcile it:
 
 - **`commit` and `rollback` report no balances.** The outcome is delivered
@@ -64,21 +64,21 @@ that changes how you reconcile it:
 If your durable ledger tracks only *settled* balances and leaves the
 `held`/`available` split to the engine, you can ignore the reservation outcome
 for bookkeeping and reconcile solely from the account-adjustment and
-execution-report paths — the reserve is netted out before anything settles. If
+execution-report paths - the reserve is netted out before anything settles. If
 your ledger mirrors `held`/`available`, treat the reservation outcome as a first
 class delta source.
 
 The pre-trade path also produces one result that is not a balance at all: it can
 **latch an account block** (a kill switch). It carries no `delta`, so it sits
-outside the outcome model — but it is in-memory engine state your application
+outside the outcome model - but it is in-memory engine state your application
 must track. See [Account Blocks Are State Too](#account-blocks-are-state-too).
 
 ## Delta Versus Absolute
 
-- **`delta`** — the signed change this one operation applied. Sum your own deltas
+- **`delta`** - the signed change this one operation applied. Sum your own deltas
   to keep your ledger aligned with the engine, regardless of how operations
   interleave across accounts or chains.
-- **`absolute`** — the field value at the instant the policy returned. It is a
+- **`absolute`** - the field value at the instant the policy returned. It is a
   read-only snapshot. Under `full sync` or `account sync`, another chain may move
   the same field a moment later, so the `absolute` you received can already be
   out of date by the time you act on it. Never persist `absolute` as your source
@@ -382,12 +382,12 @@ Keep the durable copy in your own database and reconcile it with deltas:
    persisted balance from your database and apply it through the
    [account adjustment](Account-Adjustments) pipeline. The engine and your store
    start aligned. Replay **all** of `available`, `held`, and `incoming`, not
-   just spendable funds — and for any order still working at shutdown, also
+   just spendable funds - and for any order still working at shutdown, also
    reload its persisted [pre-trade lock](Pre-Trade-Lock) so its fills still
    reconcile. See [Pre-Trade Lock → Surviving a Restart](Pre-Trade-Lock#surviving-a-restart).
 2. **On every settled outcome, apply the delta.** For each
    `apply account adjustment` and `apply execution report`, read each outcome's
-   `delta` and add the same signed value to your store — in the same transaction
+   `delta` and add the same signed value to your store - in the same transaction
    that records the operation, so the two never drift. If your store also mirrors
    `held`/`available`, fold in the provisional `PreTradeReservation` outcomes per
    [The reservation outcome is provisional](#the-reservation-outcome-is-provisional);
@@ -399,7 +399,7 @@ Keep the durable copy in your own database and reconcile it with deltas:
    engine's view.
 
 A mismatch between your delta-summed total and a reported `absolute` is a signal
-worth investigating — it usually means an operation was applied to one side but
+worth investigating - it usually means an operation was applied to one side but
 not the other, not that `absolute` is wrong.
 
 ## Account Blocks Are State Too
@@ -413,8 +413,8 @@ short-circuited before any policy runs. See
 [Account Blocking by Engine](Policies#account-blocking-by-engine) for the full
 mechanics.
 
-This block is a reconcilable result of the same kind as a balance — it lives only
-in memory and is lost on restart — but it behaves differently and must be handled
+This block is a reconcilable result of the same kind as a balance - it lives only
+in memory and is lost on restart - but it behaves differently and must be handled
 differently:
 
 - **It is not a `delta`.** A block is latching, binary state, not a signed
@@ -428,14 +428,14 @@ differently:
 
 ## Related Pages
 
-- [Spot Funds](Spot-Funds) — the policy that produces these outcomes as funds
+- [Spot Funds](Spot-Funds) - the policy that produces these outcomes as funds
   move.
-- [Account Adjustments](Account-Adjustments) — the pipeline that emits adjustment
+- [Account Adjustments](Account-Adjustments) - the pipeline that emits adjustment
   outcomes and the place to replay your ledger on startup.
-- [Pre-Trade Lock](Pre-Trade-Lock) — persist the reservation lock per working
+- [Pre-Trade Lock](Pre-Trade-Lock) - persist the reservation lock per working
   order so fills reconcile after a restart.
-- [Policies](Policies#account-blocking-by-engine) — how the engine latches and
+- [Policies](Policies#account-blocking-by-engine) - how the engine latches and
   enforces account blocks, the second kind of in-memory state to reconcile.
-- [Pre-trade Pipeline](Pre-trade-Pipeline) — where pre-trade rejects and
+- [Pre-trade Pipeline](Pre-trade-Pipeline) - where pre-trade rejects and
   `PostTradeResult` account blocks surface to the caller.
-- [Policies](Policies) — the full built-in policy catalog.
+- [Policies](Policies) - the full built-in policy catalog.

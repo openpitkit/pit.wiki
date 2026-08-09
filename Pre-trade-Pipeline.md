@@ -599,7 +599,8 @@ if (execute.ok) {
 ```cpp
 openpit::pretrade::StartResult startResult = engine.StartPreTrade(order);
 // Main stage consumes the deferred request and returns reservation or rejects.
-openpit::pretrade::ExecuteResult executeResult = startResult.request->Execute();
+openpit::pretrade::ExecuteResult executeResult =
+    startResult.request->Execute();
 
 if (executeResult.Passed()) {
   // Commit only after the caller knows the reservation should become durable.

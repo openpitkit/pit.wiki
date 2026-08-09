@@ -10,7 +10,9 @@ queues, actor model, or equivalent dispatcher.
 Both SDKs provide sharded and dynamic strategies, futures, observer callbacks,
 graceful stop, and hard stop. The Go examples below use goroutines and
 `context.Context`; the C++ surface uses worker threads, `Future<T>`, and
-`std::chrono` deadlines with the same account-pinning contract.
+`std::chrono` deadlines. The wrapped `AccountSync` engine receives at most one
+operation per account at a time, and queued operations for an account reach it
+in submission order.
 
 ## When to Use
 
@@ -45,7 +47,9 @@ needs. `MakeTypedAsyncEngine` is the shortcut for the common case of wrapping a
 plain engine: it owns the default adapter itself and exposes the typed async
 methods - start pre-trade, execute pre-trade, apply execution report, apply
 account adjustment, and apply drop copy - without any driver lifetime plumbing.
-The source engine must still outlive the async wrapper.
+It does not own the source engine. The same engine object must outlive the async
+wrapper at its original address and must not be moved while the wrapper exists;
+rvalue engines are rejected at compile time.
 
 - A fixed number of worker queues created up front. Go runs one goroutine per
   shard; C++ runs one worker thread per shard.
@@ -79,9 +83,9 @@ isolation.
 - Per-account queue created on first submit.
 - A background cleanup worker retires queues that have been empty and
   untouched for `IdleCleanupAfter`.
-- `MaxQueues` caps the live queue count; submits for unknown accounts
-  return `ErrQueueLimit` in Go or `ErrorCode::QueueLimit` in C++ past the cap.
-  `MaxQueues(0)` removes the cap.
+- `MaxQueues` caps the live queue count. In Go, submits for unknown accounts
+  past the cap return `ErrQueueLimit`. In C++, they return
+  `ErrorCode::QueueLimit`. `MaxQueues(0)` removes the cap.
 
 Strengths:
 
@@ -124,9 +128,9 @@ Drop copy carries the same accepted-or-rejected pair as the main stage:
 `std::shared_ptr<AsyncDropCopyOperation<Driver>>` and the rejects.
 
 As with reservations, the accepted value is an async wrapper, not the
-direct-engine handle: `AsyncDropCopyOperation` wraps
-`pretrade.DropCopyOperation` in Go and `pretrade::DropCopyOperation` in C++ so
-that finalization re-enters the producing account queue.
+direct-engine handle. In both bindings, `AsyncDropCopyOperation` wraps the
+direct-engine drop-copy operation so finalization re-enters the producing
+account queue.
 
 The wrapper also forwards the operation snapshots: `Lock`,
 `AccountAdjustments`, `AccountBlock`, and `IsAccountBlocked`. These reads are
@@ -149,7 +153,69 @@ commit or roll it back and close it. Abandoning the future is not a commit.
 
 In C++, `Await()` returns the value or throws the carried async error on the
 waiting thread; `Await(timeout)` returns `std::nullopt` when the timeout expires.
-The underlying task continues in both cases.
+For a move-only value, one `Await` call consumes it. A later `Await()` or
+`Await(timeout)` throws `ErrorCode::ValueConsumed`. The underlying task
+continues in both cases.
+
+### Submission Timeout and Post-Trade Recovery
+
+The submission bound controls only the wait for queue space, not the engine
+operation once the task is enqueued.
+
+In Go, a submission `context.Context` that is already canceled is rejected
+before enqueue. While waiting for queue space, the slot and `ctx.Done()` can
+become ready together; Go may select the enqueue. Only the stored future
+completion is authoritative. An error returned because `Future.Await`'s own
+wait context ended says nothing about enqueue; inspect `TryGet` or await again
+with a separate live context. With the standard Engine driver, a stored
+completion of `context.Canceled` or `context.DeadlineExceeded` comes from the
+submission path and means enqueue did not happen, while a normal stored result
+means it did even if the submission context is canceled by then. A capped
+`Dynamic` strategy can store `ErrQueueLimit`. Submitting to a stopped engine,
+or a hard stop aborting a task before its engine call starts, stores
+`ErrStopped`. Custom driver errors also propagate unchanged. To preserve this
+retry provenance, an executed custom-driver call must not return any of those
+four submission-control errors, including wrappers matched by `errors.Is`; it
+must use a distinct execution error instead.
+
+In C++, a positive submission `timeout` can fail before enqueue with
+`ErrorCode::SubmitCancelled`. A capped `Dynamic` strategy can fail with
+`ErrorCode::QueueLimit`. Submitting to a stopped engine, or a hard stop aborting
+a task before its engine call starts, fails with `ErrorCode::Stopped`.
+
+For `ApplyDropCopy`, `ApplyExecutionReport`, and `ApplyAccountAdjustment`, any
+of those submission or stop errors before the engine call means that an
+already-occurred fact was not registered with the engine. The caller MUST
+retry. For an execution report, failure to retry leaves its reservation
+unreleased and its spot funds unsettled.
+
+The C++ value overloads of `ApplyDropCopy` and `ApplyExecutionReport` copy an
+lvalue or const rvalue and move a non-const rvalue. Pass an lvalue when a retry
+may be required so the caller retains the original. A named const object cast
+to an rvalue is copied, but only that named original remains available for
+retry. An unnamed const rvalue temporary is destroyed at the end of the full
+expression and does not provide a retained payload. Copying an execution report
+deep-clones a fill's pre-trade lock through the C ABI when one is present and
+can therefore throw.
+
+For those value overloads, a payload whose decayed static type is exactly the
+root `openpit::Order` or `openpit::ExecutionReport` is rejected at compile time.
+A reference whose static type is a concrete intermediate base such as
+`openpit::model::Order` or `openpit::model::ExecutionReport`, but whose dynamic
+type is more derived, throws `openpit::Error` synchronously before ownership
+transfer. A type-erased caller must use the corresponding
+`std::unique_ptr<const openpit::Order>` or
+`std::unique_ptr<const openpit::ExecutionReport>` overload. Those overloads
+always transfer ownership. Before submission, retain the upstream payload or
+an independent copy of the exact concrete value; otherwise a submission or
+stop failure consumes the only payload and leaves nothing to retry.
+
+For C++ `ApplyAccountAdjustment`, pass an lvalue batch to its by-value parameter
+to retain the original for retry. The parameter is moved into the queued task,
+so a pre-enqueue failure destroys its copy; passing `std::move(...)` forfeits
+the caller's batch. The default non-positive timeout waits indefinitely for
+queue space, but a hard stop can still abort an already-enqueued task before it
+starts. Retention is therefore required even with the default timeout.
 
 ## Threading
 
@@ -193,13 +259,13 @@ engine's own `Accounts()` handle. See
 
 `ApplyDropCopy` uses the same account queue as every other operation for that
 account. A readable account ID is required: an order that does not expose one
-is refused up front, without being queued, and the future resolves immediately
-with `ErrMissingAccountID` in Go or `ErrorCode::MissingAccountId` in C++ -
-exactly as `StartPreTrade` and `ExecutePreTrade` already behave. The core would
-reject such an order with `MissingRequiredField` before any policy callback
-runs, so there is nothing to gain by queueing it. Existing account and
-account-group blocks do not prevent a queued drop copy from reaching the
-engine.
+is refused up front without being queued. Go resolves the future immediately
+with `ErrMissingAccountID`. C++ resolves the future immediately with
+`ErrorCode::MissingAccountId`. `StartPreTrade` and `ExecutePreTrade` already
+behave this way. The core would reject such an order with
+`MissingRequiredField` before any policy callback runs, so there is nothing to
+gain by queueing it. Existing account and account-group blocks do not prevent a
+queued drop copy from reaching the engine.
 
 The C++ typed facade is non-copyable but move-constructible. Its dispatch state
 keeps a stable address, so already-issued request and reservation wrappers stay
@@ -232,8 +298,8 @@ caller used `asyncengine.NewBuilder(engine)` and did not wire
 ## Observer
 
 `asyncengine.Observer` in Go and `openpit::asyncengine::Observer` in C++ are
-optional diagnostic interfaces. The default is `NoopObserver`. Wire only the
-methods you need - the package itself
+optional diagnostic interfaces. The default is `NoopObserver`.
+Wire only the methods you need - the package itself
 has zero external observability dependencies (no OpenTelemetry,
 Prometheus, or logging in the import graph), so you decide where the
 signals go.
@@ -371,11 +437,12 @@ func main() {
 
 ## Submitting Caller-Owned Work
 
-Go `Submit(ctx, accountID, fn)` and C++
-`Submit(accountId, std::function<void()>, timeout)` enqueue caller-owned work
-into the same per-account queue. Use this to run client-side work atomically
-with respect to engine calls on the same account - for example, to persist an
-order before `Execute`, or update a strategy book after `Commit`.
+In Go, `Submit(ctx, accountID, fn)` enqueues caller-owned work into the same
+per-account queue. In C++, `Submit(accountId, std::function<void()>, timeout)`
+enqueues caller-owned work into the same per-account queue. Use it to run
+client-side work atomically with respect to engine calls on the same account -
+for example, to persist an order before `Execute`, or update a strategy book
+after `Commit`.
 
 Splitting a logical transaction into two `Submit` calls "surfaces"
 between them: tasks for the same account from elsewhere in the system
@@ -384,16 +451,16 @@ bundle the work into a single `Submit` whose `fn` does both halves.
 
 ## Lifecycle Notes
 
-- Aborted tasks resolve their future with `ErrStopped` in Go or
-  `ErrorCode::Stopped` in C++. For the
-  `AsyncReservation` and `AsyncDropCopyOperation` methods that "and close"
-  (`Close`, `CommitAndClose`, `RollbackAndClose`) the underlying handle is
-  still released as a safety net even on abort. An aborted plain `Commit` or
+- Aborted tasks resolve their future with `ErrStopped` in Go and
+  `ErrorCode::Stopped` in C++.
+- In both bindings, `AsyncReservation` and `AsyncDropCopyOperation` methods that
+  "and close" (`Close`, `CommitAndClose`, `RollbackAndClose`) release the
+  underlying handle as a safety net even on abort. An aborted plain `Commit` or
   `Rollback` does not release it, so the caller must still close the wrapper.
-- An aborted `AsyncRequest.Execute` releases the underlying request
-  before resolving the future. The caller does not need a separate
+- In both bindings, an aborted `AsyncRequest.Execute` releases the underlying
+  request before resolving the future. The caller does not need a separate
   cleanup path.
-- The Go `ctx` or C++ `timeout` passed to a submit method controls how long the
+- The Go `ctx` and C++ `timeout` passed to a submit method control how long the
   producer waits for queue space. Once queued, the worker runs or aborts the
   task.
 

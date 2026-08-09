@@ -5,9 +5,8 @@ OpenPit uses stable reject codes for standard business reject conditions.
 Each code names a class of failure; the `reason` and `details` fields carry
 the human-readable context for the specific case.
 
-The vocabulary is standardized in the core and identical in every binding -
-Go, Python, JavaScript, C++, Rust, and C - so a code observed in one language
-means the same thing in all of them. Application logic should branch on the
+The vocabulary is standardized in the core, so a code carries the same meaning
+wherever the SDK is consumed. Application logic should branch on the stable
 code rather than on `reason` or `details` text.
 
 ## Validation and Shape

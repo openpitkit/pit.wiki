@@ -73,8 +73,8 @@ building.
   funds.
 - **Venue-side shortfall modelling** - manager-set `held` adjustments may go
   negative to reflect funds encumbered outside the engine.
-- **Binding parity** - identical behaviour and examples across Go, Python,
-  JavaScript, C++, and Rust.
+- **Binding parity** - the policy's behavior is defined once, in the core, so
+  it does not vary by how the SDK is consumed.
 
 ## What It Controls
 

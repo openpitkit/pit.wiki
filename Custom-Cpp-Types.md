@@ -1,11 +1,15 @@
 # Custom C++ Types
 
 The C++ SDK lets a project carry its own order and execution-report payload
-types through the pre-trade engine. A client payload type derives from the
-polymorphic base `openpit::Order` or `openpit::ExecutionReport`; the adapter
+types through the pre-trade engine. A client payload type derives from
+`openpit::model::Order` or `openpit::model::ExecutionReport`; the adapter
 templates in `openpit/pretrade/adapters.hpp` recover the concrete type at the
-policy boundary and hand the typed value to the policy callback. Project-specific
-fields (strategy tag, desk identifier, venue annotation) are therefore always
+policy boundary and hand the typed value to the policy callback. The root
+polymorphic bases are an internal engine seam, and their native serialization
+bridge is not a client extension point. The compiler enforces this: the
+concrete `NativeView()` implementations are `final`, so a client payload type
+cannot substitute its own native serialization. Project-specific fields
+(strategy tag, desk identifier, venue annotation) are therefore always
 available to the policy without a side-channel or a manual cast from an opaque
 handle.
 
@@ -34,7 +38,7 @@ Custom-type support uses three cooperating pieces from
 <!-- markdownlint-disable MD013 -->
 | Piece | Role | Header |
 | --- | --- | --- |
-| `openpit::Order` / `openpit::ExecutionReport` | Polymorphic bases the client payload derives from; the adapter downcasts to recover the concrete type. | `openpit/model/model.hpp` |
+| `openpit::model::Order` / `openpit::model::ExecutionReport` | Client-extensible models that implement the private engine serialization bridge; the adapter downcasts through the internal polymorphic seam. | `openpit/model/model.hpp` |
 | `StartPolicyAdapter` / `PolicyAdapter` | Bridge a typed client policy to the start-stage and main-stage callback signatures the engine expects. | `openpit/pretrade/adapters.hpp` |
 | `CastMode::SafeSlow` / `CastMode::UnsafeFast` | The cast strategy each adapter uses to turn the base reference back into the client type. | `openpit/pretrade/adapters.hpp` |
 | `CustomPolicy<Handler>` | Owning RAII policy that registers the adapter on the engine builder. | `openpit/pretrade/custom_policy.hpp` |
@@ -65,7 +69,8 @@ exceptions inside the SDK boundary until cleanup finishes. The engine call then
 rethrows the original exception. Drop copy is no exception: it compensates the
 mutations it collected and rethrows that same exception.
 Exceptions represent API failures; rejects remain values. In `SafeSlow` mode,
-an order payload mismatch is reported as a value reject (see below).
+a payload mismatch throws `openpit::Error` with the policy, expected client
+type, and actual type (see below).
 
 ## Payload Types
 
@@ -103,14 +108,18 @@ you.
 <!-- markdownlint-disable MD013 -->
 | Mode | Cast | Order mismatch | Report mismatch | Use when |
 | --- | --- | --- | --- | --- |
-| `CastMode::SafeSlow` | `dynamic_cast` | deterministic type-mismatch reject | empty account-block list; hook not called | dynamic boundaries; safe default |
+| `CastMode::SafeSlow` | `dynamic_cast` | throws `openpit::Error` | throws `openpit::Error` | dynamic boundaries; safe default |
 | `CastMode::UnsafeFast` | `static_cast` | undefined behavior | undefined behavior | closed systems with compile-time payload pairing |
 <!-- markdownlint-enable MD013 -->
 
-`UnsafeFast` skips the RTTI check entirely. Select it only when the submission
-path is fully controlled by the caller and the payload type that reaches a given
-policy is guaranteed at compile time, because a wrong wiring is undefined
-behavior rather than a reject.
+`UnsafeFast` removes the adapter's runtime cast verification at the policy
+boundary and uses a direct `static_cast`. The C++ binding still requires RTTI
+regardless of cast mode: every value-overload submission checks the payload's
+dynamic type with `typeid` in the ownership seam before taking ownership.
+Select `UnsafeFast` only when the submission path is fully controlled by the
+caller and the payload type that reaches a given policy is guaranteed at
+compile time, because a wrong wiring is undefined behavior rather than a
+reject.
 
 ## Canonical Safe Example
 
@@ -131,17 +140,17 @@ The custom payload type and the policy object follow the SDK ownership rules:
   them. The payload reference handed to a callback is valid only for that call -
   do not retain it. The same holds for the `Context`, which is non-owning and
   callback-scoped.
-- `StartPreTrade(order)` copies an lvalue or moves an rvalue into the deferred
-  request, preserving its concrete type until `Request::Execute()`. Type-erased
-  code passes a `std::shared_ptr<const openpit::Order>` explicitly; the request
-  retains that owner, so execution never depends on caller lifetime.
+- `StartPreTrade(order)` moves an rvalue or copies an lvalue into the deferred
+  request. The request owns the concrete order until `Request::Execute()`, so
+  execution does not depend on the caller's lifetime. A base-typed reference to
+  a derived order is rejected; type-erased callers pass a
+  `std::unique_ptr<const openpit::Order>` to `StartPreTrade`.
 - Callback exceptions are captured inside the SDK boundary until cleanup
   finishes, then the invoking engine method rethrows the original exception -
   `ApplyDropCopy` included, after it compensates the mutations it collected.
   Use that channel for API failures; use `Reject` /
-  `PolicyDecision` for expected business outcomes. `SafeSlow` already turns an
-  order payload mismatch into a value reject and skips a mismatched report
-  hook.
+  `PolicyDecision` for expected business outcomes. `SafeSlow` treats a payload
+  type mismatch as a wiring error and throws `openpit::Error`.
 - A mutation commit or rollback callback registered through `tx::Mutations::Push`
   is a finalizer and has no right to fail. It is rethrown from `Commit()` or
   `Rollback()` on the same channel, once the batch has finished, and the engine

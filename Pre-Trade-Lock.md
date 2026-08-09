@@ -2,14 +2,14 @@
 # Pre-Trade Lock
 
 **The pre-trade lock is the receipt for a reservation.** When a policy holds
-funds for an order, it also records *how* that hold must later be settled — the
+funds for an order, it also records *how* that hold must later be settled - the
 exact price it reserved at. That record is the lock. It travels with the order
 from the moment it passes pre-trade to the final execution report, and it is
 what lets the engine release or consume the reserved funds using the very same
 assumptions it accepted the order under.
 
 Without it, post-trade reconciliation is guesswork. With it, every fill,
-partial, and cancel reconciles to the cent against what was actually reserved —
+partial, and cancel reconciles to the cent against what was actually reserved -
 deterministically, across process restarts, across machines.
 
 ## Why It Matters
@@ -25,10 +25,12 @@ deterministically, across process restarts, across machines.
   ship in the box; if you keep your own schema, walk the lock's entries and
   store them however you like. The lock round-trips byte-for-byte either way.
 - **Tiny on the wire.** The format emits no field names, no map keys, no struct
-  tags — a default-only lock with one price is nine bytes of JSON, six of
+  tags - a default-only lock with one price is nine bytes of JSON, six of
   MessagePack. It costs almost nothing to store one per working order.
-- **Same contract in every language.** Rust, Go, Python, and C++ expose the
-  identical lifecycle and serialization surface.
+- **One contract, wherever it's decoded.** The lock's lifecycle and wire format
+  are fixed in the core, not by how the SDK is consumed, so a lock persisted by
+  one process reconciles deterministically when restored by another - on
+  restart, or on a different machine.
 
 ## What the Lock Carries
 
@@ -53,7 +55,7 @@ price** the order was reserved at:
 
 ## Why Spot Funds Needs It
 
-The lock is not optional bookkeeping for Spot Funds — it is **required input** to
+The lock is not optional bookkeeping for Spot Funds - it is **required input** to
 process any execution report. When a fill or cancel arrives, the policy reads the
 lock price for its group and reconciles both the outflow and the incoming legs
 against it:
@@ -69,7 +71,7 @@ against it:
   `held` back to `available`, and the corresponding `incoming` is reduced by
   the same unfilled portion.
 
-An execution report — fill or cancel — that arrives **without** its lock price
+An execution report - fill or cancel - that arrives **without** its lock price
 blocks the account with `MissingRequiredField`, for both buys and sells. The
 lock is required input: without it the settlement legs cannot be reconciled and
 the policy refuses to guess.
@@ -82,7 +84,7 @@ See [Spot Funds](Spot-Funds) for the holdings model the lock reconciles against.
 1. **Reserve.** `execute_pre_trade` accepts the order and produces a
    reservation. The lock is attached to it.
 2. **Persist.** Read the lock off the reservation and store it next to the
-   order — serialized, so it outlives the process.
+   order - serialized, so it outlives the process.
 3. **Commit.** Finalize the reservation once the venue has accepted the order.
 4. **Attach.** Every execution report for that order carries the stored lock
    back into `apply_execution_report`.
@@ -91,8 +93,8 @@ See [Spot Funds](Spot-Funds) for the holdings model the lock reconciles against.
 
 ## Persisting and Restoring a Lock
 
-The example below reserves a buy, serializes its lock, then — as if after a
-restart — restores the lock and feeds it back on the final fill so the held
+The example below reserves a buy, serializes its lock, then - as if after a
+restart - restores the lock and feeds it back on the final fill so the held
 funds reconcile cleanly.
 
 <details><summary>Go</summary>
@@ -339,6 +341,19 @@ const post = engine.applyExecutionReport({
 
 <details><summary>C++</summary>
 
+At the C++ type level, `openpit::model::Fill::lock` is
+`std::optional<openpit::pretrade::PreTradeLock>`. An absent lock is a normal,
+supported state that maps to the C ABI's null pointer; it is distinct from a
+lock that is present but empty. This does not relax a configured policy's
+requirements: whether a lock is required for an execution report is a policy
+property, and Spot Funds still requires the lock input described above.
+
+Every C++ `openpit::pretrade::PreTradeLock` operation that uses native state
+requires a live native handle. Using a moved-from lock, or a lock copied from a
+moved-from lock, throws `openpit::Error`. `Len()` and `IsEmpty()` are therefore
+not `noexcept`; use `operator bool()` as the non-throwing probe for whether a
+lock still holds its native handle.
+
 <!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/pre_trade_lock_test.cpp -->
 ```cpp
@@ -349,7 +364,6 @@ const post = engine.applyExecutionReport({
 #include "openpit/pretrade/pretrade.hpp"
 
 #include <cassert>
-#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -415,8 +429,7 @@ fill.lastTrade =
                           openpit::param::Quantity::FromString("10"));
 fill.leavesQuantity = openpit::param::Quantity::FromString("0");
 fill.isFinal = true;
-fill.lock = std::make_shared<openpit::pretrade::PreTradeLock>(
-    std::move(restored));
+fill.lock = std::move(restored);
 
 openpit::model::ExecutionReport report;
 report.operation = std::move(operation);
@@ -557,22 +570,22 @@ CBOR         81 81 63 31 38 35         // 6 bytes (hex)
 ```
 
 Because the encoding only uses sequences, every self-describing serde format
-works — JSON (the canonical FFI exchange format), MessagePack, CBOR, and others.
+works - JSON (the canonical FFI exchange format), MessagePack, CBOR, and others.
 
 **Built-in codecs.** Each binding exposes ready-made encoders and decoders:
 
-- **Go** — `Lock` implements `json.Marshaler`/`Unmarshaler`,
+- **Go** - `Lock` implements `json.Marshaler`/`Unmarshaler`,
   `msgpack.Marshaler`, and `cbor.Marshaler`, so `json.Marshal(lock)` and friends
   just work; or call `lock.MarshalJSON` / `pretrade.NewLockFromJSON`
   (`MarshalMsgpack` / `NewLockFromMsgPack`, `MarshalCBOR` / `NewLockFromCBOR`)
   directly. `lock.Bytes()` / `pretrade.NewLockFromBytes` round-trip the
   in-process representation used on execution reports.
-- **Python** — `lock.to_json()` / `Lock.from_json(text)`, `lock.to_msgpack()` /
+- **Python** - `lock.to_json()` / `Lock.from_json(text)`, `lock.to_msgpack()` /
   `Lock.from_msgpack(data)`, `lock.to_cbor()` / `Lock.from_cbor(data)`.
-- **C++** — `lock.ToJson()` / `PreTradeLock::FromJson(text)`,
+- **C++** - `lock.ToJson()` / `PreTradeLock::FromJson(text)`,
   `lock.ToMsgpack()` / `PreTradeLock::FromMsgpack(bytes)`,
   `lock.ToCbor()` / `PreTradeLock::FromCbor(bytes)`.
-- **Rust** — with the `serde` feature, the lock implements `Serialize` and
+- **Rust** - with the `serde` feature, the lock implements `Serialize` and
   `Deserialize`, so `serde_json::to_string(&lock)` (or any serde format) works.
 
 **Bring your own format.** If you persist into a schema of your own, you do not
@@ -580,18 +593,18 @@ need the built-in codecs at all. Iterate the lock's `(policy_group_id, price)`
 entries, store them in your columns/rows/protobuf, and rebuild the lock from
 those entries later:
 
-- **Go** — `lock.Entries()` returns `[]Entry{PolicyGroupID, Price}`;
+- **Go** - `lock.Entries()` returns `[]Entry{PolicyGroupID, Price}`;
   `pretrade.NewLockFromEntries(entries)` rebuilds it.
-- **Python** — `lock.entries()` returns `(policy_group_id, price)` tuples;
+- **Python** - `lock.entries()` returns `(policy_group_id, price)` tuples;
   `openpit.pretrade.Lock(entries)` rebuilds it.
-- **C++** — `lock.Entries()` returns `std::vector<LockEntry>` where each entry
+- **C++** - `lock.Entries()` returns `std::vector<LockEntry>` where each entry
   carries `policyGroupId` and `price`; `PreTradeLock::PushMany(entries)`
   rebuilds a lock from those entries.
-- **Rust** — `lock.entries()` yields `(PolicyGroupId, Price)`;
+- **Rust** - `lock.entries()` yields `(PolicyGroupId, Price)`;
   `PreTradeLock::from_entries(...)` (or `.collect()`) rebuilds it. This is the
   path shown in the Rust example above, and it needs no feature flag.
 
-A lock rebuilt from entries is identical to one decoded from JSON — the engine
+A lock rebuilt from entries is identical to one decoded from JSON - the engine
 treats them the same on the execution report.
 
 ## Surviving a Restart
@@ -601,7 +614,7 @@ so **you** are responsible for restoring it before resuming trading. Two things
 must be reloaded, and missing either one corrupts reconciliation:
 
 1. **Every balance bucket, for every `(account, asset)`.** Replay your balances
-   through the [account-adjustment](Account-Adjustments) pipeline — and not just
+   through the [account-adjustment](Account-Adjustments) pipeline - and not just
    `available`. You must also restore `held` (funds reserved against orders that
    were still working at shutdown) and `incoming` (expected inflows that had not
    yet settled). An `AccountAdjustmentAmount` carries all three fields; seed them
@@ -611,8 +624,8 @@ must be reloaded, and missing either one corrupts reconciliation:
 2. **The lock of every non-finalized order.** For each order that had not reached
    a final execution report (open, partially filled, pending cancel), reload its
    persisted lock and keep it until that order's final report is processed. An
-   order whose lock is lost cannot have its settlement reconciled. Any report —
-   buy or sell — that arrives without its lock blocks the account with
+   order whose lock is lost cannot have its settlement reconciled. Any report -
+   buy or sell - that arrives without its lock blocks the account with
    `MissingRequiredField`.
 
 In short: persist `(available, held, incoming)` per holding **and** the lock per
@@ -630,13 +643,13 @@ balances in step while the process runs.
 
 ## Related Pages
 
-- [Spot Funds](Spot-Funds) — the policy that produces and consumes the lock.
-- [Account Adjustments](Account-Adjustments) — restore balances, including
+- [Spot Funds](Spot-Funds) - the policy that produces and consumes the lock.
+- [Account Adjustments](Account-Adjustments) - restore balances, including
   `held` and `incoming`, after a restart.
-- [Balance Reconciliation](Balance-Reconciliation) — keep your books in step
+- [Balance Reconciliation](Balance-Reconciliation) - keep your books in step
   with engine outcomes.
-- [Pre-trade Pipeline](Pre-trade-Pipeline) — where reservations and execution
+- [Pre-trade Pipeline](Pre-trade-Pipeline) - where reservations and execution
   reports flow through the engine.
-- [Policies](Policies) — the full built-in policy catalog.
-- [Dynamic Policy Reconfiguration](Dynamic-Policy-Reconfiguration) — retune
+- [Policies](Policies) - the full built-in policy catalog.
+- [Dynamic Policy Reconfiguration](Dynamic-Policy-Reconfiguration) - retune
   policies.
