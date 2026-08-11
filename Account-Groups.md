@@ -310,9 +310,9 @@ Account group membership has a direct effect on how the [market-data service](Ma
 resolves quotes and TTLs.
 
 The default account group (id `0`) doubles as the market-data **"everyone-else"
-bucket**: a quote pushed with the plain `push` / `push patch` call is stored in
-this bucket and is visible to every account that has no more specific per-account
-or per-group quote under the chosen resolution mode.
+bucket**: a quote pushed with the plain `push` call is stored in this bucket and
+is visible to every account that has no more specific per-account or per-group
+quote under the chosen resolution mode.
 
 When a reader uses `account then group` or `account then group then default` resolution,
 the service calls the `account info` object passed to `get` / `get or err` to

@@ -669,6 +669,11 @@ The bundle has three parameters:
 A market order whose worst-case commitment exceeds `available` is rejected with
 `InsufficientFunds`, exactly like a priced order.
 
+The market-data publisher supplies each quote's source age. If it observed a
+mark 20 ms before publishing it, it passes a 20 ms age; with a finite effective
+TTL, that time has already consumed part of the quote's freshness budget before
+spot funds reads it.
+
 <details><summary>Go</summary>
 
 <!-- markdownlint-disable-next-line MD013 -->
@@ -696,6 +701,7 @@ mark, _ := param.NewPriceFromString("200")
 if err := marketData.Push(
     aaplID,
     marketdata.NewQuote().WithMark(mark),
+    0,
 ); err != nil {
     panic(err)
 }
@@ -760,6 +766,8 @@ reservation.CommitAndClose()
 <!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
+from datetime import timedelta
+
 import openpit
 import openpit.marketdata
 import openpit.pretrade.policies
@@ -770,7 +778,11 @@ builder = openpit.Engine.builder().no_sync()
 market_data = builder.market_data(openpit.marketdata.QuoteTtl.infinite()).build()
 aapl = openpit.Instrument("AAPL", "USD")
 aapl_id = market_data.register(aapl)
-market_data.push(aapl_id, openpit.marketdata.Quote(mark="200"))
+market_data.push(
+    aapl_id,
+    openpit.marketdata.Quote(mark="200"),
+    timedelta(),
+)
 
 # Spot funds with market orders enabled at 1500 bps worst-case slippage.
 engine = (
@@ -832,7 +844,7 @@ const builder = Engine.builder();
 const marketData = builder.marketData(QuoteTtl.infinite()).build();
 const aapl = new Instrument("AAPL", "USD");
 const aaplId = marketData.register(aapl);
-marketData.push(aaplId, new Quote({ mark: "200" }));
+marketData.push(aaplId, new Quote({ mark: "200" }), 0);
 
 // Spot funds with market orders enabled at 1500 bps worst-case slippage,
 // priced from the quote mark.
@@ -876,6 +888,7 @@ reservation.commit();
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/spot_funds_test.cpp -->
 ```cpp
 #include <cassert>
+#include <chrono>
 
 namespace md = openpit::marketdata;
 namespace policies = openpit::pretrade::policies;
@@ -902,7 +915,8 @@ const md::RegisterResult registration = marketData.Register(aapl);
 assert(registration.status == md::RegisterStatus::Ok);
 assert(registration.instrumentId.has_value());
 const md::InstrumentId aaplId = registration.instrumentId.value();
-assert(marketData.Push(aaplId, md::Quote().WithMark(Price::FromString("200"))) ==
+assert(marketData.Push(aaplId, md::Quote().WithMark(Price::FromString("200")),
+                       std::chrono::nanoseconds::zero()) ==
        md::RegisterStatus::Ok);
 
 // Spot funds with market orders enabled at 1500 bps worst-case slippage,
@@ -972,7 +986,11 @@ let builder = Engine::builder::<OrderOperation, SpotReport, SpotAdjustment>().fu
 let market_data = builder.market_data(QuoteTtl::Infinite).build();
 let aapl = Instrument::new(Asset::new("AAPL")?, Asset::new("USD")?);
 let aapl_id = market_data.register(aapl.clone())?;
-market_data.push(aapl_id, Quote::new().with_mark(Price::from_str("200")?))?;
+market_data.push(
+    aapl_id,
+    Quote::new().with_mark(Price::from_str("200")?),
+    std::time::Duration::ZERO,
+)?;
 
 // Worst-case slippage of 1500 bps, priced from the quote mark.
 let settings = SpotFundsSettings::new(1500, SpotFundsPricingSource::Mark, [])?;

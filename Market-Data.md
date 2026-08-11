@@ -54,23 +54,34 @@ Quotes are stored per instrument in three conceptual buckets:
 - **Per-account bucket** - a quote targeted at one specific account via [`push for`](#targeted-fan-out-push-for).
 - **Per-group bucket** - a quote targeted at an entire [account group](Account-Groups)
   via `push for`.
-- **Default bucket** - the "everyone-else" quote written by the plain `push` /
-  `push patch` calls; internally it is the bucket of the reserved
-  `default account group` (id `0`).
+- **Default bucket** - the "everyone-else" quote written by the plain `push`
+  call; internally it is the bucket of the reserved `default account group`
+  (id `0`).
 
 A `push for` call targets any combination of individual accounts and groups in
-one shot, all sharing the same `pushed at` instant. Passing the
-`default account group` in the group list targets the default bucket directly.
+one shot, all sharing the same source age. Passing the `default account group`
+in the group list targets the default bucket directly.
 
 ## Pushing and Reading Quotes
 
-A `quote` carries an optional `mark`, `bid`, and `ask`. There are two writing
-semantics:
+A `quote` carries an optional `mark`, `bid`, and `ask`. Every publication
+replaces the target snapshot in full: a field left unset does not exist in the
+new snapshot, and never retains its old value.
 
-- **Replace** (`push` / `push for`) - writes the supplied quote in full; any
-  field left unset is cleared from the target bucket.
-- **Patch** (`push patch` / `push for patch`) - merges into the stored snapshot;
-  only the fields you set change, the rest keep their prior values.
+Every `push` and `push for` also receives the quote's **source age**: the time
+elapsed between the source observing the price and this call. The publisher is
+responsible for computing it and for combining partial observations before it
+publishes one complete snapshot. The cache measures freshness from the original
+observation, not from publication. A producer that observed a quote 20 ms ago
+publishes it with a 20 ms source age; under a 50 ms effective TTL, it has about
+30 ms of freshness left when it arrives. A negative age is clamped to zero; a
+non-finite JavaScript age raises `RangeError`. The bindings take the age as Go
+`time.Duration`, Python `datetime.timedelta`, JavaScript `sourceAgeMs`, C++
+`std::chrono::nanoseconds`, Rust `std::time::Duration`, or C seconds plus
+nanoseconds.
+
+A zero source age explicitly means the quote was observed at the moment of
+publication.
 
 A read supplies the **reading account**, an **`account info`** object (which
 provides the account group lazily on demand), and a **resolution mode** that
@@ -126,9 +137,12 @@ if err != nil {
 mark, _ := param.NewPriceFromString("150")
 bid, _ := param.NewPriceFromString("149.5")
 ask, _ := param.NewPriceFromString("150.5")
+// Caller computes feed-observation-to-call age; the SDK cannot know it.
+quoteSourceAge := 20 * time.Millisecond
 if err := service.Push(
     aaplID,
     marketdata.NewQuote().WithMark(mark).WithBid(bid).WithAsk(ask),
+    quoteSourceAge,
 ); err != nil {
     panic(err)
 }
@@ -171,6 +185,8 @@ if !ok || resolved.String() != aaplID.String() {
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_market_data.py -->
 ```python
 import types
+from datetime import timedelta
+
 import openpit
 import openpit.marketdata
 
@@ -187,9 +203,12 @@ aapl = openpit.Instrument("AAPL", "USD")
 aapl_id = service.register(aapl)
 
 # Publish a full snapshot into the default ("everyone-else") bucket.
+# Caller computes feed-observation-to-call age; the SDK cannot know it.
+quote_source_age = timedelta(milliseconds=20)
 service.push(
     aapl_id,
     openpit.marketdata.Quote(mark="150", bid="149.5", ask="150.5"),
+    quote_source_age,
 )
 
 # Read for an account with no group: the lookup falls through to the
@@ -232,7 +251,13 @@ const service = Engine.builder().marketData(QuoteTtl.infinite()).build();
 const aaplId = service.register(new Instrument("AAPL", "USD")).value;
 
 // Publish a full snapshot into the default ("everyone-else") bucket.
-service.push(aaplId, new Quote({ mark: "150", bid: "149.5", ask: "150.5" }));
+// Caller computes feed-observation-to-call age; the SDK cannot know it.
+const quoteSourceAgeMs = 20;
+service.push(
+  aaplId,
+  new Quote({ mark: "150", bid: "149.5", ask: "150.5" }),
+  quoteSourceAgeMs,
+);
 
 // Read for an account with no group: the lookup falls through to the default
 // bucket. accountInfo is any object exposing an `accountGroup` getter; in
@@ -271,6 +296,7 @@ if (service.resolve(new Instrument("AAPL", "USD"))!.value !== aaplId) {
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/market_data_test.cpp -->
 ```cpp
 #include <cassert>
+#include <chrono>
 
 namespace md = openpit::marketdata;
 using openpit::param::AccountGroupId;
@@ -306,8 +332,11 @@ const md::InstrumentId aaplId = registration.instrumentId.value();
 const Price mark = Price::FromString("150");
 const Price bid = Price::FromString("149.5");
 const Price ask = Price::FromString("150.5");
+// Caller computes feed-observation-to-call age; the SDK cannot know it.
+const std::chrono::milliseconds quoteSourceAge(20);
 assert(service.Push(aaplId,
-                    md::Quote().WithMark(mark).WithBid(bid).WithAsk(ask)) ==
+                    md::Quote().WithMark(mark).WithBid(bid).WithAsk(ask),
+                    quoteSourceAge) ==
        md::RegisterStatus::Ok);
 
 // Read for an account with no group: the lookup falls through to the default
@@ -332,6 +361,8 @@ assert(service.Resolve(aapl) == aaplId);
 <!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_market_data.rs -->
 ```rust
+use std::time::Duration;
+
 use openpit::param::{AccountId, AccountGroupId, Asset, Price};
 use openpit::{Engine, Instrument, Quote, QuoteResolution, QuoteTtl};
 
@@ -341,12 +372,15 @@ let aapl = Instrument::new(Asset::new("AAPL")?, Asset::new("USD")?);
 let aapl_id = service.register(aapl.clone())?;
 
 // Publish a full snapshot into the default ("everyone-else") bucket.
+// Caller computes feed-observation-to-call age; the SDK cannot know it.
+let quote_source_age = Duration::from_millis(20);
 service.push(
     aapl_id,
     Quote::new()
         .with_mark(Price::from_str("150")?)
         .with_bid(Price::from_str("149.5")?)
         .with_ask(Price::from_str("150.5")?),
+    quote_source_age,
 )?;
 
 // Read for an account with no group: the lookup falls through to the
@@ -401,11 +435,10 @@ How the failure is reported follows each language:
 
 ## Targeted Fan-Out: `push for`
 
-`push for` (and `push for patch` for patch semantics) fans a single quote out to
-a list of accounts and a list of groups in one call. All targets share the same
-`pushed at` instant. Passing the `default account group` in the group list writes
-the default bucket. Calling `push for` with both lists empty is a caller error
-(`no target`).
+`push for` fans a single complete quote out to a list of accounts and a list of
+groups in one call. All targets share the same source age. Passing the `default
+account group` in the group list writes the default bucket. Calling `push for`
+with both lists empty is a caller error (`no target`).
 
 <details>
 <summary>Go</summary>
@@ -419,6 +452,7 @@ groupID, _ := param.NewAccountGroupIDFromUint32(7)
 if err := service.PushFor(
     aaplID,
     marketdata.NewQuote().WithMark(mark),
+    0,
     []param.AccountID{
         param.NewAccountIDFromUint64(10),
         param.NewAccountIDFromUint64(11),
@@ -458,6 +492,7 @@ group_id = openpit.param.AccountGroupId.from_int(7)
 service.push_for(
     aapl_id,
     openpit.marketdata.Quote(mark="150"),
+    timedelta(),
     [
         openpit.param.AccountId.from_int(10),
         openpit.param.AccountId.from_int(11),
@@ -494,7 +529,7 @@ const aaplId = service.register(new Instrument("AAPL", "USD")).value;
 const groupId = 7;
 
 // Fan out to two accounts and one group simultaneously.
-service.pushFor(aaplId, new Quote({ mark: "150" }), [10, 11], [groupId]);
+service.pushFor(aaplId, new Quote({ mark: "150" }), 0, [10, 11], [groupId]);
 
 // Read back for account 10 under ACCOUNT_ONLY - hits the per-account bucket.
 const accountInfo = { accountGroup: null };
@@ -516,6 +551,7 @@ if (!quote.mark!.equals(Price.fromString("150"))) {
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/market_data_test.cpp -->
 ```cpp
 #include <cassert>
+#include <chrono>
 
 namespace md = openpit::marketdata;
 using openpit::param::AccountGroupId;
@@ -545,6 +581,7 @@ struct NoGroupInfo {
 // Fan out to two accounts and one group simultaneously.
 assert(service.PushFor(
            aaplId, md::Quote().WithMark(mark),
+           std::chrono::nanoseconds::zero(),
            {AccountId::FromUint64(10), AccountId::FromUint64(11)},
            {groupId}) == md::RegisterStatus::Ok);
 
@@ -563,6 +600,8 @@ assert(quote.has_value() && quote->Mark() == mark);
 <!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_market_data.rs -->
 ```rust
+use std::time::Duration;
+
 use openpit::param::{AccountGroupId, AccountId, Asset, Price};
 use openpit::{Engine, Instrument, Quote, QuoteResolution, QuoteTtl};
 
@@ -575,6 +614,7 @@ let group_id = AccountGroupId::from_u32(7)?;
 service.push_for(
     aapl_id,
     Quote::new().with_mark(Price::from_str("150")?),
+    Duration::ZERO,
     &[AccountId::from_u64(10), AccountId::from_u64(11)],
     &[group_id],
 )?;
@@ -593,13 +633,13 @@ assert_eq!(quote.mark, Some(Price::from_str("150")?));
 
 </details>
 
-## Replace Versus Patch
+## Replace Quote Snapshots
 
-`push` is the right call for a complete top-of-book snapshot where every field is
-authoritative. `push patch` is for incremental feeds where each message updates
-only some fields - for example a mark-price tick that should not disturb the last
-known `bid` and `ask`. The same replace/patch distinction applies to `push for`
-and `push for patch`.
+Each publication is a complete observation. A mark-only observation removes the
+stored `bid` and `ask`; it does not retain them from an earlier observation. If
+a source delivers fields separately, its publisher must combine only the fields
+that belong to the same observation and publish one snapshot with that
+observation's source age.
 
 <details>
 <summary>Go</summary>
@@ -629,15 +669,17 @@ ask, _ := param.NewPriceFromString("101")
 if err := service.Push(
     aaplID,
     marketdata.NewQuote().WithMark(mark).WithBid(bid).WithAsk(ask),
+    0,
 ); err != nil {
     panic(err)
 }
 
-// Patch only the mark; bid and ask are preserved.
+// A mark-only observation clears bid and ask.
 newMark, _ := param.NewPriceFromString("105")
-if err := service.PushPatch(
-	aaplID,
-	marketdata.NewQuote().WithMark(newMark),
+if err := service.Push(
+    aaplID,
+    marketdata.NewQuote().WithMark(newMark),
+    0,
 ); err != nil {
     panic(err)
 }
@@ -654,15 +696,13 @@ if !ok {
 }
 gotMark, _ := quote.Mark().Get()
 if !gotMark.Equal(newMark) {
-    panic("unexpected mark after patch")
+    panic("unexpected mark after replacement")
 }
-gotBid, _ := quote.Bid().Get()
-if !gotBid.Equal(bid) {
-    panic("bid must be preserved after patch")
+if quote.Bid().IsSet() {
+    panic("bid must be unset after replacement")
 }
-gotAsk, _ := quote.Ask().Get()
-if !gotAsk.Equal(ask) {
-    panic("ask must be preserved after patch")
+if quote.Ask().IsSet() {
+    panic("ask must be unset after replacement")
 }
 ```
 
@@ -675,6 +715,8 @@ if !gotAsk.Equal(ask) {
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_market_data.py -->
 ```python
 import types
+from datetime import timedelta
+
 import openpit
 import openpit.marketdata
 
@@ -689,10 +731,11 @@ aapl_id = service.register(openpit.Instrument("AAPL", "USD"))
 service.push(
     aapl_id,
     openpit.marketdata.Quote(mark="100", bid="99", ask="101"),
+    timedelta(),
 )
 
-# Patch only the mark; bid and ask are preserved.
-service.push_patch(aapl_id, openpit.marketdata.Quote(mark="105"))
+# A mark-only observation clears bid and ask.
+service.push(aapl_id, openpit.marketdata.Quote(mark="105"), timedelta())
 
 account_id = openpit.param.AccountId.from_int(1)
 account_info = types.SimpleNamespace(account_group=None)
@@ -703,8 +746,8 @@ quote = service.get(
     openpit.marketdata.QuoteResolution.ACCOUNT_THEN_GROUP_THEN_DEFAULT,
 )
 assert quote.mark == openpit.param.Price("105")
-assert quote.bid == openpit.param.Price("99")
-assert quote.ask == openpit.param.Price("101")
+assert quote.bid is None
+assert quote.ask is None
 ```
 
 </details>
@@ -722,10 +765,10 @@ import { Instrument, Price } from "@openpit/engine/param";
 const service = Engine.builder().marketData(QuoteTtl.infinite()).build();
 const aaplId = service.register(new Instrument("AAPL", "USD")).value;
 
-service.push(aaplId, new Quote({ mark: "100", bid: "99", ask: "101" }));
+service.push(aaplId, new Quote({ mark: "100", bid: "99", ask: "101" }), 0);
 
-// Patch only the mark; bid and ask are preserved.
-service.pushPatch(aaplId, new Quote({ mark: "105" }));
+// A mark-only observation clears bid and ask.
+service.push(aaplId, new Quote({ mark: "105" }), 0);
 
 const accountInfo = { accountGroup: null };
 const quote = service.get(
@@ -735,13 +778,13 @@ const quote = service.get(
   "ACCOUNT_THEN_GROUP_THEN_DEFAULT",
 )!;
 if (!quote.mark!.equals(Price.fromString("105"))) {
-  throw new Error("unexpected mark after patch");
+  throw new Error("unexpected mark after replacement");
 }
-if (!quote.bid!.equals(Price.fromString("99"))) {
-  throw new Error("bid must be preserved after patch");
+if (quote.bid !== undefined) {
+  throw new Error("bid must be unset after replacement");
 }
-if (!quote.ask!.equals(Price.fromString("101"))) {
-  throw new Error("ask must be preserved after patch");
+if (quote.ask !== undefined) {
+  throw new Error("ask must be unset after replacement");
 }
 ```
 
@@ -754,6 +797,7 @@ if (!quote.ask!.equals(Price.fromString("101"))) {
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/market_data_test.cpp -->
 ```cpp
 #include <cassert>
+#include <chrono>
 
 namespace md = openpit::marketdata;
 using openpit::param::AccountId;
@@ -775,11 +819,14 @@ const Price ask = Price::FromString("101");
 assert(service.Push(aaplId, md::Quote()
                                  .WithMark(Price::FromString("100"))
                                  .WithBid(bid)
-                                 .WithAsk(ask)) == md::RegisterStatus::Ok);
+                                 .WithAsk(ask),
+                    std::chrono::nanoseconds::zero()) ==
+       md::RegisterStatus::Ok);
 
-// Patch only the mark; bid and ask are preserved.
+// A mark-only observation clears bid and ask.
 const Price newMark = Price::FromString("105");
-assert(service.PushPatch(aaplId, md::Quote().WithMark(newMark)) ==
+assert(service.Push(aaplId, md::Quote().WithMark(newMark),
+                    std::chrono::nanoseconds::zero()) ==
        md::RegisterStatus::Ok);
 
 #include <optional>
@@ -796,8 +843,8 @@ const std::optional<md::Quote> quote =
                  md::QuoteResolution::AccountThenGroupThenDefault);
 assert(quote.has_value());
 assert(quote->Mark() == newMark);
-assert(quote->Bid() == bid);
-assert(quote->Ask() == ask);
+assert(!quote->Bid().has_value());
+assert(!quote->Ask().has_value());
 ```
 
 </details>
@@ -808,6 +855,8 @@ assert(quote->Ask() == ask);
 <!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_market_data.rs -->
 ```rust
+use std::time::Duration;
+
 use openpit::param::{AccountId, AccountGroupId, Asset, Price};
 use openpit::{Engine, Instrument, Quote, QuoteResolution, QuoteTtl};
 
@@ -820,10 +869,15 @@ service.push(
         .with_mark(Price::from_str("100")?)
         .with_bid(Price::from_str("99")?)
         .with_ask(Price::from_str("101")?),
+    Duration::ZERO,
 )?;
 
-// Patch only the mark; bid and ask are preserved.
-service.push_patch(aapl_id, Quote::new().with_mark(Price::from_str("105")?))?;
+// A mark-only observation clears bid and ask.
+service.push(
+    aapl_id,
+    Quote::new().with_mark(Price::from_str("105")?),
+    Duration::ZERO,
+)?;
 
 let account = AccountId::from_u64(1);
 let quote = service
@@ -835,8 +889,8 @@ let quote = service
     )
     .expect("quote must be present");
 assert_eq!(quote.mark, Some(Price::from_str("105")?));
-assert_eq!(quote.bid, Some(Price::from_str("99")?));
-assert_eq!(quote.ask, Some(Price::from_str("101")?));
+assert_eq!(quote.bid, None);
+assert_eq!(quote.ask, None);
 ```
 
 </details>
@@ -874,6 +928,7 @@ mark, _ := param.NewPriceFromString("200")
 if err := service.Push(
     aaplID,
     marketdata.NewQuote().WithMark(mark),
+    0,
 ); err != nil {
     panic(err)
 }
@@ -893,6 +948,7 @@ recovered, _ := param.NewPriceFromString("210")
 if err := service.Push(
     aaplID,
     marketdata.NewQuote().WithMark(recovered),
+    0,
 ); err != nil {
     panic(err)
 }
@@ -917,6 +973,8 @@ if got, _ := quote.Mark().Get(); !got.Equal(recovered) {
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_market_data.py -->
 ```python
 import types
+from datetime import timedelta
+
 import openpit
 import openpit.marketdata
 
@@ -931,7 +989,7 @@ aapl_id = service.register(openpit.Instrument("AAPL", "USD"))
 account_id = openpit.param.AccountId.from_int(1)
 account_info = types.SimpleNamespace(account_group=None)
 
-service.push(aapl_id, openpit.marketdata.Quote(mark="200"))
+service.push(aapl_id, openpit.marketdata.Quote(mark="200"), timedelta())
 
 # clear hides the quote but keeps the instrument registered.
 service.clear(aapl_id)
@@ -946,7 +1004,7 @@ assert (
 )
 
 # Pushing again restores a quote for the same id.
-service.push(aapl_id, openpit.marketdata.Quote(mark="210"))
+service.push(aapl_id, openpit.marketdata.Quote(mark="210"), timedelta())
 assert (
     service.get_optional(
         aapl_id,
@@ -976,7 +1034,7 @@ const aaplId = service.register(new Instrument("AAPL", "USD")).value;
 const accountInfo = { accountGroup: null };
 const read = () => service.get(aaplId, 1, accountInfo, "ACCOUNT_THEN_GROUP_THEN_DEFAULT");
 
-service.push(aaplId, new Quote({ mark: "200" }));
+service.push(aaplId, new Quote({ mark: "200" }), 0);
 
 // clear hides the quote but keeps the instrument registered.
 service.clear(aaplId);
@@ -985,7 +1043,7 @@ if (read() !== undefined) {
 }
 
 // Pushing again restores a quote for the same id.
-service.push(aaplId, new Quote({ mark: "210" }));
+service.push(aaplId, new Quote({ mark: "210" }), 0);
 if (read() === undefined) {
   throw new Error("quote must be present after recovery push");
 }
@@ -1000,6 +1058,7 @@ if (read() === undefined) {
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/market_data_test.cpp -->
 ```cpp
 #include <cassert>
+#include <chrono>
 
 namespace md = openpit::marketdata;
 using openpit::param::AccountId;
@@ -1025,7 +1084,8 @@ struct NoGroupInfo {
 };
 
 const AccountId accountId = AccountId::FromUint64(1);
-assert(service.Push(aaplId, md::Quote().WithMark(Price::FromString("200"))) ==
+assert(service.Push(aaplId, md::Quote().WithMark(Price::FromString("200")),
+                    std::chrono::nanoseconds::zero()) ==
        md::RegisterStatus::Ok);
 
 // Clear hides the quote but keeps the instrument registered.
@@ -1036,7 +1096,8 @@ assert(!service
             .has_value());
 
 // Pushing again restores a quote for the same id.
-assert(service.Push(aaplId, md::Quote().WithMark(Price::FromString("210"))) ==
+assert(service.Push(aaplId, md::Quote().WithMark(Price::FromString("210")),
+                    std::chrono::nanoseconds::zero()) ==
        md::RegisterStatus::Ok);
 assert(service
            .Find(aaplId, accountId, NoGroupInfo{},
@@ -1052,6 +1113,8 @@ assert(service
 <!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_market_data.rs -->
 ```rust
+use std::time::Duration;
+
 use openpit::param::{AccountId, AccountGroupId, Asset, Price};
 use openpit::{Engine, Instrument, Quote, QuoteResolution, QuoteTtl};
 
@@ -1070,7 +1133,11 @@ let read = |id| {
         .ok()
 };
 
-service.push(aapl_id, Quote::new().with_mark(Price::from_str("200")?))?;
+service.push(
+    aapl_id,
+    Quote::new().with_mark(Price::from_str("200")?),
+    Duration::ZERO,
+)?;
 assert!(read(aapl_id).is_some());
 
 // clear hides the quote but keeps the instrument registered.
@@ -1078,7 +1145,11 @@ service.clear(aapl_id);
 assert!(read(aapl_id).is_none());
 
 // Pushing again restores a quote for the same id.
-service.push(aapl_id, Quote::new().with_mark(Price::from_str("210")?))?;
+service.push(
+    aapl_id,
+    Quote::new().with_mark(Price::from_str("210")?),
+    Duration::ZERO,
+)?;
 let quote = read(aapl_id).expect("quote must be present");
 assert_eq!(quote.mark, Some(Price::from_str("210")?));
 ```

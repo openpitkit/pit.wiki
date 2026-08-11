@@ -18,6 +18,10 @@ account -> group -> instrument -> global. With the `book top` source there is no
 fallback to `mark`: once a replace drops the `ask`, a market buy is rejected with
 `mark price unavailable`.
 
+The publisher supplies the source age with each book snapshot. For example, a
+book observed 20 ms earlier is already 20 ms into the TTL budget when a policy
+uses it; publishing it now does not reset that age.
+
 <details>
 <summary>Go</summary>
 
@@ -47,6 +51,7 @@ ask, _ := param.NewPriceFromString("200.5")
 if err := marketData.Push(
     aaplID,
     marketdata.NewQuote().WithMark(mark).WithBid(bid).WithAsk(ask),
+    0,
 ); err != nil {
     panic(err)
 }
@@ -123,6 +128,7 @@ replaced, _ := param.NewPriceFromString("215")
 if err := marketData.Push(
     aaplID,
     marketdata.NewQuote().WithMark(replaced),
+    0,
 ); err != nil {
     panic(err)
 }
@@ -144,6 +150,8 @@ if len(execRejects) == 0 ||
 <!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_market_data.py -->
 ```python
+from datetime import timedelta
+
 import openpit
 import openpit.marketdata
 import openpit.pretrade.policies
@@ -157,6 +165,7 @@ aapl_id = market_data.register(aapl)
 market_data.push(
     aapl_id,
     openpit.marketdata.Quote(mark="200", bid="199.5", ask="200.5"),
+    timedelta(),
 )
 
 # Price from the top of book; AAPL overrides the global 100 bps slippage to
@@ -212,7 +221,7 @@ passed.reservation.commit()
 
 # Replace with a mark-only quote: bid and ask are gone, so BookTop can no
 # longer price a buy and the next market order is rejected.
-market_data.push(aapl_id, openpit.marketdata.Quote(mark="215"))
+market_data.push(aapl_id, openpit.marketdata.Quote(mark="215"), timedelta())
 rejected = engine.execute_pre_trade(order=market_buy())
 assert not rejected.ok
 assert rejected.rejects[0].code == openpit.pretrade.RejectCode.MARK_PRICE_UNAVAILABLE
@@ -244,7 +253,7 @@ const aaplId = marketData.register({
   underlyingAsset: "AAPL",
   settlementAsset: "USD",
 }).value;
-marketData.push(aaplId, { mark: "200", bid: "199.5", ask: "200.5" });
+marketData.push(aaplId, { mark: "200", bid: "199.5", ask: "200.5" }, 0);
 
 // Price from the top of book; AAPL overrides the global 100 bps slippage to
 // zero, so a buy is priced exactly at the ask.
@@ -284,7 +293,7 @@ if (reservation === undefined) {
 }
 reservation.commit();
 
-marketData.push(aaplId, { mark: "215" });
+marketData.push(aaplId, { mark: "215" }, 0);
 const rejected = engine.executePreTrade(marketBuy());
 if (rejected.ok || rejected.rejects[0]?.code !== "MarkPriceUnavailable") {
   throw new Error("BookTop must reject a quote without bid and ask");
@@ -302,6 +311,7 @@ if (rejected.ok || rejected.rejects[0]?.code !== "MarkPriceUnavailable") {
 #include <openpit/openpit.hpp>
 
 #include <cassert>
+#include <chrono>
 
 // A shared market-data service feeds the policy's market-order pricing.
 openpit::EngineBuilder builder(openpit::SyncPolicy::None);
@@ -323,7 +333,8 @@ assert(marketData.Push(aaplId,
                            .WithBid(
                                openpit::param::Price::FromString("199.5"))
                            .WithAsk(
-                               openpit::param::Price::FromString("200.5"))) ==
+                               openpit::param::Price::FromString("200.5")),
+                       std::chrono::nanoseconds::zero()) ==
        openpit::marketdata::RegisterStatus::Ok);
 
 // Price from the top of book; AAPL overrides the global 100 bps slippage to
@@ -370,7 +381,8 @@ first.reservation->Commit();
 // longer price a buy and the next market order is rejected.
 assert(marketData.Push(aaplId,
                        openpit::marketdata::Quote().WithMark(
-                           openpit::param::Price::FromString("215"))) ==
+                           openpit::param::Price::FromString("215")),
+                       std::chrono::nanoseconds::zero()) ==
        openpit::marketdata::RegisterStatus::Ok);
 openpit::pretrade::ExecuteResult second = engine.ExecutePreTrade(marketBuy());
 assert(!second.Passed());
@@ -387,6 +399,7 @@ assert(second.rejects[0].code ==
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_market_data.rs -->
 ```rust
 use std::sync::Arc;
+use std::time::Duration;
 
 use openpit::param::{
     AccountId, AdjustmentAmount, Asset, PositionSize, Price, Quantity, Side, TradeAmount,
@@ -433,6 +446,7 @@ market_data.push(
         .with_mark(Price::from_str("200")?)
         .with_bid(Price::from_str("199.5")?)
         .with_ask(Price::from_str("200.5")?),
+    Duration::ZERO,
 )?;
 
 // Price market orders from the top of book (ask for buys, bid for sells).
@@ -492,7 +506,11 @@ engine.execute_pre_trade(buy("1"))?.commit();
 
 // A full replace that carries only the mark drops bid and ask. With the
 // BookTop source there is no ask to price a buy, so it is rejected.
-market_data.push(aapl_id, Quote::new().with_mark(Price::from_str("215")?))?;
+market_data.push(
+    aapl_id,
+    Quote::new().with_mark(Price::from_str("215")?),
+    Duration::ZERO,
+)?;
 let rejects = match engine.execute_pre_trade(buy("1")) {
     Ok(_) => panic!("market buy must reject when the ask is missing"),
     Err(rejects) => rejects,

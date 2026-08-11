@@ -9,11 +9,21 @@ read/write API see [Market Data](Market-Data). For the threading model see
 
 ## Quote Freshness
 
-Each quote has a time-to-live. The service default is set at build time. Once a
-quote is older than its effective time-to-live a read reports it as absent, even
-though the instrument stays registered. Pushing a new quote restores visibility.
-An infinite time-to-live keeps the last quote visible until it is replaced or
-cleared.
+The operator sets the effective time-to-live, while the publisher supplies each
+quote's source age: the elapsed time from source observation to publication. A
+quote expires when its source age plus the time since publication reaches the
+effective lifetime. A source that observed a quote 20 ms ago publishes it with a
+20 ms source age; with a 50 ms lifetime, the quote is readable for only about
+30 ms after publication. Replaying an old quote therefore never makes it fresh.
+
+The service reads a quote and its effective TTL atomically, so one read cannot
+combine a quote from before publication with a lifetime set afterwards. TTL
+setters retain their existing meaning: they are the operator's instrument,
+account, group, and service-default controls, not a way to describe a quote's
+age. Once a quote reaches its effective time-to-live a read reports it as
+absent, even though the instrument stays registered. Publishing a new quote with
+its own source age restores visibility. An infinite time-to-live keeps the last
+quote visible until it is replaced or cleared.
 
 The effective TTL for a read is resolved per `(instrument, account, group)` by a
 cascade of eight tiers - see [TTL Cascade](#ttl-cascade) for the full order.
@@ -57,6 +67,7 @@ mark, _ := param.NewPriceFromString("200")
 if err := service.Push(
     aaplID,
     marketdata.NewQuote().WithMark(mark),
+    0,
 ); err != nil {
     panic(err)
 }
@@ -83,6 +94,7 @@ fresh, _ := param.NewPriceFromString("205")
 if err := service.Push(
     aaplID,
     marketdata.NewQuote().WithMark(fresh),
+    0,
 ); err != nil {
     panic(err)
 }
@@ -133,7 +145,7 @@ def read():
         openpit.marketdata.QuoteResolution.ACCOUNT_THEN_GROUP_THEN_DEFAULT,
     )
 
-service.push(aapl_id, openpit.marketdata.Quote(mark="200"))
+service.push(aapl_id, openpit.marketdata.Quote(mark="200"), timedelta())
 assert read() is not None
 
 # After the lifetime elapses the quote reads as absent.
@@ -141,7 +153,7 @@ time.sleep(0.08)
 assert read() is None
 
 # A fresh push restores visibility.
-service.push(aapl_id, openpit.marketdata.Quote(mark="205"))
+service.push(aapl_id, openpit.marketdata.Quote(mark="205"), timedelta())
 assert read() is not None
 ```
 
@@ -180,7 +192,7 @@ const read = () =>
     QuoteResolution.ACCOUNT_THEN_GROUP_THEN_DEFAULT(),
   );
 
-service.push(aaplId, { mark: "200" });
+service.push(aaplId, { mark: "200" }, 0);
 const fresh = read();
 
 // After the lifetime elapses, QuoteExpired preserves the stale snapshot.
@@ -198,7 +210,7 @@ try {
 }
 
 // A fresh push restores visibility.
-service.push(aaplId, { mark: "205" });
+service.push(aaplId, { mark: "205" }, 0);
 const restored = read();
 
 if (
@@ -260,7 +272,8 @@ auto read = [&]() -> std::optional<md::Quote> {
                       md::QuoteResolution::AccountThenGroupThenDefault);
 };
 
-assert(service.Push(aaplId, md::Quote().WithMark(Price::FromString("200"))) ==
+assert(service.Push(aaplId, md::Quote().WithMark(Price::FromString("200")),
+                    std::chrono::nanoseconds::zero()) ==
        md::RegisterStatus::Ok);
 assert(read().has_value());
 
@@ -269,7 +282,8 @@ std::this_thread::sleep_for(std::chrono::milliseconds(80));
 assert(!read().has_value());
 
 // A fresh push restores visibility.
-assert(service.Push(aaplId, md::Quote().WithMark(Price::FromString("205"))) ==
+assert(service.Push(aaplId, md::Quote().WithMark(Price::FromString("205")),
+                    std::chrono::nanoseconds::zero()) ==
        md::RegisterStatus::Ok);
 const std::optional<md::Quote> quote = read();
 assert(quote.has_value());
@@ -308,7 +322,11 @@ let read = |id| {
         .ok()
 };
 
-service.push(aapl_id, Quote::new().with_mark(Price::from_str("200")?))?;
+service.push(
+    aapl_id,
+    Quote::new().with_mark(Price::from_str("200")?),
+    Duration::ZERO,
+)?;
 assert!(read(aapl_id).is_some());
 
 // After the lifetime elapses the quote is hidden until the next push.
@@ -316,7 +334,11 @@ std::thread::sleep(Duration::from_millis(80));
 assert!(read(aapl_id).is_none());
 
 // A fresh push restores visibility.
-service.push(aapl_id, Quote::new().with_mark(Price::from_str("205")?))?;
+service.push(
+    aapl_id,
+    Quote::new().with_mark(Price::from_str("205")?),
+    Duration::ZERO,
+)?;
 let quote = read(aapl_id).expect("quote must be present");
 assert_eq!(quote.mark, Some(Price::from_str("205")?));
 ```
