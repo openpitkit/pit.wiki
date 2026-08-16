@@ -53,10 +53,12 @@ rvalue engines are rejected at compile time.
 
 - A fixed number of worker queues created up front. Go runs one goroutine per
   shard; C++ runs one worker thread per shard.
-- The account ID is hashed (Fibonacci mix) into one of the shards.
-- Routing is one multiply-shift per submit. There is no per-account map lookup;
-  synchronization is limited to ordering the submit against queue capacity and
-  stop.
+- Go hashes the full routing key - account, account-group, or engine-wide - by
+  independently mixing its numeric ID and kind. C++ hashes the account ID with
+  a Fibonacci mix.
+- Routing is one multiply-shift per submit. There is no per-routing-key map
+  lookup in Go or per-account map lookup in C++; synchronization is limited to
+  ordering the submit against queue capacity and stop.
 
 Strengths:
 
@@ -67,56 +69,71 @@ Strengths:
 Trade-offs:
 
 - A hot account saturates a single shard while the others stay idle.
-- No per-account observer signals (queue created/removed never fire).
-- Different accounts that hash to the same shard interleave through
-  the same channel.
+- No routing-queue created or removed observer signals (the shard queues exist
+  for the engine lifetime).
+- In Go, distinct routing keys that hash to the same shard interleave through
+  the same channel. In C++, different account IDs that hash to the same shard
+  interleave through the same channel.
 
 Pick `Sharded` when the active account set is broad and roughly balanced
-or when raw throughput per submit matters more than per-account
-isolation.
+or when raw throughput per submit matters more than routing-key isolation.
 
 ### Dynamic
 
 - Go: `asyncengine.NewBuilder(engine).Dynamic().MaxQueues(n).IdleCleanupAfter(d)`
 - C++: `TypedBuilder<Driver>(driver).Dynamic().MaxQueues(n).IdleCleanupAfter(d)`
 
-- Per-account queue created on first submit.
+- Go creates a queue on first submit for each account, account-group, or
+  engine-wide routing key. C++ creates a per-account queue.
 - A background cleanup worker retires queues that have been empty and
   untouched for `IdleCleanupAfter`.
-- `MaxQueues` caps the live queue count. In Go, submits for unknown accounts
-  past the cap return `ErrQueueLimit`. In C++, they return
-  `ErrorCode::QueueLimit`. `MaxQueues(0)` removes the cap.
+- `MaxQueues` caps the live queue count. In Go, the count includes account,
+  account-group, and engine-wide routing queues; submits for an unknown routing
+  key past the cap return `ErrQueueLimit`. In C++, the count covers per-account
+  queues and failures return `ErrorCode::QueueLimit`. `MaxQueues(0)` removes the
+  cap.
 
 Strengths:
 
-- Full per-account isolation: a slow account does not starve others
-  that happen to share a shard.
-- Per-account observer signals (`OnQueueCreated`, `OnQueueRemoved`,
-  per-account latency).
+- Full routing-key isolation in Go: a slow key does not starve others that
+  happen to share a shard. C++ provides the same isolation per account.
+- Routing-queue observer signals (`OnQueueCreated`, `OnQueueRemoved`, latency);
+  callback IDs are numeric projections and are not unique across routing kinds.
 - Memory scales with the active set rather than the total population.
 
 Trade-offs:
 
 - A synchronized map lookup on every submit.
 - A periodic cleanup worker.
-- Slightly higher per-account memory because each queue holds its own
-  bounded buffer and worker.
+- Slightly higher per-queue memory because each queue holds its own bounded
+  buffer and worker.
 
-Pick `Dynamic` when account activity is skewed, when you want per-account
-metrics, or when the population is large enough that statically
-allocating shards would be wasteful.
+Pick `Dynamic` when account activity is skewed, when routing-queue metrics with
+non-unique cross-kind numeric IDs are sufficient, or when the population is
+large enough that statically allocating shards would be wasteful.
 
 `MaxQueues` defaults to `runtime.NumCPU() * 32`, a value designed to be
 effectively non-restrictive on typical hosts while still bounding
-pathological growth (e.g. ephemeral per-request accounts). The limit counts
-account queues only: `MaxQueues(n)` permits n usable account queues, and
-`MaxQueues(1)` permits one. Override with `MaxQueues(0)` for unbounded growth.
+pathological growth (e.g. ephemeral per-request accounts). In Go, the limit
+counts all routing queues: `MaxQueues(n)` permits n usable account,
+account-group, or engine-wide queues in total. In C++, it counts account queues
+only. In both bindings, `MaxQueues(1)` permits one queue. Override with
+`MaxQueues(0)` for unbounded growth.
 
 ## Result Delivery: Future
 
-Every queued operation returns a future (`pkg/future` in Go,
-`openpit::asyncengine::Future<T>` in C++), resolved exactly once by a worker or
-synchronously when submission fails before queueing.
+Every asynchronous operation returns a future (`pkg/future` in Go,
+`openpit::asyncengine::Future<T>` in C++) that resolves exactly once. Ordinary
+validation and queue-submission failures may resolve synchronously. Not every
+failure before enqueue does: a call that hands off ownership of a handle for
+mandatory cleanup resolves only after that cleanup completes. This
+includes `AsyncRequest.Execute` and `AsyncRequest.Close`, plus the
+`AsyncReservation` and `AsyncDropCopyOperation` `Close`, `CommitAndClose`, and
+`RollbackAndClose` calls. A Go reentrancy refusal transfers no ownership: when
+the caller's context still carries an active lane marker for the target engine,
+the future resolves synchronously with `ErrReentrantLane` and no cleanup runs,
+leaving the handle with the caller. A context retained after its chain has
+finished no longer refuses.
 
 Go operations that mirror one return value use `future.Future[T]`; tuple-shaped
 operations use `future.Future2[A, B]`. C++ typed operations return
@@ -127,15 +144,30 @@ Drop copy carries the same accepted-or-rejected pair as the main stage:
 `Future<asyncengine::DropCopyOutcome<Driver>>` in C++, whose outcome holds a
 `std::shared_ptr<AsyncDropCopyOperation<Driver>>` and the rejects.
 
-As with reservations, the accepted value is an async wrapper, not the
-direct-engine handle. In both bindings, `AsyncDropCopyOperation` wraps the
-direct-engine drop-copy operation so finalization re-enters the producing
-account queue.
+The accepted reservation and drop-copy values are async wrappers, not
+direct-engine handles. In both bindings, `AsyncReservation` and
+`AsyncDropCopyOperation` wrap their direct-engine counterparts. Their terminal
+paths are `CommitAndClose`, `RollbackAndClose`, or `Close`, and finalization
+re-enters the producing account queue.
 
-The wrapper also forwards the operation snapshots: `Lock`,
-`AccountAdjustments`, `AccountBlock`, and `IsAccountBlocked`. These reads are
-synchronous and serialize with finalization on the same wrapper; they do not
-enqueue a separate engine call.
+Both wrappers synchronously forward `Lock` and `AccountAdjustments`. The
+drop-copy wrapper also forwards `AccountBlock` and `IsAccountBlocked`. These
+reads do not enqueue a separate engine call.
+
+Snapshot reads have three lifecycle states:
+
+- **Open:** a read proceeds. A read admitted while open completes before native
+  finalization starts.
+- **Finalizing:** a new read fails immediately with
+  `asyncengine.ErrFinalizationInProgress` in Go or
+  `openpit::FinalizationInProgressError` in C++. This signal is transient: it
+  does not transfer ownership, and the caller still owes a terminal call. For a
+  closing finalization, a later read does not become successful when
+  finalization finishes; it receives the terminal closed error instead.
+- **Closed:** Go returns `pretrade.ErrReservationClosed` or
+  `pretrade.ErrDropCopyOperationClosed`. C++ throws a plain `openpit::Error`
+  with the wrapper-specific closed message. This state is permanent: a later
+  non-closing finalization cannot reopen the wrapper.
 
 Go future operations:
 
@@ -146,10 +178,19 @@ Go future operations:
 - `f.Wait()` - channel that closes on resolution (for `select`).
 
 The future and the wrapped engine objects are decoupled: cancelling the
-context passed to `Await` does not stop the underlying engine call; it
-only stops the caller from waiting. In Go the future still owns any eventual
-drop-copy operation after cancellation; await it again or use `TryGet`, then
-commit or roll it back and close it. Abandoning the future is not a commit.
+context passed to `Await` does not stop the underlying engine call; it only
+stops the caller from waiting. In Go, call `Await` again or use `TryGet` after
+resolution and finish any caller-owned handle that eventually arrives:
+
+- `StartPreTrade` may yield an `AsyncRequest`; call `Execute` or `Close`. If
+  `Execute` accepts the order, finish the resulting `AsyncReservation` too.
+- `ExecutePreTrade` or `AsyncRequest.Execute` may yield an `AsyncReservation`;
+  call `CommitAndClose`, `RollbackAndClose`, or `Close`.
+- `ApplyDropCopy` may yield an `AsyncDropCopyOperation`; call
+  `CommitAndClose`, `RollbackAndClose`, or `Close`.
+
+Do not resubmit an engine operation merely because its `Await` was cancelled.
+Abandoning the future is not a commit or rollback.
 
 In C++, `Await()` returns the value or throws the carried async error on the
 waiting thread; `Await(timeout)` returns `std::nullopt` when the timeout expires.
@@ -224,12 +265,15 @@ Per-account correctness holds in both strategies: no two operations for
 the same account ever run inside the engine concurrently, and within one
 account every queued operation runs in submit order.
 
-Parallelism across *different* accounts depends on the strategy.
-`Dynamic` gives full per-account isolation, so distinct accounts are
-always processed in parallel. `Sharded` gives per-shard serialization:
-distinct accounts that hash to the same shard share one worker and are
-processed one after another (a hot account can block others on its
-shard). Neither relaxes the per-account invariant above.
+Go account operations use account routing keys. Account-group membership uses
+the first supplied account's key; group blocking and group currency operations
+use account-group routing keys; `UnblockAll` uses the engine-wide key.
+Parallelism across different routing keys depends on the strategy. `Dynamic`
+gives full routing-key isolation, so distinct keys are always processed in
+parallel. `Sharded` gives per-shard serialization: distinct keys that hash to
+the same shard share one worker and are processed one after another (a hot key
+can block others on its shard). The C++ facade has account routing only.
+Neither relaxes the per-account invariant above.
 
 The [Threading Contract](Threading-Contract) of the engine itself is
 respected end-to-end.
@@ -248,11 +292,14 @@ Finish every wrapper with `CommitAndClose`, `RollbackAndClose`, or `Close` when
 that lane matters.
 
 Finalizing through a wrapper does not change what a mutation finalizer owes the
-engine: it has no right to fail, and a failure arms the engine kill switch
-instead of failing the void call. Because every mutation a Go or C++ policy
-registers is a custom-policy mutation, that block covers every account, so the
-next queued pre-trade operation for any account resolves with a
-`SystemUnavailable` reject. Go can clear it in the lane with
+engine. In Go, mutation finalizers are void: a failure or panic is reported to
+core, arms the engine kill switch, and does not become an async finalizer future
+error. In C++, a callback exception both arms the kill switch and makes the
+async wrapper future fail with `ErrorCode::TaskFailed`. Because every mutation
+a Go or C++ policy registers is a custom-policy mutation, the block covers
+every account. Drop copy is not stopped by the block, and work already in
+flight on another lane may have passed the entry check before the switch was
+armed. Go can clear the block in the lane with
 `asyncEngine.Accounts().UnblockAll(ctx)`; in C++ clear it on the wrapped
 engine's own `Accounts()` handle. See
 [Account Blocking](Account-Blocking#mutation-finalizer-contract).
@@ -266,6 +313,13 @@ behave this way. The core would reject such an order with
 `MissingRequiredField` before any policy callback runs, so there is nothing to
 gain by queueing it. Existing account and account-group blocks do not prevent a
 queued drop copy from reaching the engine.
+
+Go also refuses an uninitialized `param.AccountGroupID` before queuing a direct
+account-group operation or a chain sourced by that group. Those paths return
+`ErrUninitializedAccountGroupID`. Handle `0` is a legal, initialized group that
+selects the global default currency tier, so an unset group must be rejected at
+the public boundary rather than caught lower in the engine. C++ has no
+equivalent error because it has no account-group routing lanes.
 
 The C++ typed facade is non-copyable but move-constructible. Its dispatch state
 keeps a stable address, so already-issued request and reservation wrappers stay
@@ -311,10 +365,12 @@ Available callbacks: `OnEnqueue`, `OnDequeue`, `OnComplete`,
 Observer callbacks are diagnostic only. In C++, exceptions thrown by an
 observer are ignored so observability cannot change queue or task semantics.
 
-Every callback carries the account ID the task was routed by, and that ID is
-always a real account: the dispatcher never queues work it cannot key and never
-substitutes a sentinel. `AccountID(0)` in a callback therefore means account
-zero, nothing else.
+Callback ID semantics differ by binding. In Go, each callback projects the
+routing key's numeric ID into `AccountID`: account lanes carry the account ID,
+account-group lanes carry the group ID, and the engine-wide lane carries 0.
+Equal numeric IDs are not unique across routing kinds, so `AccountID(0)` is not
+account-zero-only in Go. In C++, every callback ID is a real account ID, and
+`AccountID(0)` means account zero only.
 
 ## Example
 
@@ -357,8 +413,8 @@ func main() {
  }
 
  // Pick a dispatch strategy. Use Sharded for cheap routing across a
- // balanced account population; use Dynamic for per-account isolation
- // and per-account metrics.
+ // balanced routing-key population; use Dynamic for routing-key isolation
+ // and routing-queue metrics.
  async, err := asyncBuilder.Dynamic().
   MaxQueues(0).
   IdleCleanupAfter(5 * time.Minute).
@@ -448,6 +504,259 @@ Splitting a logical transaction into two `Submit` calls "surfaces"
 between them: tasks for the same account from elsewhere in the system
 can interleave between the two halves. To keep that boundary closed,
 bundle the work into a single `Submit` whose `fn` does both halves.
+
+## Chains
+
+Chains are a Go-binding feature that replaces the manual `Submit` pattern when
+one account-lane task must combine caller work with several engine operations.
+The C++ binding has no equivalent. `Chain(source, begin)` makes one
+`ChainBuilder[State]`: a `model.Order` source routes by that order's account
+and enables order-only steps, while a `param.AccountID` source enables report
+and account-adjustment steps. `begin` creates the one caller-owned `State`
+inside the account lane, with its type inferred from the function.
+
+Use named hook structs for operations that produce engine outcomes:
+`PreTradeHooks` (`OnRejected`, `OnReserved`), `DropCopyHooks` (`OnRejected`,
+`OnApplied`), `ExecutionReportHooks` (`Report`, `OnSettled`), and
+`AccountAdjustmentHooks` (`Adjustments`, `OnAdjusted`). `CheckOrder` and
+`Then` take functions directly. An accepted-operation hook returns
+`DecisionCommit` to apply the operation or `DecisionRollback` to end the
+chain. An unsupported decision also rolls the operation back and fails the
+chain.
+
+Hooks receive caller `State` plus only a narrow operation result, never an
+engine, driver, queue, future, or lifecycle object. `OperationResult`,
+`BlockingOperationResult`, and `DropCopyResult` are readable only while their
+hook runs; after that their reads return `ErrChainResultUnavailable`.
+`ApplyDropCopy` does not stop because an account was already blocked.
+`DropCopyResult.IsAccountBlocked` returns the apply-time blocked-state
+snapshot for the order account, including a block that existed before drop
+copy ran; the snapshot is captured before `ApplyDropCopy` returns and does
+not track later registry changes. `OrderCheckResult` keeps `Passed` and
+`Rejects` readable after its hook, but its operation reads have the same
+hook-only lifetime.
+
+A hook context retains the submitted context's values but not its cancellation
+or deadline. The submitted context bounds queue admission only.
+
+`Chain.CheckOrder` is the only asynchronous full-pipeline dry-run path.
+Start-stage dry run remains synchronous-only. A failed verdict itself does not
+end the chain. `Run` resolves a `ChainOutcome` with or without a terminal hook,
+and its `Err` agrees with the error returned by `Await` whenever `Await`
+returned an outcome. When `Await` returns `ctx.Err()` instead, it yields the zero
+`ChainOutcome` - status `ChainOutcomeUnknown`, no `Err`, `RetryUnsafe` false -
+and that outcome must not be interpreted. It reports only that the wait ended:
+waiting never cancels the chain, and the chain may still be running or may
+already have finished, so the caller re-awaits or uses `TryGet`. The
+outcome passed to `Finally` describes the chain before that hook runs; the
+outcome resolved into the future describes the whole run, including
+`Finally`.
+
+`Finally` returns a `ChainRunner`, and that runner's `Run` is the only way to
+run a chain with a terminal hook. `Finally` runs after a successful `begin` and
+a started chain - on completion, rejection, failure, or panic - after native
+cleanup and before the future resolves. If `begin` fails or panics, there is no
+State and `Finally` does not run. Validation and queue-submission failures, plus
+any pre-start abort including hard stop and idle-queue retirement or drain,
+invoke no chain callbacks: `Begin`, step hooks, and `Finally` do not run.
+`AsyncEngine` observer callbacks may still run. Mandatory cleanup cannot live
+in `Finally` alone. `Run` itself carries that guarantee: with or without a
+terminal hook, it resolves the `ChainOutcome` only after every engine call,
+hook, and required handle cleanup - a pending reservation or drop-copy
+operation is already rolled back and closed by the time the future resolves.
+
+A whole chain is one account-lane task, so its caller work and engine calls
+cannot interleave with other work for that account. It is not atomic across
+steps, so the caller tracks its own progress in `State`. `RetryUnsafe` is
+conservative: it reports that the chain entered an engine call that can
+change state, not that a mutation is known to have happened. It is
+meaningful on `ChainOutcomeCompleted`, `ChainOutcomeRejected`, and
+`ChainOutcomeFailed`; on a rejected or completed outcome it is the only
+signal that rerunning may be unsafe, because neither carries an error to wrap
+the sentinel in. It is not meaningful on `ChainOutcomeUnknown`, the zero value
+`Await` yields on `ctx.Err()`: its `RetryUnsafe: false` is never permission to
+rerun a chain that may still be running or may already have changed state.
+On a failed outcome, `Err` wraps `ErrChainRetryUnsafe` when the SDK cannot
+prove nothing changed. Rerunning is unsafe; the sentinel does not claim a
+mutation happened.
+
+In Go, submitting another operation to the same engine with a context that
+contains an active lane marker for that engine anywhere in its marker stack,
+including below inactive or other-engine inner markers, resolves its future with
+`ErrReentrantLane` rather than waiting on the hook's own lane. A retained
+context whose target-engine marker has become inactive no longer refuses. The
+marker is diagnostic only: caller code that supplies an unrelated context
+bypasses it. A hook must never synchronously re-enter the engine with any
+context, because its running chain occupies the account lane.
+
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
+```go
+package main
+
+import (
+ "context"
+ "fmt"
+ "log"
+
+ "go.openpit.dev/openpit"
+ "go.openpit.dev/openpit/asyncengine"
+ "go.openpit.dev/openpit/model"
+ "go.openpit.dev/openpit/param"
+ "go.openpit.dev/openpit/pretrade"
+ "go.openpit.dev/openpit/pretrade/policies"
+ "go.openpit.dev/openpit/reject"
+)
+
+func main() {
+ asyncBuilder, err := openpit.NewEngineBuilder().
+  AccountSync().
+  Builtin(policies.BuildOrderValidation()).
+  BuildAsync()
+ if err != nil {
+  log.Fatal(err)
+ }
+ async, err := asyncBuilder.Dynamic().Build()
+ if err != nil {
+  log.Fatal(err)
+ }
+ defer func() {
+  if err := async.StopGraceful(context.Background()); err != nil {
+   log.Printf("StopGraceful: %v", err)
+  }
+ }()
+
+ aapl, err := param.NewAsset("AAPL")
+ if err != nil {
+  log.Fatal(err)
+ }
+ usd, err := param.NewAsset("USD")
+ if err != nil {
+  log.Fatal(err)
+ }
+ accountID := param.NewAccountIDFromUint64(99224416)
+ instrument := param.NewInstrument(aapl, usd)
+ order := model.NewOrder()
+ orderOperation := order.EnsureOperationView()
+ orderOperation.SetAccountID(accountID)
+ orderOperation.SetInstrument(instrument)
+ orderOperation.SetSide(param.SideBuy)
+ quantity, err := param.NewQuantityFromString("100")
+ if err != nil {
+  log.Fatal(err)
+ }
+ orderOperation.SetTradeAmount(param.NewQuantityTradeAmount(quantity))
+ price, err := param.NewPriceFromString("185")
+ if err != nil {
+  log.Fatal(err)
+ }
+ orderOperation.SetPrice(price)
+
+ type state struct {
+  report          model.ExecutionReport
+  reservationLock pretrade.Lock
+  instrument      param.Instrument
+  accountID       param.AccountID
+  adjustmentCount int
+  settled         bool
+  persisted       bool
+ }
+
+ runner := asyncengine.Chain(order, func(context.Context) (*state, error) {
+  return &state{
+   accountID:  accountID,
+   instrument: instrument,
+  }, nil
+ }).
+  ExecutePreTrade(asyncengine.PreTradeHooks[*state]{
+   OnRejected: func(
+    context.Context,
+    *state,
+    []reject.Reject,
+   ) error {
+    return fmt.Errorf("pre-trade order was rejected")
+   },
+   OnReserved: func(
+    _ context.Context,
+    got *state,
+    result asyncengine.OperationResult,
+   ) (asyncengine.Decision, error) {
+    lock, err := result.Lock()
+    if err != nil {
+     return asyncengine.DecisionRollback, err
+    }
+    adjustments, err := result.AccountAdjustments()
+    if err != nil {
+     return asyncengine.DecisionRollback, err
+    }
+    got.reservationLock = lock
+    got.adjustmentCount = len(adjustments)
+    return asyncengine.DecisionCommit, nil
+   },
+  }).
+  ApplyExecutionReport(asyncengine.ExecutionReportHooks[*state]{
+   Report: func(
+    _ context.Context,
+    got *state,
+   ) (model.ExecutionReport, error) {
+    report := model.NewExecutionReport()
+    reportOperation := report.EnsureOperationView()
+    reportOperation.SetAccountID(got.accountID)
+    reportOperation.SetInstrument(got.instrument)
+    reportOperation.SetSide(param.SideBuy)
+    got.report = report
+    return report, nil
+   },
+   OnSettled: func(
+    _ context.Context,
+    got *state,
+    _ pretrade.PostTradeResult,
+   ) error {
+    got.settled = true
+    return nil
+   },
+  }).
+  Then(func(_ context.Context, got *state) error {
+   // Persist caller-owned metadata after the execution report settles.
+   got.persisted = true
+   return nil
+  }).
+  Finally(func(
+   _ context.Context,
+   got *state,
+   outcome asyncengine.ChainOutcome,
+  ) error {
+   if outcome.Status != asyncengine.ChainOutcomeCompleted {
+    return fmt.Errorf("chain finished with %v", outcome.Status)
+   }
+   log.Printf("settled=%t persisted=%t", got.settled, got.persisted)
+   return nil
+  })
+
+ chainFuture := runner.Run(context.Background(), async)
+ // context.Background cannot be cancelled, so Await always yields a verdict
+ // and ChainOutcomeUnknown is unreachable here. With a bounded context,
+ // Unknown means only that the wait ended: the chain may still be running or
+ // may already have finished. Re-await with another caller-controlled context
+ // or use TryGet before interpreting the outcome.
+ outcome, err := chainFuture.Await(context.Background())
+ if outcome.Status == asyncengine.ChainOutcomeUnknown {
+  log.Fatal("chain Await() returned no outcome with a non-cancellable context")
+ }
+ if err != nil {
+  if outcome.RetryUnsafe {
+   log.Fatalf("chain failed and must not be retried: %v", err)
+  } else {
+   log.Fatalf("chain failed before retry became unsafe: %v", err)
+  }
+ }
+ log.Printf(
+  "chain status=%v retryUnsafe=%t",
+  outcome.Status,
+  outcome.RetryUnsafe,
+ )
+}
+```
 
 ## Lifecycle Notes
 

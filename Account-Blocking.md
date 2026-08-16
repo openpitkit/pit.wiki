@@ -132,9 +132,14 @@ engine-wide reach is what Go, Python, JavaScript, C++, and C policies get.
 
 The block is engine-owned and carries no account or account-group identifier.
 Nothing reports it to the caller that was finalizing; that caller learns the
-ordinary way, when the next pre-trade request is rejected with
-`SystemUnavailable`. Clear it with
-[the engine-wide unblock](#engine-wide-blocking).
+ordinary way, on a later pre-trade request. After the engine-wide block is
+armed, an ordinary pre-trade request is rejected; the resulting reject carries
+the recorded cause of the first applicable block - account, then account-group,
+then engine-wide - so it carries the engine's recorded `SystemUnavailable`
+mutation-finalizer cause only when neither narrower block applies. A narrower
+block may itself carry `SystemUnavailable`, so the reject code alone does not
+identify the block. Clear the engine-wide block with [the engine-wide
+unblock](#engine-wide-blocking).
 
 The contract holds on every pipeline - pre-trade reservation finalization,
 drop-copy operation finalization, compensation of a fatal drop-copy evaluation
