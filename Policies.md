@@ -263,8 +263,9 @@ and `incoming`. A reserve moves the outflow amount from `available` to `held`
 and simultaneously records the expected inflow on the acquiring leg as
 `incoming` (buy: base asset quantity; priced sell: settlement proceeds). A fill
 consumes `held` and credits the acquired asset to `available`, reducing
-`incoming` by the filled amount. A cancel releases the unfilled remainder from
-both `held` and `incoming`. The `incoming` bucket is informational only and
+`incoming` by the filled amount. A final report releases the reservation
+remainder the caller supplies on it, from both `held` and `incoming`; the engine
+derives no remainder of its own. The `incoming` bucket is informational only and
 never gates orders. Balances are seeded only through the
 [account adjustment](Account-Adjustments) pipeline.
 

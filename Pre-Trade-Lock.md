@@ -60,16 +60,39 @@ process any execution report. When a fill or cancel arrives, the policy reads th
 lock price for its group and reconciles both the outflow and the incoming legs
 against it:
 
-- On a **fill**:
-  - Outflow leg: `lock_price × filled_quantity` is consumed from `held` and the
-    acquired asset is credited to `available`, with any price improvement
-    returned.
-  - Incoming leg: the acquiring asset's `incoming` is reduced by the filled
-    quantity (buys: base units; sells: `lock_price × filled_quantity` in
-    settlement units).
-- On a **cancel/partial**, `lock_price × leaves_quantity` is released from
-  `held` back to `available`, and the corresponding `incoming` is reduced by
-  the same unfilled portion.
+- On a **fill**, for a non-negative lock price:
+  - Outflow leg: buys consume `lock_price × filled_quantity` from settlement
+    `held` and return the price improvement
+    `(lock_price - fill_price) × filled_quantity` to `available`, negative
+    when the fill was worse than the lock; sells consume `filled_quantity`
+    from underlying `held`.
+  - Incoming leg: buys credit base `available` with `filled_quantity` and
+    reduce base `incoming` by the same; sells credit settlement `available`
+    with `fill_price × filled_quantity` and reduce settlement `incoming` by
+    `lock_price × filled_quantity`.
+
+  With a negative lock price, a sell also consumes settlement `held` instead of
+  settlement `incoming`, while a buy consumes no settlement `held`.
+
+- On any report that is final and carries a non-zero
+  `remaining_reserved_quantity`, a release runs in addition to any fill on the
+  same report. For a non-negative lock price:
+  - Outflow leg: buys release
+    `lock_price × remaining_reserved_quantity` from settlement `held` back to
+    `available`; sells release `remaining_reserved_quantity` from underlying
+    `held` back to `available`.
+  - Incoming leg: the acquiring asset's `incoming` is reduced by the reserved
+    remainder (buys: `remaining_reserved_quantity` in base units; sells:
+    `lock_price × remaining_reserved_quantity` in settlement units).
+
+  With a negative lock price, a sell also releases settlement `held` instead of
+  settlement `incoming`, while a buy releases no settlement `held`.
+
+Like the lock, `remaining_reserved_quantity` is required input on every
+execution report. The caller calculates and supplies
+`remaining_reserved_quantity`; the engine releases exactly that quantity from
+the reservation on finalization. It is not the venue-reported remaining order
+quantity (FIX `LeavesQty`).
 
 An execution report - fill or cancel - that arrives **without** its lock price
 blocks the account with `MissingRequiredField`, for both buys and sells. The
@@ -182,10 +205,10 @@ reportOp.SetSide(param.SideBuy)
 report.SetOperation(reportOp)
 
 filledQty, _ := param.NewQuantityFromString("10")
-leaves, _ := param.NewQuantityFromString("0")
+remainingReservedQty, _ := param.NewQuantityFromString("0")
 fill := report.EnsureFillView()
 fill.SetLastTrade(model.NewExecutionReportTrade(price, filledQty))
-fill.SetLeavesQuantity(leaves)
+fill.SetRemainingReservedQuantity(remainingReservedQty)
 fill.SetLock(restored.Bytes())
 fill.SetIsFinal(true)
 
@@ -260,7 +283,7 @@ report = openpit.ExecutionReport(
             price=openpit.param.Price("200"),
             quantity=openpit.param.Quantity("10"),
         ),
-        leaves_quantity=openpit.param.Quantity("0"),
+        remaining_reserved_quantity=openpit.param.Quantity("0"),
         lock=restored,
         is_final=True,
     ),
@@ -329,7 +352,7 @@ const post = engine.applyExecutionReport({
   },
   fill: {
     lastTrade: { price: "200", quantity: "10" },
-    leavesQuantity: "0",
+    remainingReservedQuantity: "0",
     lock: restored,
     isFinal: true,
   },
@@ -427,7 +450,7 @@ openpit::model::Fill fill;
 fill.lastTrade =
     openpit::model::Trade(openpit::param::Price::FromString("200"),
                           openpit::param::Quantity::FromString("10"));
-fill.leavesQuantity = openpit::param::Quantity::FromString("0");
+fill.remainingReservedQuantity = openpit::param::Quantity::FromString("0");
 fill.isFinal = true;
 fill.lock = std::move(restored);
 
@@ -538,7 +561,7 @@ let report = WithExecutionReportOperation {
                 quantity: Quantity::from_str("10")?,
             }),
             fee: None,
-            leaves_quantity: Quantity::from_str("0")?,
+            remaining_reserved_quantity: Quantity::from_str("0")?,
             lock: restored,
             is_final: true,
         },

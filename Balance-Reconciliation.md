@@ -54,8 +54,9 @@ that changes how you reconcile it:
 - **The matching fill nets the reserve out through the execution report.** When
   the order fills, `apply execution report` reports `held` coming back down (and
   the acquired asset crediting `available`); it also reports `incoming` coming
-  back down on the acquiring leg. A cancel releases the unfilled remainder the
-  same way. Those are separate outcomes you reconcile normally.
+  back down on the acquiring leg. A final report releases the reservation
+  remainder the caller supplies on it, and reports that the same way. Those are
+  separate outcomes you reconcile normally.
 - **`incoming` is informational and never gates orders.** It does not factor into
   spendable capacity (`available + min(held, 0)`), so it never affects
   accept/reject decisions. Track it for position-awareness, but do not use it to

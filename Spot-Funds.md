@@ -45,9 +45,9 @@ building.
   top of book (`ask` for buys, `bid` for sells), with per-instrument slippage
   overrides that can be further narrowed to a specific account or
   [account group](Account-Groups).
-- **Full holdings lifecycle** - reserve on accept, consume on every fill,
-  release the unfilled remainder on the order's final report, all handled
-  automatically.
+- **Full holdings lifecycle** - reserve on accept, consume on every fill, and
+  release the reservation remainder the caller supplies on the order's final
+  report.
 - **Average entry price and position PnL** - tracked independently for each
   `(account, asset)` holdings slot and published with that asset.
 - **Account PnL** - one engine-computed accumulator per account, published
@@ -294,12 +294,16 @@ The policy moves funds between buckets across the order lifecycle:
    - settlement (USD): 2000 consumed from `held`; `available` credited with the
      fill proceeds (net of any price improvement).
    - base (AAPL): `available` credited with 10; `incoming` reduced by 10.
-3. **Cancel / partial** - when an order ends with an unfilled remainder, that
-   remainder is released from `held` back to `available`, and the corresponding
-   `incoming` on the acquiring leg is released. The release runs only on the
-   report that marks the order final and still reports a remaining quantity; an
+3. **Cancel / partial** - `remaining_reserved_quantity` is required input on
+   every execution report, like the lock. The caller calculates and supplies it
+   as the remainder of its own pre-trade reservation. This value is not the
+   venue-reported remaining order quantity (FIX `LeavesQty`). The release runs
+   only on a report that marks the order final and carries a non-zero remainder:
+   the engine releases exactly that remainder from `held` back to `available`,
+   together with the corresponding `incoming` on the acquiring leg. An
    intermediate partial fill reconciles only what it filled and releases
-   nothing. A cancel after filling 4 of 10 units:
+   nothing. A cancel after filling 4 of 10 units supplies
+   `remaining_reserved_quantity = 6`:
    - settlement (USD): 6 × 200 = 1200 released from `held` back to `available`.
    - base (AAPL): `incoming` reduced by 6 (the unfilled remainder).
 
