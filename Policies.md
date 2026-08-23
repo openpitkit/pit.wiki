@@ -20,10 +20,15 @@ becomes active only when a barrier is explicitly configured for it.
 Common axes across built-in policies:
 
 - **Broker axis**: applies to all orders regardless of account or asset.
-- **Asset axis**: applies to all orders with a given settlement asset.
+- **Asset axis**: usually applies to all orders with a given settlement asset.
+  `OrderSizeLimitPolicy` is the exception: it resolves quantity by underlying
+  asset and notional by settlement asset; see
+  [OrderSizeLimitPolicy](#ordersizelimitpolicy).
 - **Account axis**: applies to all orders from a given account.
-- **Account+Asset axis**: applies to orders from a specific account and
-  settlement asset pair.
+- **Account+Asset axis**: usually applies to orders from a specific account and
+  settlement asset pair. `OrderSizeLimitPolicy` applies the same underlying /
+  settlement split within the account; see
+  [OrderSizeLimitPolicy](#ordersizelimitpolicy).
 
 An axis without a matching barrier never rejects the order. At least one
 axis must be configured; constructors return an error if all axes are empty.
@@ -714,37 +719,59 @@ instrument fields for an order that already executed.
 
 **What it controls (by axis):**
 
-- **Broker axis**: global hard cap applied to all orders. Additive - checked
-  in addition to other axes.
-- **Asset axis**: limit per settlement asset.
-- **Account+Asset axis**: limit per account and settlement asset pair.
+- **Broker axis**: global hard caps applied to every order, in addition to the
+  asset chains.
+- **Asset axis**: quantity caps are keyed by the instrument's underlying asset;
+  notional caps are keyed by its settlement asset.
+- **Account+Asset axis**: the same two keys, additionally scoped by account.
 
 There is no per-account (without asset) axis.
 
-**Override rule for the asset chain:** if an account+asset barrier is configured
-for a given pair, it overrides the asset barrier for that account. If no
-account+asset barrier exists but an asset barrier does, the asset barrier
-applies. If neither is configured, the axis does not check the order. The broker
-axis is always additive regardless of the asset chain outcome.
+Quantity and notional resolve independently. Quantity checks `(account,
+underlying asset)` first and then `underlying asset`; notional checks `(account,
+settlement asset)` first and then `settlement asset`. In either chain, a
+matching barrier that omits the metric is skipped and lookup continues. The
+first barrier that carries the metric supplies that asset-chain cap, so omitting
+a cap never removes a cap configured farther down the chain.
 
-When both an asset-chain axis and the broker axis reject the same order, the
-asset-chain reject is returned first.
+The broker axis is additive, not another level of either lookup chain. Each cap
+on the broker barrier remains in force for every order alongside the selected
+asset-chain cap. An asset or account+asset barrier therefore cannot widen a cap
+above the broker default for one asset.
+
+When both an asset-chain axis and the broker axis reject the same order, only
+the asset-chain reject is returned; the broker breach is not reported
+separately. When both selected asset-chain metrics fail, their combined reject
+names the asset that supplied each cap and has account scope if either selected
+cap is account-specific.
 
 **Limit parameters** (`OrderSizeLimit`):
 
-| Field          | Type     | Description                        |
-|----------------|----------|------------------------------------|
-| `max quantity` | Quantity | maximum quantity per order         |
-| `max notional` | Volume   | maximum notional value per order   |
+| Field          | Type                | Description                      |
+|----------------|---------------------|----------------------------------|
+| `max quantity` | Quantity (optional) | maximum quantity per order       |
+| `max notional` | Volume (optional)   | maximum notional value per order |
 
-For a volume-based `trade amount`, notional is taken directly. For a
-quantity-based `trade amount`, notional is derived as `|price| * quantity`.
-`price` must be provided when this conversion is needed.
+The two caps are independent and at least one must be present in every limit.
+A capless limit is rejected during construction and by every runtime settings
+setter. An absent cap constrains nothing. A cap rejects an order whose value on
+that metric is above it, so a cap of zero rejects every order with a positive
+quantity or notional and admits one of exactly zero.
+
+Duplicate keys within an axis are rejected: an asset may appear only once on
+the asset axis, and an `(account, asset)` pair may appear only once on the
+account+asset axis. Put both caps for one key in the same barrier.
+
+For a quantity-based `trade amount`, quantity is taken directly and notional is
+derived as `|price| * quantity`. For a volume-based `trade amount`, notional is
+taken directly and quantity is derived from the volume and `|price|`. Only
+metrics with an applicable asset-chain or broker limit are resolved, and
+`price` must be provided only when one of those resolutions needs conversion.
 
 Required fields to populate:
 
-- `Order`: `instrument`, `trade amount`, `account id` (when account+asset axes
-  are configured), `price` (when quantity-to-notional conversion is needed)
+- `Order`: `instrument`, `trade amount`, `account id`, `price` (only when an
+  applicable limit needs quantity/notional conversion)
 - `Execution Report`: none
 
 Rejects:
@@ -755,7 +782,7 @@ Rejects:
 - Notional exceeded
   Code: `OrderNotionalExceedsLimit`
   Reason: `order notional exceeded`
-- Both exceeded
+- Both exceeded within the asset-chain check or within the broker-axis check
   Code: `OrderExceedsLimit`
   Reason: `order size exceeded`
 - Missing `price` or failed size translation
@@ -769,28 +796,40 @@ Rejects:
 <!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
+aapl, err := param.NewAsset("AAPL")
 usd, err := param.NewAsset("USD")
-maxQty, err := param.NewQuantityFromString("100")
-maxNotional, err := param.NewVolumeFromString("50000")
+assetMaxQty, err := param.NewQuantityFromString("100")
+assetMaxNotional, err := param.NewVolumeFromString("50000")
+brokerMaxQty, err := param.NewQuantityFromString("500")
+brokerMaxNotional, err := param.NewVolumeFromString("100000")
 
+// Quantity is keyed by the underlying asset, notional by the
+// settlement asset; broker caps apply on top.
 engine, err := openpit.NewEngineBuilder().
 	NoSync().
 	Builtin(
 		policies.BuildOrderSizeLimit().
 			AssetBarriers(
 				policies.OrderSizeAssetBarrier{
-					SettlementAsset: usd,
+					Asset: aapl,
 					Limit: policies.OrderSizeLimit{
-						MaxQuantity: maxQty,
-						MaxNotional: maxNotional,
+						MaxQuantity: optional.Some(assetMaxQty),
+						MaxNotional: optional.None[param.Volume](),
+					},
+				},
+				policies.OrderSizeAssetBarrier{
+					Asset: usd,
+					Limit: policies.OrderSizeLimit{
+						MaxQuantity: optional.None[param.Quantity](),
+						MaxNotional: optional.Some(assetMaxNotional),
 					},
 				},
 			).
 			BrokerBarrier(
 				policies.OrderSizeBrokerBarrier{
 					Limit: policies.OrderSizeLimit{
-						MaxQuantity: maxQty,
-						MaxNotional: maxNotional,
+						MaxQuantity: optional.Some(brokerMaxQty),
+						MaxNotional: optional.Some(brokerMaxNotional),
 					},
 				},
 			),
@@ -808,6 +847,8 @@ engine, err := openpit.NewEngineBuilder().
 import openpit
 import openpit.pretrade.policies
 
+# Quantity is keyed by the underlying asset, notional by the
+# settlement asset; broker caps apply on top.
 engine = (
     openpit.Engine.builder()
     .no_sync()
@@ -817,16 +858,23 @@ engine = (
             openpit.pretrade.policies.OrderSizeAssetBarrier(
                 limit=openpit.pretrade.policies.OrderSizeLimit(
                     max_quantity=openpit.param.Quantity(100),
+                    max_notional=None,
+                ),
+                asset="AAPL",
+            ),
+            openpit.pretrade.policies.OrderSizeAssetBarrier(
+                limit=openpit.pretrade.policies.OrderSizeLimit(
+                    max_quantity=None,
                     max_notional=openpit.param.Volume(50000),
                 ),
-                settlement_asset="USD",
+                asset="USD",
             ),
         )
         .broker_barrier(
             openpit.pretrade.policies.OrderSizeBrokerBarrier(
                 limit=openpit.pretrade.policies.OrderSizeLimit(
-                    max_quantity=openpit.param.Quantity(100),
-                    max_notional=openpit.param.Volume(50000),
+                    max_quantity=openpit.param.Quantity(500),
+                    max_notional=openpit.param.Volume(100000),
                 ),
             ),
         )
@@ -851,14 +899,23 @@ import {
 } from "@openpit/engine/pretrade/policies";
 
 // Quantities and notionals cross as decimal strings.
+// Quantity is keyed by the underlying asset, notional by the
+// settlement asset; broker caps apply on top.
 const engine = Engine.builder()
   .builtin(
     buildOrderSizeLimit()
       .assetBarriers([
-        new OrderSizeAssetBarrier(new OrderSizeLimit("100", "50000"), "USD"),
+        new OrderSizeAssetBarrier(
+          new OrderSizeLimit("100", undefined),
+          "AAPL",
+        ),
+        new OrderSizeAssetBarrier(
+          new OrderSizeLimit(undefined, "50000"),
+          "USD",
+        ),
       ])
       .brokerBarrier(
-        new OrderSizeBrokerBarrier(new OrderSizeLimit("100", "50000")),
+        new OrderSizeBrokerBarrier(new OrderSizeLimit("500", "100000")),
       ),
   )
   .build();
@@ -873,17 +930,24 @@ const engine = Engine.builder()
 ```cpp
 namespace policies = openpit::pretrade::policies;
 
-const openpit::param::Quantity maxQty = openpit::param::Quantity::FromString("100");
-const openpit::param::Volume maxNotional = openpit::param::Volume::FromString("50000");
+const openpit::param::Quantity assetMaxQty = openpit::param::Quantity::FromString("100");
+const openpit::param::Volume assetMaxNotional = openpit::param::Volume::FromString("50000");
+const openpit::param::Quantity brokerMaxQty = openpit::param::Quantity::FromString("500");
+const openpit::param::Volume brokerMaxNotional = openpit::param::Volume::FromString("100000");
 
 openpit::EngineBuilder builder(openpit::SyncPolicy::None);
+// Quantity is keyed by the underlying asset, notional by the
+// settlement asset; broker caps apply on top.
 builder.Add(
     policies::OrderSizeLimitPolicy{}
         .AssetBarrier(policies::OrderSizeAssetBarrier(
-            policies::OrderSizeLimit(maxQty, maxNotional),
+            policies::OrderSizeLimit::Quantity(assetMaxQty),
+            openpit::param::Asset("AAPL")))
+        .AssetBarrier(policies::OrderSizeAssetBarrier(
+            policies::OrderSizeLimit::Notional(assetMaxNotional),
             openpit::param::Asset("USD")))
         .BrokerBarrier(policies::OrderSizeBrokerBarrier(
-            policies::OrderSizeLimit(maxQty, maxNotional))));
+            policies::OrderSizeLimit::Both(brokerMaxQty, brokerMaxNotional))));
 const openpit::Engine engine = builder.Build();
 ```
 
@@ -910,21 +974,32 @@ use openpit::{
 type Report = WithExecutionReportOperation<WithFinancialImpact<()>>;
 let engine = Engine::builder::<OrderOperation, Report, ()>()
     .no_sync()
+    // Quantity is keyed by the underlying asset, notional by the
+    // settlement asset; broker caps apply on top.
     .pre_trade(OrderSizeLimitPolicy::<NoLocking>::new(
         OrderSizeLimitSettings::new(
             Some(OrderSizeBrokerBarrier {
                 limit: OrderSizeLimit {
-                    max_quantity: Quantity::from_str("100")?,
-                    max_notional: Volume::from_str("50000")?,
+                    max_quantity: Some(Quantity::from_str("500")?),
+                    max_notional: Some(Volume::from_str("100000")?),
                 },
             }),
-            [OrderSizeAssetBarrier {
-                limit: OrderSizeLimit {
-                    max_quantity: Quantity::from_str("100")?,
-                    max_notional: Volume::from_str("50000")?,
+            [
+                OrderSizeAssetBarrier {
+                    limit: OrderSizeLimit {
+                        max_quantity: Some(Quantity::from_str("100")?),
+                        max_notional: None,
+                    },
+                    asset: Asset::new("AAPL")?,
                 },
-                settlement_asset: Asset::new("USD")?,
-            }],
+                OrderSizeAssetBarrier {
+                    limit: OrderSizeLimit {
+                        max_quantity: None,
+                        max_notional: Some(Volume::from_str("50000")?),
+                    },
+                    asset: Asset::new("USD")?,
+                },
+            ],
             [],
         )?,
     ))

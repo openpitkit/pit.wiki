@@ -184,16 +184,28 @@ func main() {
  if err != nil {
   log.Fatal(err)
  }
+ aapl, err := param.NewAsset("AAPL")
+ if err != nil {
+  log.Fatal(err)
+ }
 
  lowerBound, err := param.NewPnlFromString("-1000")
  if err != nil {
   log.Fatal(err)
  }
- maxQty, err := param.NewQuantityFromString("500")
+ brokerMaxQty, err := param.NewQuantityFromString("500")
  if err != nil {
   log.Fatal(err)
  }
- maxNotional, err := param.NewVolumeFromString("100000")
+ brokerMaxNotional, err := param.NewVolumeFromString("100000")
+ if err != nil {
+  log.Fatal(err)
+ }
+ assetMaxQty, err := param.NewQuantityFromString("200")
+ if err != nil {
+  log.Fatal(err)
+ }
+ assetMaxNotional, err := param.NewVolumeFromString("50000")
  if err != nil {
   log.Fatal(err)
  }
@@ -223,21 +235,30 @@ func main() {
     ),
   ).
   Builtin(
+   // Quantity is keyed by the underlying asset, notional by the
+   // settlement asset; broker caps apply on top.
    policies.BuildOrderSizeLimit().
     AssetBarriers(
      policies.OrderSizeAssetBarrier{
-      SettlementAsset: usd,
+      Asset: aapl,
       Limit: policies.OrderSizeLimit{
-       MaxQuantity: maxQty,
-       MaxNotional: maxNotional,
+       MaxQuantity: optional.Some(assetMaxQty),
+       MaxNotional: optional.None[param.Volume](),
+      },
+     },
+     policies.OrderSizeAssetBarrier{
+      Asset: usd,
+      Limit: policies.OrderSizeLimit{
+       MaxQuantity: optional.None[param.Quantity](),
+       MaxNotional: optional.Some(assetMaxNotional),
       },
      },
     ).
     BrokerBarrier(
      policies.OrderSizeBrokerBarrier{
       Limit: policies.OrderSizeLimit{
-       MaxQuantity: maxQty,
-       MaxNotional: maxNotional,
+       MaxQuantity: optional.Some(brokerMaxQty),
+       MaxNotional: optional.Some(brokerMaxNotional),
       },
      },
     ),
@@ -251,10 +272,6 @@ func main() {
  // 2. Check an order.
  order := model.NewOrder()
  op := order.EnsureOperationView()
- aapl, err := param.NewAsset("AAPL")
- if err != nil {
-  log.Fatal(err)
- }
  op.SetInstrument(param.NewInstrument(aapl, usd))
  op.SetAccountID(param.NewAccountIDFromUint64(99224416))
  op.SetSide(param.SideBuy)
@@ -355,8 +372,10 @@ import openpit
 import openpit.pretrade.policies
 
 # 1. Build the engine (one time at the platform initialization).
-max_qty = openpit.param.Quantity("500")
-max_notional = openpit.param.Volume("100000")
+broker_max_qty = openpit.param.Quantity("500")
+broker_max_notional = openpit.param.Volume("100000")
+asset_max_qty = openpit.param.Quantity("200")
+asset_max_notional = openpit.param.Volume("50000")
 engine = (
     openpit.Engine.builder()
     .no_sync()
@@ -382,22 +401,31 @@ engine = (
         )
     )
     .builtin(
+        # Quantity is keyed by the underlying asset, notional by the
+        # settlement asset; broker caps apply on top.
         openpit.pretrade.policies.build_order_size_limit()
         .broker_barrier(
             openpit.pretrade.policies.OrderSizeBrokerBarrier(
                 limit=openpit.pretrade.policies.OrderSizeLimit(
-                    max_quantity=max_qty,
-                    max_notional=max_notional,
+                    max_quantity=broker_max_qty,
+                    max_notional=broker_max_notional,
                 ),
             )
         )
         .asset_barriers(
             openpit.pretrade.policies.OrderSizeAssetBarrier(
                 limit=openpit.pretrade.policies.OrderSizeLimit(
-                    max_quantity=max_qty,
-                    max_notional=max_notional,
+                    max_quantity=asset_max_qty,
+                    max_notional=None,
                 ),
-                settlement_asset="USD",
+                asset="AAPL",
+            ),
+            openpit.pretrade.policies.OrderSizeAssetBarrier(
+                limit=openpit.pretrade.policies.OrderSizeLimit(
+                    max_quantity=None,
+                    max_notional=asset_max_notional,
+                ),
+                asset="USD",
             ),
         )
     )
@@ -527,13 +555,19 @@ ready.builtin(
   ),
 );
 
+// Quantity is keyed by the underlying asset, notional by the
+// settlement asset; broker caps apply on top.
 ready.builtin(
   buildOrderSizeLimit()
     .brokerBarrier(
       new OrderSizeBrokerBarrier(new OrderSizeLimit("500", "100000")),
     )
     .assetBarriers([
-      new OrderSizeAssetBarrier(new OrderSizeLimit("500", "100000"), "USD"),
+      new OrderSizeAssetBarrier(new OrderSizeLimit("200", undefined), "AAPL"),
+      new OrderSizeAssetBarrier(
+        new OrderSizeLimit(undefined, "50000"),
+        "USD",
+      ),
     ]),
 );
 
@@ -633,7 +667,6 @@ if (result.accountBlocks.length > 0) {
 #include <iostream>
 
 namespace policies = openpit::pretrade::policies;
-using openpit::param::Asset;
 using openpit::param::Fee;
 using openpit::param::Pnl;
 using openpit::param::Price;
@@ -641,8 +674,10 @@ using openpit::param::Quantity;
 using openpit::param::Volume;
 
 int main() {
-  const Quantity maxQty = Quantity::FromString("500");
-  const Volume maxNotional = Volume::FromString("100000");
+  const Quantity brokerMaxQty = Quantity::FromString("500");
+  const Volume brokerMaxNotional = Volume::FromString("100000");
+  const Quantity assetMaxQty = Quantity::FromString("200");
+  const Volume assetMaxNotional = Volume::FromString("50000");
 
   // 1. Build the engine (one time at the platform initialization).
   openpit::EngineBuilder builder(openpit::SyncPolicy::None);
@@ -658,12 +693,17 @@ int main() {
           policies::RateLimit(/*maxOrders=*/100,
                               /*windowNanoseconds=*/1'000'000'000))));
 
+  // Quantity is keyed by the underlying asset, notional by the
+  // settlement asset; broker caps apply on top.
   builder.Add(
       policies::OrderSizeLimitPolicy{}
           .BrokerBarrier(policies::OrderSizeBrokerBarrier(
-              policies::OrderSizeLimit(maxQty, maxNotional)))
+              policies::OrderSizeLimit::Both(brokerMaxQty, brokerMaxNotional)))
           .AssetBarrier(policies::OrderSizeAssetBarrier(
-              policies::OrderSizeLimit(maxQty, maxNotional),
+              policies::OrderSizeLimit::Quantity(assetMaxQty),
+              openpit::param::Asset("AAPL")))
+          .AssetBarrier(policies::OrderSizeAssetBarrier(
+              policies::OrderSizeLimit::Notional(assetMaxNotional),
               openpit::param::Asset("USD"))));
 
   const openpit::Engine engine = builder.Build();
@@ -774,6 +814,7 @@ use openpit::storage::NoLocking;
 use openpit::{Engine, Instrument};
 
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
+let aapl = Asset::new("AAPL")?;
 let usd = Asset::new("USD")?;
 
 // 1. Build the engine builder.
@@ -813,21 +854,32 @@ let engine = builder
     .pre_trade(OrderValidationPolicy::new())
     .pre_trade(pnl_policy)
     .pre_trade(rate_limit_policy)
+    // Quantity is keyed by the underlying asset, notional by the
+    // settlement asset; broker caps apply on top.
     .pre_trade(OrderSizeLimitPolicy::<NoLocking>::new(
         OrderSizeLimitSettings::new(
             Some(OrderSizeBrokerBarrier {
                 limit: OrderSizeLimit {
-                    max_quantity: Quantity::from_str("500")?,
-                    max_notional: Volume::from_str("100000")?,
+                    max_quantity: Some(Quantity::from_str("500")?),
+                    max_notional: Some(Volume::from_str("100000")?),
                 },
             }),
-            [OrderSizeAssetBarrier {
-                limit: OrderSizeLimit {
-                    max_quantity: Quantity::from_str("500")?,
-                    max_notional: Volume::from_str("100000")?,
+            [
+                OrderSizeAssetBarrier {
+                    limit: OrderSizeLimit {
+                        max_quantity: Some(Quantity::from_str("200")?),
+                        max_notional: None,
+                    },
+                    asset: aapl.clone(),
                 },
-                settlement_asset: usd.clone(),
-            }],
+                OrderSizeAssetBarrier {
+                    limit: OrderSizeLimit {
+                        max_quantity: None,
+                        max_notional: Some(Volume::from_str("50000")?),
+                    },
+                    asset: usd.clone(),
+                },
+            ],
             [],
         )?,
     ))
@@ -836,7 +888,7 @@ let engine = builder
 // 4. Check an order.
 let order = OrderOperation {
     instrument: Instrument::new(
-        Asset::new("AAPL")?,
+        aapl.clone(),
         usd.clone(),
     ),
     account_id: AccountId::from_u64(99224416),
@@ -897,7 +949,7 @@ let report = WithExecutionReportOperation {
     },
     operation: ExecutionReportOperation {
         instrument: Instrument::new(
-            Asset::new("AAPL")?,
+            aapl,
             usd,
         ),
         account_id: AccountId::from_u64(99224416),
