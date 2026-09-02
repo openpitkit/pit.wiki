@@ -540,14 +540,11 @@ counters are not deferred or rolled back specially for drop copy.
 - **Account+Asset axis**: limit per account and settlement asset pair. Uses a
   precise sliding-window log.
 
-**Caution:** `RateLimitAccountBarrier` and `RateLimitAccountAssetBarrier`
-reject with `scope = account` on breach. The engine records the affected
-account in its blocked-accounts registry on the first breach, which turns
-what would otherwise be a window-bound rate limit into an account block that
-persists until explicitly cleared. Choose these axes only when that escalation
-is intended; use the broker or asset axes (both reject with `scope = order`)
-when a transient cap is enough. A block recorded this way can be lifted via
-`accounts().unblock(account)` without rebuilding the engine.
+Every axis rejects with `scope = order`, including the account and
+account+asset axes. A breach refuses the current request and nothing more: the
+counter and its configured window decide when the account is admitted again,
+and no rate-limit axis records a block in the blocked-accounts registry.
+Choose an axis by what it should meter, not by how far its refusal reaches.
 
 All configured axes are incremented and checked on every call. Checks run in
 order: broker -> asset -> account -> account+asset.
@@ -571,9 +568,9 @@ Rejects:
   Reason: `rate limit exceeded: broker barrier`
 - Code: `RateLimitExceeded`, Scope: `order`
   Reason: `rate limit exceeded: asset barrier`
-- Code: `RateLimitExceeded`, Scope: `account`
+- Code: `RateLimitExceeded`, Scope: `order`
   Reason: `rate limit exceeded: account barrier`
-- Code: `RateLimitExceeded`, Scope: `account`
+- Code: `RateLimitExceeded`, Scope: `order`
   Reason: `rate limit exceeded: account+asset barrier`
 - Code: `MissingRequiredField`, Scope: `order`
   (when a required field cannot be read)
@@ -742,8 +739,9 @@ above the broker default for one asset.
 When both an asset-chain axis and the broker axis reject the same order, only
 the asset-chain reject is returned; the broker breach is not reported
 separately. When both selected asset-chain metrics fail, their combined reject
-names the asset that supplied each cap and has account scope if either selected
-cap is account-specific.
+names the asset that supplied each cap. Every barrier of this policy - broker,
+asset, and account+asset - rejects with `scope = order` and never blocks the
+account.
 
 **Limit parameters** (`OrderSizeLimit`):
 
@@ -1074,8 +1072,12 @@ Rejects:
 - First detection via account+asset barrier
   Code: `PnlKillSwitchTriggered`, Scope: `account`
   Reason: `pnl kill switch triggered: account + asset barrier`
-- All subsequent checks after the kill switch has triggered, replayed from the
-  account block the policy latched
+- Later requests after a pre-trade detection, replayed from the account block
+  the engine recorded from the triggering reject
+  Code: `AccountBlocked`, Scope: `account`
+  Reason and details: those of the triggering reject
+- Later requests after an `apply execution report` detection, replayed from the
+  `AccountBlock` the policy returned
   Code: `PnlKillSwitchTriggered`, Scope: `account`
   Reason: `pnl kill switch triggered`
 - Missing required field
