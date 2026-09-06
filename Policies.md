@@ -768,9 +768,10 @@ metrics with an applicable asset-chain or broker limit are resolved, and
 
 Required fields to populate:
 
-- `Order`: `instrument`, `account id` (only when the account+asset axis is
-  configured), `trade amount` (only when an applicable limit exists), `price`
-  (only when an applicable limit needs quantity/notional conversion)
+- `Order`: `instrument` (only when the asset or account+asset axis is
+  configured), `account id` (only when the account+asset axis is configured),
+  `trade amount` (only when an applicable limit exists), `price` (only when an
+  applicable limit needs quantity/notional conversion)
 - `Execution Report`: none
 
 Rejects:
