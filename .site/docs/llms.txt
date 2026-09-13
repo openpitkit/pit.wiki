@@ -35,11 +35,9 @@
   reservation lock data used for reconciliation.
 - [Non-Mutating Dry-Run](https://wiki.openpit.dev/Non-Mutating-Dry-Run/):
   probe pre-trade outcomes without changing engine state.
-- [Dynamic Policy Reconfiguration][dynamic-reconfig]: retune built-in policy
-  settings while the engine is running.
+- [Dynamic Policy Reconfiguration](https://wiki.openpit.dev/Dynamic-Policy-Reconfiguration/):
+  retune built-in policy settings while the engine is running.
 - [Market Data](https://wiki.openpit.dev/Market-Data/): shared quote cache,
   quote buckets, and read/write API.
 - [Account Adjustments](https://wiki.openpit.dev/Account-Adjustments/):
   non-trade adjustment batches and rollback behavior.
-
-[dynamic-reconfig]: https://wiki.openpit.dev/Dynamic-Policy-Reconfiguration/
