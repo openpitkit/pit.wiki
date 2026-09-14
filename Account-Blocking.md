@@ -26,10 +26,12 @@ also owns the [account group membership registry](Account-Groups).
 
 An `accounts` block gates **pre-trade** order evaluation only. The
 engine short-circuits the entire policy chain for every incoming order
-on the blocked account - no policy runs, and the caller receives an
-`AccountBlocked` reject immediately. Account adjustments (non-trade
-operations on balances and positions) continue to work regardless of
-block state; the block is strictly a pre-trade signal.
+on the blocked account - no policy runs. A block set by admin `block` or
+`block group` rejects with `AccountBlocked` immediately; a [restored persisted
+cause](#restore-a-persisted-cause) instead rejects with its recorded `policy`,
+`code`, `reason`, and `details`. Account adjustments (non-trade operations on
+balances and positions) continue to work regardless of block state; the block
+is strictly a pre-trade signal.
 
 Drop copy is the intentional exception. It applies an order that already
 happened, so existing account and account-group blocks do not gate it. Policies
@@ -54,6 +56,54 @@ recorded by the engine from a policy (for example a PnL limit). If the
 account is already blocked, calling `block` again is a no-op - the first
 reason is kept. Use `replace block reason` to change the reason of an
 existing block.
+
+### Restore a Persisted Cause
+
+After a restart, `block with cause(account, cause)` restores a persisted account
+block with its original `policy`, `code`, `reason`, `details`, and `user data`.
+Later pre-trade requests reject with that cause before any policy runs. Its
+transaction provenance is not restored, so rollback cannot remove it; only
+`unblock(account)` can.
+
+Persist the cause that later rejects on the account report, not the triggering
+pre-trade reject: a block latched from a pre-trade reject with `scope = account`
+keeps that reject's `policy`, `reason`, `details`, and `user data` but carries
+`code = AccountBlocked`; a post-trade or account-adjustment block is stored as
+returned.
+
+The first cause in the account's own slot wins. If that slot already has a
+cause, restore succeeds without changing it. A group or engine-wide block does
+not occupy the slot: restore adds the account cause, which is reported before
+the group and engine-wide causes. Restore is per account only. Restore a group
+with `block group(group, reason)`, whose cause always has the admin shape; an
+engine-wide block cannot be restored because no admin call raises one.
+
+Restore on a newly built engine before any pre-trade, account adjustment,
+execution report, drop copy, policy reconfiguration, or account-group change
+can record a block for that account, and wait for it to return before starting
+them. If an in-flight operation already holds a provisional cause, restore is a
+successful no-op; that operation's rollback can then remove its cause and leave
+the account unblocked.
+
+The cause needs a recognized reject code and valid UTF-8 strings. C returns
+`false` and writes `OpenPitParamError`; C++ sync throws `openpit::Error`; C++
+async fails its future with `asyncengine::ErrorCode::TaskFailed`; Go returns an
+error; Python raises `ValueError` or `OverflowError` when the cause is
+constructed with an unrecognized code or user data outside `0..2**64-1`, and
+`OverflowError` from `block_with_cause` itself only where the platform word is
+narrower than 64 bits; JavaScript throws `ParamError` or
+`RangeError` when the cause is constructed with an unrecognized code or
+out-of-range user data, and `AccountIdError` from `blockWithCause` itself for
+an invalid account identifier.
+
+| Language | Restore a persisted account-block cause |
+| --- | --- |
+| Go | `accounts.BlockWithCause(account, cause)`; on the async engine `asyncAccounts.BlockWithCause(ctx, account, cause)` |
+| Python | `accounts.block_with_cause(account, cause)` |
+| JavaScript | `accounts.blockWithCause(account, cause)` |
+| C++ | `accounts.BlockWithCause(account, cause)`; on the typed async engine `asyncAccounts.BlockWithCause(account, cause)` |
+| Rust | `accounts.block_with_cause(account, cause)` |
+| C | `openpit_engine_block_account_with_cause(engine, account_id, cause, out_error)` |
 
 ## By-Group Blocking (Live Predicate)
 
@@ -185,8 +235,10 @@ failed rather than how the cleanup failed.
 The reason is an operator-supplied free-text cause string. It may be empty;
 the SDK does not enforce non-emptiness. The reason is replayed in the
 `AccountBlocked` reject that the engine returns to the caller on every
-blocked pre-trade attempt. Enforcing a non-empty reason for operator
-accountability is the caller's responsibility.
+blocked pre-trade attempt. A restored cause instead replays its own `policy`,
+`code`, `reason`, and `details`, rather than the `AccountBlocked` admin shape.
+Enforcing a non-empty reason for operator accountability is the caller's
+responsibility.
 
 ## Examples
 

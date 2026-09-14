@@ -52,7 +52,10 @@ Exceptions are reserved for invalid API usage and unexpected callback failures:
 a type error for a wrong wrapper type, a value error for an invalid domain
 value such as an empty asset, and a runtime error for lifecycle misuse such as
 executing the same request twice. Admin account-blocking calls raise their own
-dedicated exception.
+dedicated exception. Constructing an `AccountBlock` raises `ValueError` for an
+unrecognized code and `OverflowError` for user data outside `0..2**64-1`;
+`block_with_cause` itself raises `OverflowError` only where the platform word
+is narrower than 64 bits.
 
 Custom policies must not raise for a normal risk decision - return a policy
 reject instead.

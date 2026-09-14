@@ -416,7 +416,10 @@ mechanics.
 
 This block is a reconcilable result of the same kind as a balance - it lives only
 in memory and is lost on restart - but it behaves differently and must be handled
-differently:
+differently. Record the cause that later rejects on that account report and,
+after restart, restore it with
+[`block with cause`](Account-Blocking#restore-a-persisted-cause) on a newly
+built engine before any operation can record a block for that account:
 
 - **It is not a `delta`.** A block is latching, binary state, not a signed
   number. There is nothing to sum. Reconcile it by recording the fact of the

@@ -84,10 +84,14 @@ code must not rely on thread-local OS state.
 
 ## User Data Ownership
 
-The `user data` fields on `Reject`, `Order`, `ExecutionReport`, and
-`AccountAdjustment` are opaque caller tokens. The SDK never
+The `user data` fields on `Reject`, `Order`, `ExecutionReport`,
+`AccountAdjustment`, and `AccountBlock` are opaque caller tokens. The SDK never
 inspects, dereferences, or frees them. Their lifetime, thread-safety, and
 meaning are entirely the caller's responsibility.
+
+`AccountBlock` user data is an opaque bit pattern and refers to nothing after a
+restart. In Go the token is an integer (`uintptr`) that the SDK carries
+verbatim, like every other binding's user-data token.
 
 ## Policy State
 

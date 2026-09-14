@@ -300,8 +300,8 @@ a Go or C++ policy registers is a custom-policy mutation, the block covers
 every account. Drop copy is not stopped by the block, and work already in
 flight on another lane may have passed the entry check before the switch was
 armed. Go can clear the block in the lane with
-`asyncEngine.Accounts().UnblockAll(ctx)`; in C++ clear it on the wrapped
-engine's own `Accounts()` handle. See
+`asyncEngine.Accounts().UnblockAll(ctx)`; in C++ the typed async engine uses
+`AsyncAccounts::UnblockAll`. See
 [Account Blocking](Account-Blocking#mutation-finalizer-contract).
 
 `ApplyDropCopy` uses the same account queue as every other operation for that
