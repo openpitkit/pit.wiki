@@ -119,19 +119,11 @@ find_package(OpenPit CONFIG REQUIRED)
 target_link_libraries(your_target PRIVATE OpenPit::openpit)
 ```
 
-##### Public microsoft/vcpkg registry
-
-The preferred path. The manifest above is the whole setup, because vcpkg
-resolves the package from the registry it already ships with. Ports land there
-through upstream review, so a fresh release becomes installable this way with a
-delay.
-
 ##### Managed OpenPit registry
 
 The [managed registry](https://github.com/openpitkit/vcpkg-registry) receives
-every release first. Use it when the release you need has not reached the
-public registry yet, or when pinning an exact version. The cost is one extra
-file next to the manifest, `vcpkg-configuration.json`:
+every release first and is the way to install OpenPit through vcpkg today. It
+takes one extra file next to the manifest, `vcpkg-configuration.json`:
 
 <!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/e2e/scripts/cpp-vcpkg.sh -->
@@ -150,6 +142,13 @@ file next to the manifest, `vcpkg-configuration.json`:
 
 This `baseline` is a commit of the managed registry, not of `microsoft/vcpkg`;
 every release note publishes the commit to use.
+
+##### Public microsoft/vcpkg registry
+
+Not available yet: the OpenPit port is in upstream review. Once it is accepted,
+the manifest above is the whole setup, because vcpkg already ships with this
+registry; new releases reach it with a delay, and the managed registry keeps
+getting them first.
 
 ### Rust
 
