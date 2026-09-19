@@ -40,6 +40,10 @@ Environment overrides:
 against a freshly built runtime; see
 [Building From Source](Building-From-Source).
 
+`openpit.RuntimeLibraryPath()` returns the path of the library the process
+loaded, the override or the extracted copy, so a host can check an operator-
+supplied path against what actually runs.
+
 The module uses cgo, so a C toolchain must be available when your project is
 built.
 
