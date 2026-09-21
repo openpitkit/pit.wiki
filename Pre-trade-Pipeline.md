@@ -52,6 +52,40 @@ apply execution report
 - Context seam: start-stage and main-stage callbacks both receive
   `Pre-trade context`. Operation payload (`order`) stays a separate callback
   argument.
+- Account seam: the engine reads the order's `account ID` once, when the
+  operation starts, and that one value is the operation's account everywhere
+  below.
+
+### The Operation Account
+
+The `account ID` is the one order field the engine reads for itself, because it
+is the routing and account-control key of the operation. It is read exactly
+once, when the operation starts, and the same value serves the blocked-set
+check, the `account control` carried by the pre-trade context, and any account
+block the operation records. The deferred `execute request` reuses it too: it
+re-checks the blocked set, which can move between the two stages, but never
+re-reads the account.
+
+`account ID` is supplied by an accessor the caller implements, and the engine
+does not assume that accessor answers twice the same. Reading it once is what
+keeps one operation on one account: an admission check cleared for one account
+can never be executed for another, an account-scope reject always blocks the
+account the policies evaluated, and a kill-switch block is never recorded
+against a bystander.
+
+An unreadable account is not fatal by itself: the operation proceeds unless the
+blocked set needs an account to clear it, which it does as soon as any account,
+group, or global block is armed, and unless a policy needs one. What it does
+remove is the ability to scope a failure. An account-scope mutation-finalizer
+failure has no account to land on and raises the engine-wide block instead,
+exactly as it does for an account that was never readable at all.
+
+A policy needing the account takes it from the pre-trade context rather than
+from the order. Reading the order again is a second, independent call into
+caller code, and what it returns is not the value this operation was admitted
+on. The context accessor is available to Rust policies; in the Go, Python, C++,
+and JavaScript bindings a custom policy still reads the order, so its accessor
+must return the same account throughout an operation.
 
 ### Drop Copy
 
@@ -63,10 +97,10 @@ compliance rejects are non-enforcing for this operation, but their mutations,
 locks, account adjustments, outcomes, and requested account-control operations
 are kept.
 
-The account ID is the one field the engine reads for itself, because it is the
-routing and account-control key of the operation. An order that cannot produce
-one fails immediately with `MissingRequiredField`, before any policy runs and
-before any other order field is touched. That reject carries its own cause -
+Drop copy reads [the operation account](#the-operation-account) at the same
+seam, and requires it. An order that cannot produce one fails immediately with
+`MissingRequiredField`, before any policy runs and before any other order field
+is touched. That reject carries its own cause -
 `drop-copy requires a readable account ID` - not the blocked-set wording used
 by ordinary pre-trade, because drop copy ignores blocks for admission and a
 stuck block is never the explanation. No account block of any kind is recorded.

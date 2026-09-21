@@ -2222,6 +2222,20 @@ This is the **account** group, distinct from the per-policy `policy group id`
 used by [Pre-Trade Lock](Pre-Trade-Lock); see
 [Account Groups](Account-Groups#account-groups-vs-policy-groups).
 
+## Reading the Operation Account
+
+The pre-trade context carries the operation's account itself, read from the
+order once when the operation started. That value is what the engine admitted
+the request on and what it blocks, so a policy needing the account takes it
+from the context: `ctx.account_id()` (Rust), which yields the order accessor's
+own error when that single read failed. Reading the order again is a second,
+independent call into caller code and answers for no particular operation. See
+[The Operation Account](Pre-trade-Pipeline#the-operation-account).
+
+The Go, Python, C++, and JavaScript contexts do not expose the accessor yet, so
+a custom policy in those languages reads the order. Its `account ID` accessor
+must then return the same account for every read within one operation.
+
 ## Related Pages
 
 - [Policies](Policies): built-in controls and policy catalog
