@@ -60,6 +60,9 @@ building.
   effective currency, the first in-scope barrier in the account -> group ->
   global cascade applies. See
   [Self-Computed PnL Kill Switch](#self-computed-pnl-kill-switch).
+- **Position limits** - optionally cap how far an order may push an account's
+  worst-case position in an asset, long or short, working orders included. See
+  [Position Limit](#position-limit).
 - **Negative and zero explicit prices** - negative prices are handled,
   including the rare cases where a sell *reserves* settlement instead of
   acquiring it. An ordinary Buy or Sell volume order at an explicit zero price
@@ -94,10 +97,10 @@ The `incoming` bucket is populated both by orders and by account adjustments.
 When an order is reserved, the acquiring leg's expected inflow is recorded as
 `incoming` in parallel with the outflow leg's `held` reservation: a buy records
 the base asset quantity it will receive as `incoming`; a priced sell records the
-settlement proceeds it will receive as `incoming`. This projection is purely
-informational - it never enters the solvency calculation and never gates any
-order. As the order fills or cancels, `incoming` is reduced to match; it
-converges to zero once the order is fully settled.
+settlement proceeds it will receive as `incoming`. This projection never enters
+the solvency calculation; it gates an order only through a configured
+[position limit](#position-limit). As the order fills or cancels, `incoming` is
+reduced to match; it converges to zero once the order is fully settled.
 
 Alongside the three buckets the policy derives an **average entry price** and a
 running **position PnL** for each `(account, asset)` holdings slot on a
@@ -1082,6 +1085,51 @@ the next tier. All three tiers are configurable at runtime through the
 [Dynamic Policy Reconfiguration - Spot Funds: Limit Mode](Dynamic-Policy-Reconfiguration#spot-funds-global-limit-mode)
 for code examples.
 
+## Position Limit
+
+A position limit caps an account's worst-case position in one asset on the side
+each order moves it toward. It is set per `(account, asset)` pair as a
+non-negative quantity `L`. The projection starts from the slot's recorded
+`available + held`, a negative `held` included, and adds the order's own net
+effect on the asset. Working orders count through what they reserved:
+
+- An order that raises the position is checked on the long side, with the
+  slot's open positive `incoming` added, and is rejected when that projection
+  goes above `L`.
+- An order that lowers the position is checked on the short side, with the
+  slot's open positive `held` subtracted, and is rejected when that projection
+  goes below `-L`.
+
+The bound is inclusive and exact-decimal, and only the side the order moves
+toward is checked - the limit is not a symmetric bound on the position. A zero
+limit rejects every order whose projection would move past zero in the
+direction it moves. A position already beyond `L`, for example after the limit
+was lowered, can still be reduced while that projection stays within the
+limit. A working market order counts with the amounts reserved when it was
+accepted; a later quote does not revalue it.
+
+The limit applies to every leg of an order whose asset carries one - the
+underlying and the settlement asset alike. For an instrument whose underlying
+equals its settlement asset, the order's net effect on that asset is judged
+once. A position the policy has never seen is zero. The projection reads the
+holdings slot as recorded, so an account adjustment that rewrites `held` or
+`incoming` is authoritative for the next check.
+
+A breach rejects the order with `PositionLimitExceeded` at `order` scope; the
+account is not blocked. A projection that cannot be computed exactly within the
+decimal range rejects with `ArithmeticOverflow` at `order` scope, and its
+details name the stage and the cause. The funds check on an asset runs before
+its position check, so an asset that fails both reports `InsufficientFunds`. A
+dry run returns the same verdict. Drop copy, account adjustments, and execution
+reports are never gated by the limit.
+
+No binding's builder takes a limit; Rust can also call
+`SpotFundsSettings::set_position_limit` before `SpotFundsPolicy::new`. On a
+running engine, pin, replace, or clear a limit per `(account, asset)` pair
+through the configurator; a change applies from the next order and does not
+re-evaluate open reservations - see
+[Dynamic Policy Reconfiguration - Spot Funds: Position Limit](Dynamic-Policy-Reconfiguration#spot-funds-position-limit).
+
 ## Self-Computed PnL Kill Switch
 
 Spot Funds can also gate an account on its own **realized PnL**, computed by the
@@ -1845,13 +1893,14 @@ what it can, publishes the outcomes, and blocks the account.
 | Code | Scope | When |
 |------|-------|------|
 | `InsufficientFunds` | `order` | The reservation exceeds spendable funds for the asset. Emitted only under [Enforce](#funds-limit-mode); TrackOnly never emits it. |
+| `PositionLimitExceeded` | `order` | The order's worst-case projected position in an asset, on the side the order moves toward, goes beyond its configured [position limit](#position-limit). The account is not blocked. |
 | `UnsupportedOrderType` | `order` | Market order received while in limit-only mode. |
 | `MarkPriceUnavailable` | `order` | An order - buy or sell - carries no price and no usable market-data price resolves for it: the instrument is not registered, no quote is available, the quote is stale, or the field the pricing source requires (`mark`, or `ask` / `bid` under `BookTop`) is absent from the quote. |
 | `OrderValueCalculationFailed` | `order` | The order value could not be produced: the slippage and pricing cascade failed to derive an effective price, the notional or derived quantity overflowed for the price and trade amount, or an ordinary Buy or Sell [volume order](#order-sizing) carried an explicit zero price. Drop copy is the sole zero-price exception and records zero-sized legs instead of rejecting. |
 | `MissingRequiredField` | `order`, `account` | `order`: a required order field - instrument, account ID, side, trade amount, or price - is absent, or a [drop-copy](#funds-limit-mode) order carries no price of its own. `account`: the account-adjustment balance asset is absent, or an execution report (fill or cancel) is missing a required field or the [pre-trade lock](Pre-Trade-Lock) price needed to reconcile its settlement legs. The lock price applies to both buys and sells. |
 | `InvalidFieldFormat` | `account` | Any account-adjustment field other than the balance asset could not be read as the type the policy requires. |
 | `AccountAdjustmentBoundsExceeded` | `account` | An account adjustment would move `balance`, `held`, or `incoming` outside the bounds carried by the same request. |
-| `ArithmeticOverflow` | `order`, `account` | Decimal arithmetic left the representable range. `order`: while holding or projecting a reservation leg. `account`: while applying an account adjustment, reconciling an execution report, or rolling a reservation back. No funds limit mode suppresses it. |
+| `ArithmeticOverflow` | `order`, `account` | Decimal arithmetic left the representable range or could not be computed exactly. `order`: while holding or projecting a reservation leg, or when a [position-limit](#position-limit) projection cannot be computed exactly. `account`: while applying an account adjustment, reconciling an execution report, or rolling a reservation back. No funds limit mode suppresses it. |
 | `PnlKillSwitchTriggered` | `account` | An account barrier has a currency different from the account's effective currency (reason `pnl barrier currency mismatch`), or an effective barrier resolves and its [PnL](#self-computed-pnl-kill-switch) is outside a configured bound or its PnL state is halted. |
 | `Other` | `account` | The pre-trade lock carries more than one price for the policy group - two `SpotFundsPolicy` instances share a policy group ID. |
 <!-- markdownlint-enable MD013 MD060 -->
@@ -1875,7 +1924,7 @@ with bundled [scenario tables](https://github.com/openpitkit/pit/tree/main/examp
 - [Market Data Pricing](Market-Data-Pricing) - feed live quotes for market-order
   pricing.
 - [Dynamic Policy Reconfiguration](Dynamic-Policy-Reconfiguration) - retune
-  barriers and force-set accumulated PnL at runtime.
+  barriers and position limits, and force-set accumulated PnL at runtime.
 - [Account Blocking](Account-Blocking) - lift a latched kill-switch block.
 - [Policies](Policies) - the full built-in policy catalog, including the
   standalone [PnlBoundsKillSwitchPolicy](Policies#pnlboundskillswitchpolicy).

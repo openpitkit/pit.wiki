@@ -10,12 +10,12 @@ accounts until it completes.
 
 A settings retune never resets live counters or accumulated state. A rate-limit
 barrier key that survives a replacement keeps counting in the same window.
-Rate-limit, order-size, and Spot Funds pricing, slippage, or limit-mode changes
-apply from the next order onward. Spot Funds P&L barrier retunes are immediate:
-the same call sweeps the affected known accounts, and a halted or breached
-account is blocked before configuration returns. Force-setting a P&L
-accumulator is immediate too; it is the explicit call covered in
-[Force-set Accumulated P&L](#force-set-accumulated-pl) below.
+Rate-limit, order-size, and Spot Funds pricing, slippage, limit-mode, or
+position-limit changes apply from the next order onward. Spot Funds P&L barrier
+retunes are immediate: the same call sweeps the affected known accounts, and a
+halted or breached account is blocked before configuration returns.
+Force-setting a P&L accumulator is immediate too; it is the explicit call
+covered in [Force-set Accumulated P&L](#force-set-accumulated-pl) below.
 
 ## How It Works
 
@@ -1525,6 +1525,30 @@ assert_eq!(rejects[0].reason, "spot funds insufficient");
 ```
 
 </details>
+
+## Spot Funds: Position Limit
+
+No binding's builder takes a [position limit](Spot-Funds#position-limit); the
+bindings pin, replace, or clear one at runtime per `(account, asset)` pair:
+
+- **Go**: `engine.Configure().SpotFundsPositionLimit(name, accountID, asset,
+  limit)`; `optional.None` clears.
+- **Python**: `engine.configure().spot_funds(name, position_limits=[...])` with
+  `SpotFundsPositionLimitEntry` items; each entry requires `limit`, and
+  `limit=None` clears.
+- **JavaScript**: `engine.configure().spotFunds(name, {
+  positionLimits: [...] })` with `SpotFundsPositionLimitEntry` items; each
+  entry requires `limit`, and `limit: null` clears.
+- **C++**: `engine.Configure().SpotFundsPositionLimit(name, accountId, asset,
+  limit)`; `std::nullopt` clears.
+- **C**: `openpit_engine_configure_spot_funds_position_limit`;
+  `has_limit = false` clears.
+- **Rust**: `settings.set_position_limit(account_id, asset, limit)` inside
+  `engine.configure().spot_funds(name, |settings| ...)`; `None` clears. The
+  same setter also works on `SpotFundsSettings` before `SpotFundsPolicy::new`.
+
+A change applies from the next order and does not re-evaluate open
+reservations.
 
 ## Related Pages
 

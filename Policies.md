@@ -270,9 +270,10 @@ and simultaneously records the expected inflow on the acquiring leg as
 consumes `held` and credits the acquired asset to `available`, reducing
 `incoming` by the filled amount. A final report releases the reservation
 remainder the caller supplies on it, from both `held` and `incoming`; the engine
-derives no remainder of its own. The `incoming` bucket is informational only and
-never gates orders. Balances are seeded only through the
-[account adjustment](Account-Adjustments) pipeline.
+derives no remainder of its own. The `incoming` bucket never enters the
+solvency check; it gates orders only through a configured position limit.
+Balances are seeded only through the [account adjustment](Account-Adjustments)
+pipeline.
 
 For configuration depth - market-order pricing, slippage, per-instrument
 overrides, and the holdings lifecycle - see the dedicated [Spot Funds](Spot-Funds)
@@ -297,6 +298,10 @@ page. To keep your own ledger aligned with the funds the policy moves, see
   applies, the post-trade report is processed and the account is then blocked;
   subsequent pre-trade requests are rejected - see
   [Spot Funds - Self-Computed PnL Kill Switch](Spot-Funds#self-computed-pnl-kill-switch)
+- Optionally caps how far an order may push an account's worst-case position
+  per asset, long or short, working orders included; a breach rejects the
+  order without blocking the account - see
+  [Spot Funds - Position Limit](Spot-Funds#position-limit)
 
 Required fields to populate:
 
@@ -308,6 +313,8 @@ Rejects:
 
 - Insufficient spendable funds
   Code: `InsufficientFunds`, Scope: `order`
+- Projected position beyond a configured position limit
+  Code: `PositionLimitExceeded`, Scope: `order`
 - Market order with no market-data bundle configured
   Code: `UnsupportedOrderType`, Scope: `order`
 - Market order priced from a stale or missing quote field; or a sell order with

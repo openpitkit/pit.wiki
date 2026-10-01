@@ -57,10 +57,12 @@ that changes how you reconcile it:
   back down on the acquiring leg. A final report releases the reservation
   remainder the caller supplies on it, and reports that the same way. Those are
   separate outcomes you reconcile normally.
-- **`incoming` is informational and never gates orders.** It does not factor into
-  spendable capacity (`available + min(held, 0)`), so it never affects
-  accept/reject decisions. Track it for position-awareness, but do not use it to
-  compute available-to-spend.
+- **`incoming` never gates funds.** It does not factor into spendable capacity
+  (`available + min(held, 0)`), so it never affects a funds decision. It gates
+  orders only through a configured
+  [position limit](Spot-Funds#position-limit), which counts open positive
+  `incoming` on the long side. Track it for position-awareness, but do not use
+  it to compute available-to-spend.
 
 If your durable ledger tracks only *settled* balances and leaves the
 `held`/`available` split to the engine, you can ignore the reservation outcome

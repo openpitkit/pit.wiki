@@ -53,7 +53,7 @@ code rather than on `reason` or `details` text.
 | `OrderExceedsLimit` | More than one order-size limit would be exceeded |
 | `OrderQtyExceedsLimit` | The requested quantity exceeds its limit |
 | `OrderNotionalExceedsLimit` | The requested notional exceeds its limit |
-| `PositionLimitExceeded` | A position limit would be exceeded |
+| `PositionLimitExceeded` | A position limit would be exceeded. `SpotFundsPolicy` emits it at `order` scope for a breached [position limit](Spot-Funds#position-limit) |
 | `ConcentrationLimitExceeded` | A concentration limit would be exceeded |
 | `LeverageLimitExceeded` | A leverage limit would be exceeded |
 | `OrderValueCalculationFailed` | The policy could not evaluate notional, cash flow, or derived quantity safely; this includes missing `price` when the policy needs it |
@@ -90,7 +90,7 @@ code rather than on `reason` or `details` text.
 | Code | Meaning |
 | --- | --- |
 | `SystemUnavailable` | The system cannot process the request right now |
-| `ArithmeticOverflow` | Exact decimal arithmetic exceeded the supported range during evaluation |
+| `ArithmeticOverflow` | Exact decimal arithmetic exceeded the supported range or could not be computed exactly during evaluation |
 | `Other` | A standard code does not describe the case precisely enough |
 
 `SystemUnavailable` is also the engine's own code for a failed mutation
