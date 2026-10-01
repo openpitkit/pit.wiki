@@ -43,6 +43,9 @@ The registry exposes three operations:
 - `group of` - read the account's current group, or nothing when it is
   ungrouped.
 
+[Account retirement](Account-Retirement) removes the retired account's group
+membership. It does not remove the group or its block.
+
 ### Atomic Batch Semantics
 
 Both `register group` and `unregister group` are **all-or-nothing** over the

@@ -42,6 +42,10 @@ Business rejects use the stable code constants exported by the reject package,
 for example the order-quantity-limit code when an order exceeds its configured
 cap.
 
+`RetireAccount` returns `*reject.AccountRetirementError` for a domain failure;
+its `Kind` distinguishes refusal from finalizer failure, and `Refusals` lists
+the refusing policies in registration order.
+
 ## Python
 
 Rejects are returned on the result objects of the start stage, the main stage,
@@ -173,6 +177,17 @@ Everything else is a dedicated error enum returned in a `Result`: engine
 construction, runtime reconfiguration, value-type construction and checked
 arithmetic, admin account blocking, account-group registration, and reference
 book registration each have their own. Production code paths do not panic.
+
+`Engine::retire_account` returns `AccountRetirementError::Refused` with policy
+refusals, or `AccountRetirementError::FinalizerFailed` when a commit finalizer
+fails.
+
+## C
+
+For account retirement, `openpit_engine_retire_account` reports domain failures
+through `OpenPitAccountRetirementError`. Its kind is `Refused` or
+`FinalizerFailed`; for a refusal, the error carries each policy name and
+refusal kind. See [Account Retirement](Account-Retirement).
 
 ## Related Pages
 

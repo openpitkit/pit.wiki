@@ -57,6 +57,9 @@ account is already blocked, calling `block` again is a no-op - the first
 reason is kept. Use `replace block reason` to change the reason of an
 existing block.
 
+[Account retirement](Account-Retirement) also clears the account's own block
+of any origin. Group-level and engine-wide blocks remain.
+
 ### Restore a Persisted Cause
 
 After a restart, `block with cause(account, cause)` restores a persisted account
@@ -193,7 +196,10 @@ unblock](#engine-wide-blocking).
 
 The contract holds on every pipeline - pre-trade reservation finalization,
 drop-copy operation finalization, compensation of a fatal drop-copy evaluation
-exit, and the account-adjustment batch - and on implicit finalization, where a
+exit, the account-adjustment batch, and
+[account retirement](Account-Retirement), where commit applies the removal for
+the first time and a commit-finalizer failure is also returned as
+`finalizer failed` - and on implicit finalization, where a
 handle released without `commit` or `rollback` rolls back and the block is the
 only channel left.
 

@@ -41,3 +41,5 @@
   quote buckets, and read/write API.
 - [Account Adjustments](https://wiki.openpit.dev/Account-Adjustments/):
   non-trade adjustment batches and rollback behavior.
+- [Account Retirement](https://wiki.openpit.dev/Account-Retirement/): remove
+  zero, unused account state and handle refusal.

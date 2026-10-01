@@ -21,6 +21,10 @@ Behavioral contract first, then language-specific examples.
   registering policy. See
   [Account Blocking - Mutation Finalizer Contract](Account-Blocking#mutation-finalizer-contract).
 
+[Account retirement](Account-Retirement) has a separate policy hook: check for
+zero, unused account state and register its removal for commit. The default
+hook declares that the policy holds no account-scoped state.
+
 For account-adjustment batch policy hooks, see
 [Account Adjustments](Account-Adjustments).
 
@@ -197,6 +201,9 @@ The Go SDK exposes:
   `pretrade.NewUnsafeFastClientPreTradePolicy`;
 - built-in native policies are registered via the `Builtin` builder method.
 
+Policies with account-scoped state implement the optional
+`pretrade.AccountRetirementPolicy` interface and its `RetireAccount` method.
+
 The post-trade hook returns account blocks and may push group-tagged
 account-adjustment and account-PnL outcomes into `pretrade.PostTradeAdjustments`
 and `pretrade.PostTradePnls`. The three channels are independent.
@@ -310,6 +317,9 @@ contracts:
 - main-stage callback receives: `&PreTradeContext`, `&Order`, `&mut Mutations`
 - account-adjustment callback receives: `&AccountAdjustmentContext`,
   `AccountId`, `&A`, `&mut Mutations`
+
+Implement `PreTradePolicy::retire_account` if the policy keeps account-scoped
+state; see [Account Retirement](Account-Retirement).
 
 ### Example: Custom Main-Stage Policy
 

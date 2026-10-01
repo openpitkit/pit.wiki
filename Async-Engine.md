@@ -268,6 +268,10 @@ account every queued operation runs in submit order.
 Go account operations use account routing keys. Account-group membership uses
 the first supplied account's key; group blocking and group currency operations
 use account-group routing keys; `UnblockAll` uses the engine-wide key.
+Go `AsyncEngine.RetireAccount` runs in the account's lane. The caller must still
+coordinate work submitted through other lanes or directly to the engine; see
+[Account Retirement](Account-Retirement).
+
 Parallelism across different routing keys depends on the strategy. `Dynamic`
 gives full routing-key isolation, so distinct keys are always processed in
 parallel. `Sharded` gives per-shard serialization: distinct keys that hash to
@@ -518,6 +522,9 @@ The C++ binding has no equivalent. `Chain(source, begin)` makes one
 and enables order-only steps, while a `param.AccountID` source enables report
 and account-adjustment steps. `begin` creates the one caller-owned `State`
 inside the account lane, with its type inferred from the function.
+
+`ChainBuilder.RetireAccount` retires the source account in that lane and runs
+its `OnRetired` hook; a hook error fails the chain after retirement succeeds.
 
 Use named hook structs for operations that produce engine outcomes:
 `PreTradeHooks` (`OnRejected`, `OnReserved`), `DropCopyHooks` (`OnRejected`,

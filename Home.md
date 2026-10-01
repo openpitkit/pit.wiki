@@ -81,6 +81,8 @@ directory of the main repository.
   accounts and account groups from outside a policy, including group-level live
   predicate semantics, the engine-wide block, and the mutation finalizer
   contract
+- [Account Retirement](Account-Retirement): Remove zero, unused account state
+  and learn when retirement is refused
 - [Policies](Policies): Start-stage and main-stage behavior, built-ins, and
   custom policies
 - [Spot Funds](Spot-Funds): Per-account funds policy - holdings lifecycle,
