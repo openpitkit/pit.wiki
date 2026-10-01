@@ -102,6 +102,17 @@ constant. Because no external input can forge it, a future cascading lookup can
 safely fall back from a specific account to its group and finally to this
 default group.
 
+An account group id left unset is not the default group. The account-group
+currency, market-data TTL and quote-publishing operations accept the default
+group as a target, so the engine cannot tell an unset id from a deliberate one;
+the bindings make sure an unset id never reaches it. In Go, the zero value
+`param.AccountGroupID{}` is uninitialized, and those operations reject it with
+`param.ErrUninitializedAccountGroupID`, as does a market-data read whose account
+info answers with it. In C++, `AccountGroupId` has no default constructor. Rust,
+Python and JavaScript have no unset value to begin with. In C the identifier is
+a plain integer, so a zero-initialized one is the default group: set it
+explicitly.
+
 ## Reading the Group from a Policy
 
 The engine contexts expose a lazy `account group` accessor for the bound

@@ -421,8 +421,10 @@ every group-scoped rule and TTL override that should have applied.
 How the failure is reported follows each language:
 
 - Go: `Service.Get` returns `ErrAccountGroupResolution`, an
-  `*AccountGroupResolutionError` carrying the recovered panic value;
-  `Service.GetOptional` yields nothing.
+  `*AccountGroupResolutionError` carrying the recovered panic value, or, when
+  `AccountGroup` answers with an uninitialized `param.AccountGroupID`, an `Err`
+  of `param.ErrUninitializedAccountGroupID`; `Service.GetOptional` yields
+  nothing.
 - Python: the exception raised by the `account_group` attribute is re-raised by
   the lookup that asked for it.
 - JavaScript: a throwing `accountGroup` getter propagates out of the read, and

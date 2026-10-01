@@ -316,10 +316,14 @@ queued drop copy from reaching the engine.
 
 Go also refuses an uninitialized `param.AccountGroupID` before queuing a direct
 account-group operation or a chain sourced by that group. Those paths return
-`ErrUninitializedAccountGroupID`. Handle `0` is a legal, initialized group that
-selects the global default currency tier, so an unset group must be rejected at
-the public boundary rather than caught lower in the engine. C++ has no
-equivalent error because it has no account-group routing lanes.
+`param.ErrUninitializedAccountGroupID`, the same error the synchronous
+account-group currency and market-data calls return; the synchronous
+registration and blocking calls leave an unset group to the engine, which
+rejects it as the reserved default group. Handle `0` is a legal, initialized
+group that selects the global default currency tier, so an unset group must be
+rejected at the public boundary rather than caught lower in the engine. C++ has
+no equivalent error: its `AccountGroupId` has no default constructor, so an
+unset group does not compile.
 
 The C++ typed facade is non-copyable but move-constructible. Its dispatch state
 keeps a stable address, so already-issued request and reservation wrappers stay
