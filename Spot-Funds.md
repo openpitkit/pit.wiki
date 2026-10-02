@@ -300,15 +300,34 @@ The policy moves funds between buckets across the order lifecycle:
 3. **Cancel / partial** - `remaining_reserved_quantity` is required input on
    every execution report, like the lock. The caller calculates and supplies it
    as the remainder of its own pre-trade reservation. This value is not the
-   venue-reported remaining order quantity (FIX `LeavesQty`). The release runs
+   venue-reported remaining order quantity (FIX `LeavesQty`). Never copy venue
+   leaves into it: for a volume order, they may be a money amount. The remainder
+   is always a quantity of the instrument's underlying asset, never a settlement
+   or money amount, including for volume orders. On every report, supply the
+   greater of zero and the reserved quantity minus all fill quantities recorded
+   for the order so far, including the fill on this report. The release runs
    only on a report that marks the order final and carries a non-zero remainder:
    the engine releases exactly that remainder from `held` back to `available`,
    together with the corresponding `incoming` on the acquiring leg. An
    intermediate partial fill reconciles only what it filled and releases
-   nothing. A cancel after filling 4 of 10 units supplies
+   nothing. It supplies the remainder after that fill. A final report supplies
+   the same remainder, whether cancelling a partially filled order or reporting
+   it fully filled. The remainder is never negative and is zero only once the
+   recorded fills reach or exceed the reserved quantity; a volume order reported
+   fully filled can still carry a positive remainder that must be released.
+   A cancel after filling 4 of 10 units supplies
    `remaining_reserved_quantity = 6`:
    - settlement (USD): 6 × 200 = 1200 released from `held` back to `available`.
    - base (AAPL): `incoming` reduced by 6 (the unfilled remainder).
+
+   For a volume order, use the quantity sized at the lock price during
+   reservation by the engine's decimal division (see
+   [Order Sizing](#order-sizing)), not a quantity re-derived from unspent volume
+   at fill prices. A buy of 1000 USD by volume at a lock price of 100 reserves
+   10 AAPL. A partial fill of 6 supplies 4 and releases nothing; a cancel then
+   supplies 4:
+   - settlement (USD): 4 × 100 = 400 released from `held` back to `available`.
+   - base (AAPL): `incoming` reduced by 4 (the unfilled remainder).
 
 Each step emits one outcome entry per asset it moved, in a fixed order: a buy
 emits settlement then underlying, a sell underlying then settlement. A leg that

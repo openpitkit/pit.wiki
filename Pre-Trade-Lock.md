@@ -93,6 +93,12 @@ execution report. The caller calculates and supplies
 `remaining_reserved_quantity`; the engine releases exactly that quantity from
 the reservation on finalization. It is not the venue-reported remaining order
 quantity (FIX `LeavesQty`).
+It is always a quantity of the instrument's underlying asset, never a
+settlement or money amount, including for volume orders sized at the lock
+price during reservation. Supply the greater of zero and the reserved quantity
+minus all fill quantities recorded for the order so far, including the fill on
+this report. See [Spot Funds](Spot-Funds#holdings-lifecycle) for the partial-fill
+and cancel cases.
 
 An execution report - fill or cancel - that arrives **without** its lock price
 blocks the account with `MissingRequiredField`, for both buys and sells. The
