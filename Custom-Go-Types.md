@@ -91,7 +91,9 @@ can read the typed payload freely without extending its lifetime.
 
 The same holds for the `pretrade.Context` handed to a policy hook: it is
 non-owning and callback-scoped, valid only for that call - do not retain it
-or use it after the hook returns.
+or use it after the hook returns. The `tx.Mutations` a hook receives follows
+the same rule; a `Push` on a retained value after the hook returned registers
+nothing and returns `tx.ErrMutationsExpired`.
 
 ## UnsafeFastClientPayloadCallbacks
 

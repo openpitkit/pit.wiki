@@ -34,9 +34,12 @@ Every stage hook receives a context as its first argument. How long that
 context stays usable is language-specific:
 
 - Go: the context itself is non-owning and callback-scoped - valid only for
-  that call; do not retain it or use it after the hook returns. An
-  `AccountControl` obtained from it remains valid through the reservation's
-  commit or rollback, or through finalization of a drop-copy operation, and may
+  that call; do not retain it or use it after the hook returns. The same holds
+  for the `tx.Mutations` a hook receives: a `Push` on it after the hook
+  returned registers nothing and returns `tx.ErrMutationsExpired`. An
+  `AccountControl` obtained from the context remains valid through the
+  reservation's commit or rollback, or through finalization of a drop-copy
+  operation, and may
   be captured by a mutation callback for deferred blocking; do not use it after
   that transaction completes. See
   [Custom Go Types](Custom-Go-Types).
