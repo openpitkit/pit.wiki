@@ -310,7 +310,9 @@ failures; expected business outcomes are returned as `Reject` /
 Rust exposes a unified trait for custom policies and caller-defined order
 contracts:
 
-- unified trait: `PreTradePolicy<Order, ExecutionReport, AccountAdjustment = ()>`
+- unified trait:
+  `PreTradePolicy<Order, ExecutionReport, AccountAdjustment, Sync>`, where
+  `Sync: SyncMode + ?Sized`
   - all stage hooks and account-adjustment callback with default no-op
   implementations (only `name` is required)
 - start-stage callback receives: `&PreTradeContext`, `&Order`
