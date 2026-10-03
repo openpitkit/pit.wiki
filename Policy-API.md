@@ -33,16 +33,12 @@ For account-adjustment batch policy hooks, see
 Every stage hook receives a context as its first argument. How long that
 context stays usable is language-specific:
 
-- Go: the context itself is non-owning and callback-scoped - valid only for
-  that call; do not retain it or use it after the hook returns. The same holds
-  for the `tx.Mutations` a hook receives: a `Push` on it after the hook
-  returned registers nothing and returns `tx.ErrMutationsExpired`. An
-  `AccountControl` obtained from the context remains valid through the
-  reservation's commit or rollback, or through finalization of a drop-copy
-  operation, and may
-  be captured by a mutation callback for deferred blocking; do not use it after
-  that transaction completes. See
-  [Custom Go Types](Custom-Go-Types).
+- Go: contexts, collectors, and `tx.Mutations` are callback-scoped - valid only
+  during the hook call; use after return fails with an error or a panic.
+  Engine-view model arguments are valid only during the hook too, with no such
+  guard. An `AccountControl` stays valid through its transaction's commit or
+  rollback. See [Custom Go Types](Custom-Go-Types#lifecycle--payload-contract)
+  for the full contract and copy rules.
 - Python: the context owns its state, so holding a reference is safe; the
   `AccountControl` it exposes still records a block only within its own
   pre-trade transaction, from the callback through that request's commit or

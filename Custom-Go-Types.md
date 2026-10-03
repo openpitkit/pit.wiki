@@ -89,11 +89,38 @@ releases it synchronously:
 All policy callbacks run synchronously within the same call, so policies
 can read the typed payload freely without extending its lifetime.
 
-The same holds for the `pretrade.Context` handed to a policy hook: it is
-non-owning and callback-scoped, valid only for that call - do not retain it
-or use it after the hook returns. The `tx.Mutations` a hook receives follows
-the same rule; a `Push` on a retained value after the hook returned registers
-nothing and returns `tx.ErrMutationsExpired`.
+The same holds for the `pretrade.Context`, `pretrade.PostTradeContext`,
+`accountadjustment.Context`, `pretrade.Result`, `pretrade.PostTradeAdjustments`,
+`pretrade.PostTradePnls`, `pretrade.AccountOutcomes`, and `tx.Mutations` handed
+to a policy hook: they are non-owning and callback-scoped, valid only during
+the hook call that received them. After return, or on a zero value, the
+pretrade collectors' push methods and
+`pretrade.Context.RecordDropCopyStartMutation` return
+`pretrade.ErrHookArgumentExpired`; `tx.Mutations.Push` with non-nil callbacks
+registers nothing and returns `tx.ErrMutationsExpired`; the other context
+methods panic.
+
+An `AccountControl` obtained from a context during a hook stays valid through
+the commit or rollback of the transaction the context belongs to - the
+reservation, the drop-copy operation, or the account-adjustment batch. It may
+be captured by a mutation callback for deferred blocking; do not use it after
+that transaction completes.
+
+Every `model.Order`, `model.ExecutionReport`, or `model.AccountAdjustment` hook
+argument is an engine-memory view valid only during the hook, except the order
+and report arguments of `ClientPreTradePolicy`, which are the caller's own
+payload objects. Copy engine-view data you keep inside the hook:
+
+- An engine report's `Values()` and `Fill()` still borrow the fill's
+  engine-owned pre-trade lock;
+  `model.NewExecutionReportFromValues(report.Values())` built inside the hook
+  is an independent deep copy.
+- `model.NewOrderFromValues(order.Values())` and
+  `model.NewAccountAdjustmentFromValues(adjustment.Values())` are not
+  independent copies: nested operation and margin values keep the engine's
+  string views. Copy leaf values instead: `Asset()`, `Instrument()`, and
+  `CollateralAsset()` return independent values, and scalar fields are plain
+  values.
 
 ## UnsafeFastClientPayloadCallbacks
 
