@@ -307,8 +307,13 @@ The policy moves funds between buckets across the order lifecycle:
    greater of zero and the reserved quantity minus all fill quantities recorded
    for the order so far, including the fill on this report. The release runs
    only on a report that marks the order final and carries a non-zero remainder:
-   the engine releases exactly that remainder from `held` back to `available`,
-   together with the corresponding `incoming` on the acquiring leg. An
+   at a non-negative lock price, a buy releases lock price × remainder from
+   settlement `held` back to `available` and reduces base `incoming` by the
+   remainder; a sell releases the remainder from base `held` back to `available`
+   and reduces settlement `incoming` by lock price × remainder. At a negative
+   lock price, a buy only reduces base `incoming`; a sell also releases
+   |lock price| × remainder from settlement `held` back to `available`, leaving
+   settlement `incoming` unchanged (see [Order Sizing](#order-sizing)). An
    intermediate partial fill reconciles only what it filled and releases
    nothing. It supplies the remainder after that fill. A final report supplies
    the same remainder, whether cancelling a partially filled order or reporting
