@@ -3,10 +3,20 @@
 > Documentation for Pit (Pre-trade Integrity Toolkit), an embeddable pre-trade
 > risk toolkit for trading systems.
 
+This wiki describes current development. For an installed SDK release, select
+that release's source tag and use its binding README, examples, and API. Do not
+assume a `main` link or an unversioned API reference matches the installed
+package.
+
 ## Start Here
 
+- [Integration route and AI coding prompt](https://wiki.openpit.dev/Getting-Started/#integration-route):
+  choose a language and version, run a first example, and connect the host
+  application's lifecycle responsibilities.
 - [Getting Started](https://wiki.openpit.dev/Getting-Started/): install the SDK
   and run a first end-to-end engine flow.
+- [Runtime Delivery](https://wiki.openpit.dev/Runtime-Delivery/): native
+  prerequisites, supported platforms, runtime selection, and overrides.
 - [Architecture](https://wiki.openpit.dev/Architecture/): public integration
   model and SDK surfaces.
 - [Pre-trade Pipeline](https://wiki.openpit.dev/Pre-trade-Pipeline/):
@@ -16,6 +26,8 @@
 
 - [Domain Types](https://wiki.openpit.dev/Domain-Types/): strongly typed
   prices, quantities, identifiers, and exact decimal values.
+- [Errors](https://wiki.openpit.dev/Errors/): each binding's boundary errors,
+  callback failures, and business rejection model.
 - [Policies](https://wiki.openpit.dev/Policies/): built-in controls, stage
   behavior, synchronization, and the policy catalog.
 - [Policy API](https://wiki.openpit.dev/Policy-API/): custom policy callbacks
@@ -41,5 +53,22 @@
   quote buckets, and read/write API.
 - [Account Adjustments](https://wiki.openpit.dev/Account-Adjustments/):
   non-trade adjustment batches and rollback behavior.
+- [Account Groups](https://wiki.openpit.dev/Account-Groups/): membership and
+  group-scoped controls; account groups and policy groups are distinct.
+- [Account Blocking](https://wiki.openpit.dev/Account-Blocking/): account,
+  group, and engine blocking, including mutation finalizer failures.
+- [Balance Reconciliation](https://wiki.openpit.dev/Balance-Reconciliation/):
+  reconcile engine state with caller-supplied venue balances.
 - [Account Retirement](https://wiki.openpit.dev/Account-Retirement/): remove
   zero, unused account state and handle refusal.
+
+## SDK references and examples
+
+- [Generated API index](https://docs.openpit.dev/llms.txt): direct API page
+  links for text readers, without depending on browser navigation scripts.
+- [SDK installation guides](https://openpit.dev/llms.txt): all language
+  entry points and package/API hosts.
+- [Runnable scenarios](https://github.com/openpitkit/pit/tree/main/examples):
+  select the same source tag as the SDK before copying an example.
+- [Building From Source](https://wiki.openpit.dev/Building-From-Source/):
+  contributor build and test recipes, separate from consumer installation.

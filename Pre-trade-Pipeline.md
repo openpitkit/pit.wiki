@@ -227,10 +227,9 @@ failures and policy callback failures stay unchanged.
 The reservation handle is returned after `execute request` passes (see the
 return-type table above for the per-language name).
 
-Both finalizing calls are void in every binding, and a mutation finalizer they
-run has no right to fail. When one reports failure anyway, the call still
-returns normally and the engine arms a kill switch instead of dropping the
-failure - see
+A mutation finalizer has no right to fail. A failure arms a kill switch;
+how that failure is surfaced also depends on the binding, as described below.
+See
 [Mutation Finalizer Contract](Account-Blocking#mutation-finalizer-contract) for
 the cause it records and how far the block reaches.
 

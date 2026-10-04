@@ -5,6 +5,9 @@ evaluates orders before they leave the host application, lets the caller
 commit or roll back reserved state explicitly, and feeds realized outcomes
 back into cumulative controls.
 
+Start with the [integration route](Getting-Started#integration-route) for SDK
+installation, first examples, lifecycle contracts, and a coding-assistant prompt.
+
 ## Versioning Policy (Pre‑1.0)
 
 Before the `1.0` release OpenPit follows a relaxed Semantic Versioning:
@@ -59,7 +62,9 @@ directory of the main repository.
 - Order routing and venue connectivity
 - Persistence of balances, positions, or reservations
 - Market data normalization
-- P&L calculation from raw fills
+- Supplying reconciled fills, fees, and other inputs required for P&L
+  calculation; [Spot Funds](Spot-Funds) derives position and account P&L from
+  those inputs
 - Concurrency coordination around one shared engine instance
 
 ## Wiki Map

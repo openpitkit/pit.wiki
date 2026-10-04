@@ -72,6 +72,10 @@ example uses the checked callback path. It is the default integration path;
 separate runnable example because it is valid only for a caller-controlled
 submission path.
 
+<!-- Preserve existing wiki links when MkDocs generates a different anchor. -->
+<!-- markdownlint-disable-next-line MD033 -->
+<a id="lifecycle--payload-contract"></a>
+
 ## Lifecycle / Payload Contract
 
 The SDK allocates a `cgo.Handle` wrapping the client value at call entry and

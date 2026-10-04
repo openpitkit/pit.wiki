@@ -103,9 +103,12 @@ The first two are how a checkout build and an air-gapped build point the
 package at a library that already exists locally. The third is the default for a
 consumer that just declares the dependency.
 
-The release version and the repository hosting the releases are themselves
-CMake variables, so a fork or an internal mirror can serve the asset instead of
-the public one.
+`OPENPIT_RUNTIME_VERSION` selects the runtime release version without the `v`
+prefix, for example `0.8.3`; it defaults to the C++ package version.
+`OPENPIT_RUNTIME_REPO` selects the GitHub `owner/repo` that hosts the release
+assets and defaults to `openpitkit/pit`. Set these CMake cache variables before
+`find_package` or `FetchContent_MakeAvailable` to use a matching release from a
+fork or internal mirror. The runtime library must match the SDK headers.
 
 On Windows the package resolves both the runtime DLL and the matching MSVC
 import library; `OPENPIT_RUNTIME_IMPORT_LIBRARY` pairs the import library with

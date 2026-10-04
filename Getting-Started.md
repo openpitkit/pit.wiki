@@ -21,6 +21,71 @@ All SDKs follow the same operational flow:
 Prose uses the conceptual step names; exact API names stay inside the code
 blocks.
 
+## Integration route
+
+Record your SDK version and target platform before coding. This wiki and the
+`main` links below describe current development and may be newer than an
+installed package. For a released SDK, select its tag in the
+[source repository](https://github.com/openpitkit/pit/tags) before copying
+README examples or runnable scenarios. Check the API surface shipped with that
+version and its [release notes](https://github.com/openpitkit/pit/releases);
+do not infer one binding's method names from another.
+
+1. **Install and run a first example.** Read
+   [Runtime Delivery](Runtime-Delivery) for native prerequisites and runtime
+   selection, then use the selected binding's installation and quick start:
+
+   <!-- markdownlint-disable MD013 -->
+   | SDK | Install | First example |
+   | --- | --- | --- |
+   | Go | [Guide](https://github.com/openpitkit/pit/blob/main/bindings/go/README.md#install) | [Quick start](https://github.com/openpitkit/pit/blob/main/bindings/go/README.md#quick-start) |
+   | Python | [Guide](https://github.com/openpitkit/pit/blob/main/bindings/python/README.md#install) | [Quick start](https://github.com/openpitkit/pit/blob/main/bindings/python/README.md#quick-start) |
+   | JavaScript / TypeScript | [Guide](https://github.com/openpitkit/pit/blob/main/bindings/js/README.md#install) | [Quick start](https://github.com/openpitkit/pit/blob/main/bindings/js/README.md#quick-start) |
+   | C++ | [Guide](https://github.com/openpitkit/pit/blob/main/bindings/cpp/README.md#getting-started) | [Quick start](https://github.com/openpitkit/pit/blob/main/bindings/cpp/README.md#quick-start) |
+   | Rust | [Guide](https://github.com/openpitkit/pit/blob/main/crates/openpit/README.md#install) | [Quick start](https://github.com/openpitkit/pit/blob/main/crates/openpit/README.md#quick-start) |
+   | C | [Guide](https://github.com/openpitkit/pit/blob/main/bindings/c/README.md#install) | [Quick start](https://github.com/openpitkit/pit/blob/main/bindings/c/README.md#quick-start) |
+   <!-- markdownlint-enable MD013 -->
+
+2. **Handle both verdicts and failures.** Use [Domain Types](Domain-Types)
+   for values and precision, [Errors](Errors) for each binding's error model,
+   and [Reject Codes](Reject-Codes) for business decisions. Demonstrate one
+   accepted order and one policy rejection before adding more controls.
+3. **Connect the lifecycle.** Follow [Pre-trade Pipeline](Pre-trade-Pipeline)
+   for reservation finalization and execution feedback. Read
+   [Pre-Trade Lock](Pre-Trade-Lock) before persisting orders that need later
+   reconciliation, and [Threading Contract](Threading-Contract) before sharing
+   an engine or its state across execution contexts.
+4. **Add the controls your application needs.** Start with [Policies](Policies).
+   Use [Account Groups](Account-Groups) for membership and group-aware controls,
+   [Market Data](Market-Data) for account-specific and group quotes, and
+   [Policy API](Policy-API) for custom checks and their state contracts.
+5. **Validate the integration.** Use the same release's
+   [runnable examples](https://github.com/openpitkit/pit/tree/main/examples)
+   as a starting point. Exercise acceptance, rejection, reservation rollback,
+   and execution feedback in your application's tests. SDK contributor checks
+   are separate and documented in [Building From Source](Building-From-Source).
+
+### Prompt for a coding assistant
+
+Replace the bracketed fields before using this prompt:
+
+```text
+Integrate OpenPit into [application] using [language], [SDK version], and
+[target platform]. Start at:
+https://wiki.openpit.dev/Getting-Started/#integration-route
+
+Use public documentation and examples matching the installed SDK version.
+Use the selected binding's API names; do not translate another binding's API.
+First demonstrate an accepted order and a documented policy rejection. Then
+connect application-owned venue submission, explicit reservation finalization,
+and execution feedback according to the lifecycle and threading contracts.
+Preserve locks and persistent state where the selected policies require them.
+Add account scopes, market data, or custom policies only as required.
+Do not invent missing APIs or silently substitute behavior. Identify a missing
+contract or prerequisite before continuing with work that depends on it.
+Report the SDK version, documentation used, changes, and validation results.
+```
+
 ## Install
 
 ### Go
@@ -156,7 +221,22 @@ getting them first.
 cargo add openpit
 ```
 
+### C
+
+Install the generated header and matching native runtime from the same release,
+then link the runtime into your application. Follow the
+[C installation guide](https://github.com/openpitkit/pit/blob/main/bindings/c/README.md#install)
+and its quick start; use the [C API reference](https://docs.openpit.dev/c-api/)
+for exact signatures and ownership rules.
+
 ## Example: Build an Engine
+
+The examples below are host-integration sketches. Venue submission is supplied
+by your application: `send_order_to_venue` and `sendOrderToVenue` are not OpenPit
+APIs. Use the binding READMEs in the [integration route](#integration-route) for
+a self-contained first example. When wiring a real venue, follow the
+[reservation lifecycle](Pre-trade-Pipeline#reservation) and
+[lock persistence rules](Pre-Trade-Lock#the-order-lifecycle).
 
 <details>
 <summary>Go</summary>

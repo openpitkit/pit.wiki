@@ -26,17 +26,16 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-
+from urllib.parse import quote
 
 SITE_ROOT = Path(__file__).resolve().parents[1]
 WIKI_ROOT = SITE_ROOT.parent
 DEFAULT_REPO = "https://github.com/openpitkit/pit.wiki.git"
 DEFAULT_REF = "master"
+SITE_URL = "https://wiki.openpit.dev/"
 SKIPPED_SERVICE_PARTS = {"site", "__pycache__"}
 
-MARKDOWN_LINK_RE = re.compile(
-    r"(?<!!)\[([^\]]+)\]\(([^)\s]+)(\s+\"[^\"]*\")?\)"
-)
+MARKDOWN_LINK_RE = re.compile(r"(?<!!)\[([^\]]+)\]\(([^)\s]+)(\s+\"[^\"]*\")?\)")
 WIKI_LINK_RE = re.compile(r"\[\[([^\[\]\n]+)\]\]")
 CANONICAL_CALLOUT_RE = re.compile(
     r"^> Canonical version: <https://wiki\.openpit\.dev/(?:[^<>\s]*/)?"
@@ -152,8 +151,7 @@ def copy_static_files(static_dir: Path, output: Path) -> None:
 
 def should_skip_source_path(relative_parts: tuple[str, ...]) -> bool:
     return any(
-        part.startswith(".") or part in SKIPPED_SERVICE_PARTS
-        for part in relative_parts
+        part.startswith(".") or part in SKIPPED_SERVICE_PARTS for part in relative_parts
     )
 
 
@@ -170,9 +168,7 @@ def visible_wiki_files(source: Path) -> list[Path]:
 
 
 def wiki_slugs(source: Path) -> set[str]:
-    return {
-        path.stem for path in visible_wiki_files(source) if path.suffix == ".md"
-    }
+    return {path.stem for path in visible_wiki_files(source) if path.suffix == ".md"}
 
 
 def convert_markdown_links(content: str, slugs: set[str]) -> str:
@@ -180,6 +176,8 @@ def convert_markdown_links(content: str, slugs: set[str]) -> str:
         if target.startswith(("#", "/", "mailto:")) or ":" in target:
             return target
         path, separator, anchor = target.partition("#")
+        if path in {"Home", "Home.md"}:
+            return f"index.md{separator}{anchor}"
         if path in slugs:
             return f"{path}.md{separator}{anchor}"
         return target
@@ -309,14 +307,94 @@ def copy_wiki_files(source: Path, output: Path) -> None:
         raise ValueError(f"no Markdown wiki pages found in {source}")
 
 
+def source_metadata(source: Path) -> dict[str, str]:
+    """Identify the wiki checkout used for the generated documentation."""
+    revision = subprocess.check_output(
+        ["git", "-C", str(source), "rev-parse", "HEAD"], text=True
+    ).strip()
+    status = subprocess.check_output(
+        ["git", "-C", str(source), "status", "--porcelain", "--untracked-files=normal"],
+        text=True,
+    ).strip()
+    if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", revision) is None:
+        raise ValueError(f"invalid wiki source revision: {revision!r}")
+    return {
+        "revision": revision,
+        "source_state": "working-tree" if status else "committed",
+    }
+
+
+def write_discovery_files(output: Path, metadata: dict[str, str]) -> None:
+    """Extend the curated index with every prepared page and its text export."""
+    index = output / "llms.txt"
+    heading, _, introduction = index.read_text(encoding="utf-8").partition("\n")
+    lines = [
+        heading,
+        "",
+        f"Wiki source revision: `{metadata['revision']}`.",
+        f"Source state: `{metadata['source_state']}`.",
+        "Source repository: https://github.com/openpitkit/pit.wiki.git",
+        "This is rolling development documentation, not a versioned SDK release.",
+    ]
+    if metadata["source_state"] == "working-tree":
+        lines.append(
+            "This local build includes uncommitted files; the revision identifies "
+            "its base commit."
+        )
+    lines.extend([introduction.rstrip(), "", "## Complete page index", ""])
+    for path in sorted(output.rglob("*.md")):
+        relative = path.relative_to(output)
+        route = relative.with_suffix("")
+        if relative.name == "index.md":
+            route = relative.parent
+        route_text = "" if route == Path(".") else quote(route.as_posix()) + "/"
+        content = path.read_text(encoding="utf-8")
+        title = strip_markdown(first_heading(content, relative.stem.replace("-", " ")))
+        text_url = SITE_URL + "markdown/" + quote(relative.as_posix())
+        lines.append(f"- [{title}]({SITE_URL}{route_text}) | [Markdown]({text_url})")
+    index.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (output / "wiki-source.json").write_text(
+        json.dumps(metadata, indent=2) + "\n", encoding="utf-8"
+    )
+    (output / "robots.txt").write_text(
+        f"User-agent: *\nAllow: /\n\nSitemap: {SITE_URL}sitemap.xml\n",
+        encoding="utf-8",
+    )
+
+
+def on_config(config):
+    """Require source identity prepared before MkDocs loads the theme."""
+    metadata = json.loads(
+        (Path(config["docs_dir"]) / "wiki-source.json").read_text(encoding="utf-8")
+    )
+    if re.fullmatch(
+        r"[0-9a-f]{40}|[0-9a-f]{64}", metadata["revision"]
+    ) is None or metadata["source_state"] not in {"committed", "working-tree"}:
+        raise ValueError("invalid prepared wiki source metadata")
+    config["extra"]["wiki_source"] = metadata
+    return config
+
+
+def on_post_build(*, config) -> None:
+    """Publish the same prepared Markdown that MkDocs rendered into HTML."""
+    docs = Path(config["docs_dir"])
+    output = Path(config["site_dir"]) / "markdown"
+    for path in docs.rglob("*.md"):
+        destination = output / path.relative_to(docs)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, destination)
+
+
 def main() -> int:
     args = parse_args()
     source = wiki_source(args)
     output = args.output.expanduser().resolve()
+    metadata = source_metadata(source)
 
     clean_output(output)
     copy_static_files(args.static_dir.expanduser().resolve(), output)
     copy_wiki_files(source, output)
+    write_discovery_files(output, metadata)
 
     print(f"prepared wiki source from {source}")
     print(f"wrote MkDocs docs_dir to {output}")
