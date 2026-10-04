@@ -93,12 +93,8 @@ The same holds for the `pretrade.Context`, `pretrade.PostTradeContext`,
 `accountadjustment.Context`, `pretrade.Result`, `pretrade.PostTradeAdjustments`,
 `pretrade.PostTradePnls`, `pretrade.AccountOutcomes`, and `tx.Mutations` handed
 to a policy hook: they are non-owning and callback-scoped, valid only during
-the hook call that received them. After return, or on a zero value, the
-pretrade collectors' push methods and
-`pretrade.Context.RecordDropCopyStartMutation` return
-`pretrade.ErrHookArgumentExpired`; `tx.Mutations.Push` with non-nil callbacks
-registers nothing and returns `tx.ErrMutationsExpired`; the other context
-methods panic.
+the hook call that received them. Do not retain them or use them after the
+hook returns: that is undefined behavior, and the SDK does not detect it.
 
 An `AccountControl` obtained from a context during a hook stays valid through
 the commit or rollback of the transaction the context belongs to - the
