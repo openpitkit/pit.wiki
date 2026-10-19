@@ -24,6 +24,6 @@ Please see https://openpit.dev and the OWNERS file for details.
   <meta name="openpit:source-revision" content="{{ config.extra.wiki_source.revision }}" />
   <meta name="openpit:source-state" content="{{ config.extra.wiki_source.source_state }}" />
   {% if page %}
-    <link rel="alternate" href="{{ config.site_url }}markdown/{{ page.file.src_uri }}" type="text/markdown" />
+    <link rel="describedby" href="{{ config.site_url }}markdown/{{ page.file.src_uri }}" type="text/markdown" />
   {% endif %}
 {% endblock %}
