@@ -2206,6 +2206,10 @@ report's account.
 - C++: `std::vector<accounts::AccountBlock> ApplyExecutionReport(const pretrade::PostTradeContext&, const R&, pretrade::PostTradeAdjustments&, pretrade::PostTradePnls&) const`.
 - Rust: `apply_execution_report(&self, ctx: &PostTradeContext<..>, report: &R) -> Option<PostTradeResult>`; return `account_blocks`, `account_pnls`, and `account_adjustments` in that result.
 
+The JavaScript `PostTradeResult` constructor throws `RangeError` when capacity
+cannot be reserved for an outcome array, and `TypeError` when an array contains
+a value of the wrong type, including a hole in a sparse array.
+
 Unlike the pre-trade and account-adjustment contexts, the post-trade context
 carries no `account control` handle. Go and C++ report post-trade account blocks
 through the hook return and push account-adjustment and account-PnL outcomes
