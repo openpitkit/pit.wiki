@@ -215,7 +215,9 @@ remainingReservedQty, _ := param.NewQuantityFromString("0")
 fill := report.EnsureFillView()
 fill.SetLastTrade(model.NewExecutionReportTrade(price, filledQty))
 fill.SetRemainingReservedQuantity(remainingReservedQty)
-fill.SetLock(restored.Bytes())
+if err := fill.SetLock(restored.Bytes()); err != nil {
+    panic(err)
+}
 fill.SetIsFinal(true)
 
 result, err := engine.ApplyExecutionReport(report)
