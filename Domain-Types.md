@@ -100,6 +100,16 @@ integration exposes two equivalent fields, `quantity` and `volume`.)
 
 ## Numeric Behavior
 
+Decimal-based types store a sign, a 96-bit unsigned coefficient up to
+`79228162514264337593543950335`, and a scale from `0` to `28`. The magnitude is
+`coefficient / 10^scale`: integer and fractional digits share the coefficient's
+capacity. Up to 29 significant decimal digits fit only when the coefficient
+stays within that maximum; increasing the scale reduces the maximum magnitude.
+Strict string constructors refuse inputs beyond these precision or range limits
+through each binding's validation errors instead of rounding. In Rust, this is
+`openpit::param::Error::InvalidFormat`, carrying the parameter kind and original
+input.
+
 Go behavior:
 
 - Constructors and checked arithmetic return `(value, error)`.
