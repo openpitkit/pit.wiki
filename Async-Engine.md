@@ -886,11 +886,21 @@ func main() {
   `ErrorCode::Stopped` in C++.
 - In both bindings, `AsyncReservation` and `AsyncDropCopyOperation` methods that
   "and close" (`Close`, `CommitAndClose`, `RollbackAndClose`) release the
-  underlying handle as a safety net even on abort. An aborted plain `Commit` or
-  `Rollback` does not release it, so the caller must still close the wrapper.
+  underlying handle as a safety net even on abort, except for the C++ hand-off
+  failure below. An aborted plain `Commit` or `Rollback` does not release it,
+  so the caller must still close the wrapper.
 - In both bindings, an aborted `AsyncRequest.Execute` releases the underlying
-  request before resolving the future. The caller does not need a separate
-  cleanup path.
+  request before resolving the future, except for the C++ hand-off failure
+  below. The caller does not need a separate cleanup path.
+- In C++, a closing call (`Close`, `CommitAndClose`, `RollbackAndClose`,
+  `AsyncRequest::Execute`) that fails with `ErrorCode::TaskFailed` may leave
+  the handle open: a mutation callback threw before the release, or an aborted
+  call could not hand its release over to the account lane (allocation
+  failure). `Close` is safe to repeat on a released wrapper, so every cause
+  takes the same remedy: call `Close`. A reservation or drop-copy operation is
+  also released when its last reference goes. An `AsyncRequest` dropped
+  without `Execute` or `Close` is released on the thread that drops the last
+  reference, outside its account lane.
 - The Go `ctx` and C++ `timeout` passed to a submit method control how long the
   producer waits for queue space. Once queued, the worker runs or aborts the
   task.
