@@ -180,7 +180,10 @@ parameters) in exchange for typed callbacks and a stable core model.
 Custom C++ types follow the OpenPit threading contract: concurrent calls on the
 same engine handle are safe under `SyncPolicy::Full`, forbidden under
 `SyncPolicy::None`, and under `SyncPolicy::Account` safe only when the caller
-guarantees that calls for the same account are never concurrent. If a custom
+guarantees that calls for the same account are never concurrent and runs the
+[exclusive operations](Threading-Contract#exclusive-operations) alone. Under
+`SyncPolicy::Account`, callbacks for distinct accounts may run concurrently,
+so policy state not keyed by account needs its own synchronization. If a custom
 policy runs under `SyncPolicy::Full`, calls for one account may interleave;
 storage access safety does not make a multi-step callback or engine call
 atomic. If a custom payload or policy holds state shared across SDK calls,

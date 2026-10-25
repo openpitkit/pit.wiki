@@ -1538,9 +1538,11 @@ if !result.account_blocks.is_empty() {
   local, or account). See [Threading Contract](Threading-Contract) for the
   per-mode contract.
 - Treat custom-policy state according to the same sync mode. Under full
-  sync, shared state must be thread-safe; under local or account sync, do
-  not access it concurrently with engine calls. Prefer feeding state
-  corrections through `apply account adjustments`.
+  sync, shared state must be thread-safe; under account sync, callbacks for
+  distinct accounts may run concurrently, so state not keyed by account must
+  be thread-safe too; under local sync, do not access it concurrently with
+  engine calls. Prefer feeding state corrections through
+  `apply account adjustments`.
 
 ## Related Pages
 

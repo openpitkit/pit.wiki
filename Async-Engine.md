@@ -265,12 +265,9 @@ Per-account correctness holds in both strategies: no two operations for
 the same account ever run inside the engine concurrently, and within one
 account every queued operation runs in submit order.
 
-Go account operations use account routing keys. Account-group membership uses
-the first supplied account's key; group blocking and group currency operations
-use account-group routing keys; `UnblockAll` uses the engine-wide key.
-Go `AsyncEngine.RetireAccount` runs in the account's lane. The caller must still
-coordinate work submitted through other lanes or directly to the engine; see
-[Account Retirement](Account-Retirement).
+Go account operations use account routing keys. Group blocking uses
+account-group routing keys; `UnblockAll` uses the engine-wide key. The
+[exclusive operations](#exclusive-operations) have no lane of their own.
 
 Parallelism across different routing keys depends on the strategy. `Dynamic`
 gives full routing-key isolation, so distinct keys are always processed in
@@ -287,13 +284,27 @@ per-account queue across the boundary. Executing a started request, or
 committing, rolling back, or closing a reservation or drop-copy operation
 through its wrapper, re-enters the same per-account chain.
 
-That routing covers explicit calls only. Neither wrapper installs a destructor
-hook: Go has no finalizer at all, and the C++ wrapper's implicit release runs
-when the last `shared_ptr` owner goes away, on whatever thread drops it. So
-releasing a reservation or drop-copy operation without an explicit
-`Close`-flavored call performs its implicit rollback off the account queue.
-Finish every wrapper with `CommitAndClose`, `RollbackAndClose`, or `Close` when
-that lane matters.
+Go wrappers have no finalizer: a Go reservation or drop-copy operation that is
+never closed is never rolled back. In C++, releasing the last `shared_ptr` to an
+unclosed reservation or drop-copy operation rolls it back in order with its
+account:
+
+- inline, when the releasing thread already serializes that account: the
+  account's own lane worker, or the thread of a running `Exclusive` section;
+- otherwise queued on the account lane behind the work it already accepted,
+  like an explicit `Close` issued at that point (the observer sees that
+  release as an ordinary enqueue, dequeue and completion);
+- with no worker for the account (a dynamic lane retired or never created, or
+  any engine after stop), run on the releasing thread under the account's
+  fence, or after the running section's callback; a release made inside such
+  a rollback runs right after it, and a release never creates a lane or a
+  thread. A rollback callback must not call the async engine itself, for
+  example `Close` on another wrapper of the same account: under the fence that
+  call waits forever.
+
+A failure to hand the release over (memory, a thread primitive) terminates the
+process rather than rolling back off the lane. Explicit `CommitAndClose`,
+`RollbackAndClose`, or `Close` remain the way to observe the outcome.
 
 Finalizing through a wrapper does not change what a mutation finalizer owes the
 engine. In Go, mutation finalizers are void: a failure or panic is reported to
@@ -333,7 +344,115 @@ The C++ typed facade is non-copyable but move-constructible. Its dispatch state
 keeps a stable address, so already-issued request and reservation wrappers stay
 valid after a move. Move assignment is disabled because replacing a live target
 could invalidate wrappers created by that target. Keep the resulting engine
-alive until all wrappers are released.
+alive until all wrappers are released, including the release of the last
+reference: using or releasing a wrapper after its engine is gone is undefined
+behavior.
+
+## Exclusive Operations
+
+Account-group membership, group currency, the Spot Funds retune, and - in Go -
+account retirement are
+[exclusive operations](Threading-Contract#exclusive-operations): under
+`AccountSync` the engine takes no lock for them, so nothing else may be in
+flight while they run. Run them through `Exclusive`, which calls a callback on
+the calling goroutine or thread while every lane is stopped, and hands it the
+engine driver:
+
+- Go: `Exclusive(ctx, fn)` returns the error `fn` returned. `ctx` bounds only
+  the wait before `fn` starts and must be cancellable: a context whose `Done`
+  is nil is refused with `ErrExclusiveContext`.
+- C++: `Exclusive(fn, timeout)` returns `std::optional<Error>`. `timeout`
+  bounds only the wait before `fn` starts and must be positive, otherwise it
+  throws `openpit::Error`; an expired timeout returns
+  `ErrorCode::SubmitCancelled`. An exception from `fn` propagates after the
+  lanes continue.
+
+Ordinary tasks pay nothing for this. Each lane stops at a barrier queued behind
+the work it already accepted: every task whose submit returned before the
+section began runs before `fn`, and a submit still in progress at that moment
+may land on either side. Work submitted during the section waits behind the
+barrier, with the usual back-pressure on a full queue. A lane created
+during the section starts stopped. An off-lane handle release that has no lane
+to queue behind waits for the section, which runs it before the lanes
+continue, whether or not `fn` ran. Sections run one at a time, and observers
+never see them.
+
+A stop requested before `fn` starts ends the section without calling `fn`, with
+`ErrStopped` or `ErrorCode::Stopped`; a stop requested while `fn` runs waits
+for it.
+
+Re-entry is refused where the binding can see it:
+
+- C++: calling `Exclusive` from a lane worker of the same engine - a `Submit`
+  or `Call` closure, an observer callback on a worker - or from inside `fn`
+  returns `ErrorCode::ReentrantLane`.
+- Go: `Exclusive` called with a chain hook context or with the section context
+  `fn` receives, and any other method called with the section context, returns
+  `ErrReentrantLane`. A `Submit` closure or an observer callback carries no
+  such marker: `Exclusive` called there waits for its own lane until its
+  context ends. Never call it there.
+
+Uses the binding cannot detect hang instead: `fn` must not wait for work of
+the same engine, whose tasks queue behind the stopped lanes, and must not stop
+it.
+
+Requests, reservations, and drop-copy operations opened before the section
+stay open across it. In C++, releasing the last reference to an unclosed
+reservation or drop-copy operation inside `fn` rolls it back at once, so the
+rest of `fn` sees it rolled back; releasing one on another thread while `fn`
+runs queues its rollback until after `fn`.
+
+<details>
+<summary>Go</summary>
+
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
+```go
+// Move two accounts from one group to another in one section, so no other
+// call sees them in the default group in between.
+ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+defer cancel()
+err := async.Exclusive(
+ ctx,
+ func(_ context.Context, driver asyncengine.Driver) error {
+  accounts := driver.Accounts()
+  if err := accounts.UnregisterGroup(members, hedgeBook); err != nil {
+   return err
+  }
+  return accounts.RegisterGroup(members, riskBook)
+ },
+)
+if err != nil {
+ log.Fatal(err)
+}
+```
+
+</details>
+
+<details>
+<summary>C++</summary>
+
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/async_engine_test.cpp -->
+```cpp
+// Move two accounts from one group to another in one section, so no other
+// call sees them in the default group in between.
+std::optional<openpit::accounts::AccountGroupError> groupErr;
+const std::optional<openpit::asyncengine::Error> err = async.Exclusive(
+    [&](openpit::asyncengine::EngineAdapter& driver) {
+      const openpit::accounts::Accounts accounts = driver.Accounts();
+      groupErr = accounts.UnregisterGroup(members, hedgeBook);
+      if (!groupErr) {
+        groupErr = accounts.RegisterGroup(members, riskBook);
+      }
+    },
+    std::chrono::seconds(5));
+if (err || groupErr) {
+  // handle the section error or the group conflict
+}
+```
+
+</details>
 
 ## Stop Modes
 
@@ -521,10 +640,9 @@ The C++ binding has no equivalent. `Chain(source, begin)` makes one
 `ChainBuilder[State]`: a `model.Order` source routes by that order's account
 and enables order-only steps, while a `param.AccountID` source enables report
 and account-adjustment steps. `begin` creates the one caller-owned `State`
-inside the account lane, with its type inferred from the function.
-
-`ChainBuilder.RetireAccount` retires the source account in that lane and runs
-its `OnRetired` hook; a hook error fails the chain after retirement succeeds.
+inside the account lane, with its type inferred from the function. Chains
+have no exclusive-operation steps; run those through
+[`Exclusive`](#exclusive-operations).
 
 Use named hook structs for operations that produce engine outcomes:
 `PreTradeHooks` (`OnRejected`, `OnReserved`), `DropCopyHooks` (`OnRejected`,

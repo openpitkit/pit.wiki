@@ -61,6 +61,17 @@ accounts passed in a single call:
 Atomicity holds under every synchronization mode, including the multi-threaded
 one: a failed multi-account call leaves the registry exactly as it was.
 
+### Concurrency
+
+`register group` and `unregister group` - like the group currency writes - are
+[exclusive operations](Threading-Contract#exclusive-operations). Under no sync
+and account sync the engine takes no lock for them: run each with no other call
+on the engine in flight. With the Go or C++ async engine that is
+[`Exclusive`](Async-Engine#exclusive-operations). Moving an account to another
+group is `unregister group` followed by `register group`; run both in one
+exclusive stretch, so no other call sees the account in the default group
+between them. `group of` is an ordinary account call.
+
 ## The `account group id` Type
 
 The `account group id` is a type-safe 32-bit identifier with two **fallible**

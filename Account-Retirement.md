@@ -33,7 +33,10 @@ the [force-set section](Dynamic-Policy-Reconfiguration#force-set-accumulated-pl)
 for the per-language forms. Remove account-specific policy settings that still
 reference the ID, then finish or discard in-flight operations before retrying.
 
-The engine pauses account-state writers during the check and removal. It
+Retirement is an
+[exclusive operation](Threading-Contract#exclusive-operations): under full sync
+the engine pauses account-state writers during the check and removal, and under
+no sync and account sync the caller runs it with nothing else in flight. It
 commits policy removals only if every policy accepts. If a commit finalizer
 fails, some policy state may already be removed, the
 [kill switch](Account-Blocking#mutation-finalizer-contract) is armed, and the
@@ -44,8 +47,10 @@ failure blocks the account; a custom policy's blocks every account until
 ## Caller Contract
 
 **Before retirement, finalize or drop every pre-trade request, reservation,
-and drop-copy operation for the account. Do not run operations,
-configuration, or account administration for it concurrently with retirement.**
+and drop-copy operation for the account, and submit no new work for it. Under
+no sync and account sync, run retirement with no other call on the engine in
+flight.** Retire several accounts in one exclusive stretch rather than one at a
+time.
 An unexecuted request can hold no policy state and be invisible to the engine.
 Executing it after retirement treats the account as new; after ID reuse, it
 can act on someone else's account.
@@ -61,8 +66,8 @@ hook. The default means the policy holds no such state; otherwise state can
 survive retirement and be inherited by a reused ID. The hook checks for zero,
 unused state and registers removals for commit. It must not remove state
 directly. A refusal rolls back the collected mutations without removal. Hooks
-and their mutations run under the engine's exclusive account-state transition;
-they must not call state-changing engine operations.
+and their mutations run inside the exclusive operation; they must not call
+state-changing engine operations.
 
 - Go: implement the optional `pretrade.AccountRetirementPolicy` interface.
   Its `RetireAccount` hook registers removals through `tx.Mutations`.
@@ -76,8 +81,8 @@ they must not call state-changing engine operations.
 
 ## Availability
 
-- Go: `Engine.RetireAccount`, `ClientEngine.RetireAccount`,
-  `AsyncEngine.RetireAccount`, and the `ChainBuilder.RetireAccount` step.
+- Go: `Engine.RetireAccount` and `ClientEngine.RetireAccount`; with the async
+  engine, call `RetireAccount` on the driver inside `AsyncEngine.Exclusive`.
 - Python, JavaScript, and C++: no account-retirement API.
 - Rust: `Engine::retire_account`.
 - C: `openpit_engine_retire_account`.
@@ -87,6 +92,7 @@ they must not call state-changing engine operations.
 - [Account Groups](Account-Groups): membership removed by retirement
 - [Account Blocking](Account-Blocking): account, group, and engine-wide blocks
 - [Policy API](Policy-API): custom policy hooks and mutations
-- [Async Engine](Async-Engine): Go account-lane retirement and chain step
+- [Async Engine](Async-Engine#exclusive-operations): running exclusive
+  operations beside the account lanes
 - [Errors](Errors): retirement error types per language
 - [Spot Funds](Spot-Funds): holdings and P&L state

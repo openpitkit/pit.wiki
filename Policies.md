@@ -45,7 +45,7 @@ Contract](Threading-Contract) for the per-mode contract).
 |--------------|--------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------|
 | Full sync    | Thread-safe handle; concurrent invocation on the same handle is safe.          | Engine is shared across threads, or migration patterns make sequential pinning impractical. |
 | No sync   | Single-threaded handle; calls must stay on the OS thread that created the engine. | Single-threaded embedding; zero synchronization overhead. |
-| Account sync | Sequential cross-thread access; caller pins each account to one processing chain. | Account-sharded workloads where one worker / queue owns each account. |
+| Account sync | Concurrent calls for distinct accounts; caller pins each account to one processing chain and runs [exclusive operations](Threading-Contract#exclusive-operations) alone. | Account-sharded workloads where one worker / queue owns each account. |
 <!-- markdownlint-enable MD013 MD060 -->
 
 Storage owned by a built-in or custom policy is **always account-keyed**
@@ -67,7 +67,9 @@ sequentially can wake up on a different OS thread than the one it suspended on.
 `FullSync()` is the safe default.
 
 `AccountSync()` only requires that calls for the same account are never
-concurrent - it does not require a fixed OS thread. The standard Go pattern is
+concurrent and that the
+[exclusive operations](Threading-Contract#exclusive-operations) run alone - it
+does not require a fixed OS thread. The standard Go pattern is
 a sharded worker pool: hash the account ID to one of N channels; one goroutine
 drains each channel, so the same account always lands on the same worker.
 

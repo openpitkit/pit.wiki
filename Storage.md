@@ -66,7 +66,10 @@ coordination.
 The storage coordinates the boundary between adding/removing accounts and
 accessing per-account state, but does not serialize per-account access -
 the single-chain-per-account discipline does. Throughput scales with the
-number of independent accounts.
+number of independent accounts. The
+[exclusive operations](Threading-Contract#exclusive-operations) are the
+exception: they change state every account reads, and the caller runs them with
+nothing else in flight.
 
 ### Custom
 

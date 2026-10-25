@@ -18,7 +18,8 @@ from the chosen sync policy:
   account are never concurrent** (sharded workers, one channel per account
   hash, or any equivalent pinning scheme). Without that guarantee,
   concurrent invocation is undefined behavior. Sequential cross-thread
-  invocation is always safe. The Go and C++ SDKs ship optional
+  invocation is always safe. The [exclusive operations](#exclusive-operations)
+  are the exception. The Go and C++ SDKs ship optional
   [Async Engine](Async-Engine) helpers that implement such per-account dispatch.
 
 The pure-Rust `AccountSyncEngine` handle is deliberately `Send + !Sync`, so
@@ -26,6 +27,41 @@ concurrent invocation through one handle is rejected by the type system. The
 caller-sharded rule above describes binding handles and dispatch adapters that
 provide their own per-account routing. It is not a hidden serialization
 guarantee supplied by `FullSync`.
+
+## Exclusive Operations
+
+A few rare operations change state that every account reads:
+
+- account-group membership: register and unregister;
+- group currency: set and clear;
+- the Spot Funds retune: every Spot Funds configurator method except the one
+  that replaces an account's P&L ledger;
+- account retirement.
+
+They are exclusive operations:
+
+- Under **full sync** the engine orders each of them after the account-state
+  writes already in flight and holds new ones until it returns. The hold
+  covers the state-write scope of a built-in policy, not a whole engine call,
+  so an exclusive operation may land between two such scopes of one call. For
+  the Spot Funds retune it covers publishing the new settings and the sweep
+  over accounts; the caller's settings update runs before it.
+- Under **no sync** and **account sync** the engine takes no lock for them, so
+  ordinary calls pay nothing. The caller runs each one with no other call on
+  the engine in flight on any thread, policy callbacks included. Breaking that
+  rule is undefined behavior; debug builds of the Rust crate detect an overlap
+  with an account-state write and panic.
+
+The Go and C++ async engines provide this as one method, `Exclusive`: it stops
+every lane behind the work it already accepted, runs a callback with the
+engine, and then lets the lanes continue. Exclusive operations have no lane of
+their own there. Moving an account between groups is unregister followed by
+register; run both in one exclusive stretch, so no other call sees the account
+in the default group between them.
+
+Under account sync, policy callbacks for distinct accounts may run
+concurrently, so a custom policy synchronizes any state of its own that is not
+keyed by account.
 
 ## Selecting A Sync Policy In Each SDK
 
@@ -63,15 +99,18 @@ lifetime externally or use the Go or C++ async engine. Those helpers pin apply
 and every explicit commit, rollback, or close to the account queue, and they
 refuse an order with no readable account instead of queueing it.
 
-Implicit cleanup is the exception, for reservations and drop-copy operations
-alike: neither async wrapper has a destructor hook, so the rollback that runs
-when the last owner is released happens on that owner's thread rather than on
-the account queue. Call an explicit `Close`-flavored method to keep
-finalization in the lane. See [Async Engine](Async-Engine).
+Implicit cleanup follows the same order. A Go wrapper that is never closed is
+never rolled back. In C++, releasing the last reference to an unclosed
+reservation or drop-copy operation rolls it back in order with its account:
+inline when the releasing thread already serializes the account, otherwise
+queued on the account lane or, with no worker for the account, under its
+fence on the releasing thread - never beside another call for the account and
+never beside a running exclusive section's callback. See
+[Async Engine](Async-Engine).
 
-That off-lane rollback still runs mutation finalizers, and a finalizer has no
-right to fail on any thread. One that fails there has no caller left to report
-to, so the engine kill switch is the only signal; see
+That implicit rollback still runs mutation finalizers, and a finalizer has no
+right to fail on any thread. Nobody awaits its outcome, so the engine kill
+switch is the only signal of a failure; see
 [Account Blocking - Mutation Finalizer Contract](Account-Blocking#mutation-finalizer-contract).
 
 ## Thread Migration And Callbacks

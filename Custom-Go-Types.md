@@ -136,7 +136,10 @@ Use this only when the submission path is fully controlled by the caller.
 Custom Go types follow the OpenPit threading contract: concurrent calls
 on the same engine handle are safe under `FullSync()`, forbidden under
 `NoSync()`, and under `AccountSync()` safe only when the caller
-guarantees that calls for the same account are never concurrent. If the
+guarantees that calls for the same account are never concurrent and runs the
+[exclusive operations](Threading-Contract#exclusive-operations) alone. Under
+`AccountSync()`, callbacks for distinct accounts may run concurrently, so
+policy state not keyed by account needs its own synchronization. If the
 engine uses `FullSync()`, callbacks for one account may interleave; storage
 access safety does not make a multi-step callback or engine call atomic. If the
 custom type holds state shared across SDK calls (atomics, a
