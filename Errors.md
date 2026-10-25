@@ -121,8 +121,8 @@ are:
   reload the module.
 - `EngineBuildError` - building an engine with no policy registered, or with a
   duplicate policy name or group id, or with an invalid built-in configuration.
-- `PolicyConfigureError` - unknown policy, settings-type mismatch, rejected
-  update, or a non-reentrant nested configuration call.
+- `PolicyConfigureError` - unknown policy, settings-type mismatch, or rejected
+  update.
 - `PolicyCallbackError` - a custom callback threw. Its `cause` is the original
   thrown value, whatever its class; `result` carries the completed post-trade or
   account-adjustment result when that operation produces one. An operation

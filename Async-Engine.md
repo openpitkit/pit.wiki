@@ -129,11 +129,7 @@ failure before enqueue does: a call that hands off ownership of a handle for
 mandatory cleanup resolves only after that cleanup completes. This
 includes `AsyncRequest.Execute` and `AsyncRequest.Close`, plus the
 `AsyncReservation` and `AsyncDropCopyOperation` `Close`, `CommitAndClose`, and
-`RollbackAndClose` calls. A Go reentrancy refusal transfers no ownership: when
-the caller's context still carries an active lane marker for the target engine,
-the future resolves synchronously with `ErrReentrantLane` and no cleanup runs,
-leaving the handle with the caller. A context retained after its chain has
-finished no longer refuses.
+`RollbackAndClose` calls.
 
 Go operations that mirror one return value use `future.Future[T]`; tuple-shaped
 operations use `future.Future2[A, B]`. C++ typed operations return
@@ -296,11 +292,10 @@ account:
   release as an ordinary enqueue, dequeue and completion);
 - with no worker for the account (a dynamic lane retired or never created, or
   any engine after stop), run on the releasing thread under the account's
-  fence, or after the running section's callback; a release made inside such
-  a rollback runs right after it, and a release never creates a lane or a
-  thread. A rollback callback must not call the async engine itself, for
-  example `Close` on another wrapper of the same account: under the fence that
-  call waits forever.
+  fence, or after the running section's callback; a release never creates a
+  lane or a thread. A rollback callback must not call back into the engine,
+  neither explicitly (`Close` on another wrapper) nor by releasing the last
+  reference to an unclosed wrapper of the same engine; debug builds assert.
 
 A failure to hand the release over (memory, a thread primitive) terminates the
 process rather than rolling back off the lane. Explicit `CommitAndClose`,
@@ -381,20 +376,23 @@ A stop requested before `fn` starts ends the section without calling `fn`, with
 `ErrStopped` or `ErrorCode::Stopped`; a stop requested while `fn` runs waits
 for it.
 
-Re-entry is refused where the binding can see it:
+Calling back into the same engine from a hook, a `Submit` or `Call` closure, an
+observer callback or `fn` breaks the contract:
 
-- C++: calling `Exclusive` from a lane worker of the same engine - a `Submit`
-  or `Call` closure, an observer callback on a worker - or from inside `fn`
-  returns `ErrorCode::ReentrantLane`.
-- Go: `Exclusive` called with a chain hook context or with the section context
-  `fn` receives, and any other method called with the section context, returns
-  `ErrReentrantLane`. A `Submit` closure or an observer callback carries no
-  such marker: `Exclusive` called there waits for its own lane until its
-  context ends. Never call it there.
+- C++: `Exclusive` called from a lane worker of the same engine or from inside
+  `fn` returns `ErrorCode::ReentrantLane`.
+- Go: there is no check. `Exclusive`, or a wait on any other method of the
+  same engine, called from a hook, a `Submit` closure, an observer callback or
+  `fn` waits for its own lane until its context ends and then returns the
+  context's error. A hook's own context is never cancelled: `Exclusive`
+  refuses it with `ErrExclusiveContext`, and any other wait on it never ends.
+  Never call the engine there.
 
 Uses the binding cannot detect hang instead: `fn` must not wait for work of
 the same engine, whose tasks queue behind the stopped lanes, and must not stop
-it.
+it. A hook or closure may call a different engine only if that engine's hooks
+and closures never call back into the first one: two threads entering such a
+cycle from opposite ends deadlock.
 
 Requests, reservations, and drop-copy operations opened before the section
 stay open across it. In C++, releasing the last reference to an unclosed
@@ -709,14 +707,9 @@ On a failed outcome, `Err` wraps `ErrChainRetryUnsafe` when the SDK cannot
 prove nothing changed. Rerunning is unsafe; the sentinel does not claim a
 mutation happened.
 
-In Go, submitting another operation to the same engine with a context that
-contains an active lane marker for that engine anywhere in its marker stack,
-including below inactive or other-engine inner markers, resolves its future with
-`ErrReentrantLane` rather than waiting on the hook's own lane. A retained
-context whose target-engine marker has become inactive no longer refuses. The
-marker is diagnostic only: caller code that supplies an unrelated context
-bypasses it. A hook must never synchronously re-enter the engine with any
-context, because its running chain occupies the account lane.
+A hook must never synchronously re-enter the engine: its running chain occupies
+the account lane, so the nested call waits for it until its context ends -
+never, with the hook's own context. The engine does not check this.
 
 <!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->

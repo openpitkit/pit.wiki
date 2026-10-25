@@ -114,21 +114,40 @@ calls on the same engine instance.
 
 A callback must not re-enter the engine that invoked it. The call is already
 inside that engine's storage access, so re-entering it aliases state the sync
-mode cannot protect.
+mode cannot protect, and a nested call that waits for engine state or a lease
+waits for the outer call forever.
 
-In JavaScript the rule is enforced across engine methods, retained `accounts`
-and `configure` facades, requests, reservations, and drop-copy operations. They
+- Forbidden from a callback: every operation that can wait on engine state or a
+  lease - pre-trade start, execute and dry run, executing a request, committing
+  or rolling back a reservation or drop-copy operation (releasing the last
+  reference to an unclosed one rolls it back, so that counts too), execution
+  reports, drop copy, account adjustments, retirement, group membership,
+  account and group currency writes, and every configuration call, including
+  one made from inside a configuration closure.
+- Allowed: lease-free calls - `group of`, the account block family, and the
+  `accounts` / `configure` accessors themselves - market data, and calls on a
+  *different* engine instance as long as no cycle forms: when engine A's
+  callbacks call engine B, B's callbacks must not call A. Two threads entering
+  such a cycle from opposite ends deadlock, and no build detects it; a cycle
+  that stays on one thread re-enters A, which the debug check below catches.
+- Debug builds of the core (Rust, and the C ABI library its bindings load)
+  panic on a forbidden call with a message naming this rule. Release builds do
+  not check: a violation is undefined behavior.
+
+In JavaScript the rule is enforced in every build, and more strictly: across
+engine methods, retained `accounts` and `configure` facades, requests,
+reservations, and drop-copy operations. They
 throw `LifecycleError` when the same engine is re-entered synchronously from one
 of its own policy or mutation callbacks. The guard also covers the implicit
 rollback that runs when a `Reservation` or `DropCopyOperation` is released
 without `commit` or `rollback`, so a mutation `rollback` closure cannot reach
 back into its own engine during release. Driving a *different* engine instance
-from a callback remains allowed. Match on the error class rather than its
-message.
+from a callback remains allowed under the same no-cycle rule. Match on the
+error class rather than its message.
 
-In Python and C++, a nested engine or market-data call made from inside a
-callback does not disturb the exception owned by the operation that encloses
-it. Each operation owns its own callback-exception slot. A policy may catch a
+In Python and C++, a nested call the rule allows - on another engine, on market
+data, or a lease-free call - made from inside a callback does not disturb the
+exception owned by the operation that encloses it. Each operation owns its own callback-exception slot. A policy may catch a
 nested lookup failure without losing the enclosing operation's failure, and a
 failing account-group lookup is reported by the call that asked for it rather
 than being read as "this account has no group". Python keeps the first callback

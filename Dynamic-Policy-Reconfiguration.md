@@ -160,17 +160,20 @@ under a fixed name:
 
 ### Error Handling
 
-A retune fails without touching the live settings in four cases: the name is
+A retune fails without touching the live settings in three cases: the name is
 unknown, the named policy has a different settings type than the call targets,
-the new values fail validation, or configuration is re-entered from a policy
-configuration callback (`NestedConfiguration`). Each binding reports those
-four kinds through its idiomatic error surface:
+or the new values fail validation. Each binding reports those three kinds
+through its idiomatic error surface:
 
 - Go: `*configure.Error` and `configure.ErrorKind`.
 - Python: `PolicyConfigureError` and `ConfigureErrorKind`.
 - JS: `PolicyConfigureError` and `ConfigureErrorKind`.
 - C++: `openpit::ConfigureError` and `openpit::ConfigureErrorKind`.
 - Rust: `ConfigureError`.
+
+Configuring the same engine again from inside a configuration closure breaks
+the [callback contract](Policy-API#calling-back-into-the-engine-from-a-callback):
+debug builds panic, release builds do not check.
 
 ## Retune a Built-in Policy
 
