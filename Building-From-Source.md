@@ -84,7 +84,12 @@ python -m venv .venv
 
 ## Toolchain Setup
 
-`just install` provisions the full build toolchain in one shot: the
+Just is optional. Use the manual build and test commands below for the
+bindings you need. For JS/WASM, the
+[binding source-build instructions][js-source-build] include the Rust target,
+the matching `wasm-bindgen-cli`, and npm setup without Just.
+
+With Just, `just install` provisions the full build toolchain in one shot: the
 `wasm32-unknown-unknown` Rust target, `wasm-bindgen-cli` pinned to the version
 the crate resolved to, the JavaScript development dependencies, and the Python
 development install.
@@ -96,6 +101,8 @@ just install
 This installs a lot. If you do not need the full build, do not run it blindly:
 read the `install` recipe in the repository `justfile` and install or build only
 the parts you actually use.
+
+[js-source-build]: https://github.com/openpitkit/pit/blob/main/bindings/js/README.md#building-from-source--toolchain
 
 ## Build
 
@@ -147,7 +154,7 @@ checkout, including a dirty worktree.
 ### JavaScript
 
 The JavaScript/TypeScript binding is a WebAssembly build; there is no native
-add-on to compile.
+add-on to compile. First install the [JS/WASM toolchain][js-source-build].
 
 ```bash
 just build-js
