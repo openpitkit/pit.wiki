@@ -5,6 +5,11 @@ evaluates orders before they leave the host application, lets the caller
 commit or roll back reserved state explicitly, and feeds realized outcomes
 back into cumulative controls.
 
+**See OpenPit in a real product.**
+**See OpenPit in a real product.** [Pit Officer](https://officer.openpit.dev/video-guides)
+uses OpenPit as pre-trade risk engine. [Watch the Pit Officer video guides](https://officer.openpit.dev/video-guides)
+to see the SDK used for trading risk controls.
+
 Start with the [integration route](Getting-Started#integration-route) for SDK
 installation, first examples, lifecycle contracts, and a coding-assistant prompt.
 
