@@ -53,13 +53,14 @@ building.
 - **Account PnL** - one engine-computed accumulator per account, published
   without an asset dimension. Account currency denominates that accumulator but
   is not part of its identity.
-- **Self-computed PnL kill switch** - optionally block an account when its
-  account-wide PnL breaches a configured bound or the account PnL becomes
+- **Self-computed PnL kill switch** - with realized bounds, optionally block an
+  account when its account-wide PnL breaches a configured bound or becomes
   halted. Every barrier carries a currency. An account-specific currency
   mismatch blocks its account; group/global mismatches are skipped. Without an
   effective currency, the first in-scope barrier in the account -> group ->
   global cascade applies. See
-  [Self-Computed PnL Kill Switch](#self-computed-pnl-kill-switch).
+  [Self-Computed PnL Kill Switch](#self-computed-pnl-kill-switch) and
+  [Unrealized and Total PnL Bounds](#unrealized-and-total-pnl-bounds).
 - **Position limits** - optionally cap how far an order may push an account's
   worst-case position in an asset, long or short, working orders included. See
   [Position Limit](#position-limit).
@@ -107,14 +108,18 @@ running **position PnL** for each `(account, asset)` holdings slot on a
 weighted-average-cost basis. The average price is set as a position is opened
 or added to, and PnL is booked when it is reduced or closed. Position PnL is
 published with the asset it belongs to and never participates directly in the
-kill switch.
+realized-bound kill switch. See
+[Unrealized and Total PnL Bounds](#unrealized-and-total-pnl-bounds) for the
+additional axes that can evaluate position PnL.
 
 Separately, Spot Funds maintains one **account PnL** accumulator per account.
 It aggregates the account-level contributions produced by reconciled fills and
 fees and is published without an asset. This account-wide value is the only PnL
-state evaluated by the Spot Funds kill switch. An account that has never
-recorded a realized contribution has no account-PnL state yet; opening and
-same-direction fills without a non-zero fee leave that state unset.
+state evaluated by the Spot Funds realized-bound kill switch. See
+[Unrealized and Total PnL Bounds](#unrealized-and-total-pnl-bounds) for the
+additional axes. An account that has never recorded a realized contribution
+has no account-PnL state yet; opening and same-direction fills without a
+non-zero fee leave that state unset.
 
 The account currency is optional account metadata managed through
 `engine.accounts()`. Its effective value resolves through the explicit account
@@ -141,19 +146,20 @@ For an example of good practice in building a control plane on this SDK, see
 [Pit Officer](http://officer.openpit.dev/).
 
 Group membership can replace the effective account, group, or global fallback
-PnL barrier, with or without a currency change. It can also move the effective
-currency itself, when the old and the new group carry different ones. After a
-successful `register_group` or `unregister_group`, the same call resolves the
-effective currency on each side of the transition, compares the barriers those
-two currencies select, and evaluates the current account-PnL state whenever
-that effective barrier or the account barrier's currency-match status changed:
-an unset ledger is implicit zero, `Halted` is a violation, and a numeric value
-is compared with the new bounds. A halt, breach, or account-barrier currency
-mismatch latches the account block before the membership call returns. If both
-the effective barrier and the account barrier's currency-match status are
-unchanged, the call does not recheck or reblock the account. Setting or clearing
-a currency directly, on the account or on a group, never triggers this re-check;
-see the warning above.
+realized PnL barrier, with or without a currency change. It can also move the
+effective currency itself, when the old and the new group carry different ones.
+After a successful `register_group` or `unregister_group`, the same call
+resolves the effective currency on each side of the transition, compares the
+barriers those two currencies select, and evaluates the current account-PnL
+state whenever that effective barrier or the account barrier's currency-match
+status changed: an unset ledger is implicit zero, `Halted` is a violation, and a
+numeric value is compared with the new bounds. A halt, breach, or
+account-barrier currency mismatch latches the account block before the
+membership call returns. If both the effective barrier and the account barrier's
+currency-match status are unchanged, the call does not recheck or reblock the
+account. Setting or clearing a currency directly, on the account or on a group,
+never triggers this re-check; see the warning above. Membership changes do not
+re-evaluate the [unrealized and total axes](#unrealized-and-total-pnl-bounds).
 
 Position and account PnL are independent sticky states. If a required
 contribution cannot be calculated, the affected state becomes `Halted` with an
@@ -1167,12 +1173,14 @@ the standalone
 funds ledger, FX handling, and fee accounting that Spot Funds already owns. See
 [Two Ways to Watch PnL](#two-ways-to-watch-pnl) for how the two controls differ.
 
-The barrier axis is the **account**: each account has exactly one PnL state, and
-the effective barrier watches only that state. There is no position, asset, or
-settlement dimension. A barrier does carry a **currency**, but that currency is
-not a second axis - for the account tier it validates the barrier instead of
-selecting it, and for the group and global fallbacks it filters which barrier
-is reached; either way it never changes what the barrier watches.
+The realized PnL bounds watch the **account**: each account has exactly one
+realized PnL state, and the effective barrier watches only that state. These
+bounds have no position, asset, or settlement dimension. Additional
+[unrealized and total PnL bounds](#unrealized-and-total-pnl-bounds) can also
+watch positions. A barrier does carry a **currency** - for the account tier it
+validates the barrier instead of selecting it, and for the group and global
+fallbacks it filters which barrier is reached; either way it never changes what
+the barrier watches.
 
 ### Configuring Barriers
 
@@ -1482,7 +1490,8 @@ pre-trade and post-trade checks still act on the stored halt whenever a barrier
 resolves.
 
 A halted position publishes the halt when it changes and omits an unchanged PnL
-field on later outcomes. Position PnL never enters the kill-switch check.
+field on later outcomes. Position PnL never enters the realized-bound check;
+the [additional axes](#unrealized-and-total-pnl-bounds) can watch positions.
 Account PnL re-arms through its account-adjustment operation or the
 configurator; position PnL re-arms only through a balance adjustment for that
 asset.
@@ -1518,53 +1527,54 @@ same inputs. It moves no position and needs no lock price.
 
 ### Runtime Reconfiguration
 
-Barriers are runtime-tunable through the
-[Configurator](Dynamic-Policy-Reconfiguration). An omitted axis is unchanged.
-The singular global PATCH value uses each binding's native tri-state `Unchanged
-| Clear | Set(barrier)`; account-group and account iterables replace their axes
-wholesale, and an engaged empty iterable clears its axis. Clearing every axis
-disables PnL bound checks and prevents new PnL-triggered blocks, but does not
-stop accumulation or release existing engine blocks. Supplying a barrier to an
-ordinary Spot Funds policy enables bound checks against its live accumulator.
-Replacing barriers retunes bounds only - it **never resets the accumulator**.
-The same configurator call evaluates candidates bounded by the barrier axes that
-changed. A global change sweeps accounts visible in the account-PnL ledger or
-holdings, explicit account-barrier targets, registered account-group membership,
-and accounts with an explicit account currency. An active in-flight holdings
-mutation also keeps its account in the holdings candidate set after the
-provisional row is physically pruned while rollback can still restore it.
-Finalized pruned history is excluded; this is not a historical seen registry. An
-account/group-only change sweeps changed account targets and members of changed
-groups. Each candidate is resolved through the cascade with its own effective
-currency. A candidate with a known currency has no effective barrier only when
-it has no account barrier and neither fallback matches that currency; it is not
-blocked. A mismatching account barrier blocks its account instead of falling
-through to a fallback. A candidate without an effective currency still selects
-the first in-scope barrier. An unset ledger is evaluated as implicit zero
-without storing or publishing a PnL outcome. An entirely unseen future account
-is checked against the published barrier on its first policy access. If a
-candidate's state is halted or beyond its new barrier, the Engine records an
-individual account block before returning. The retune result contains
-per-account outcomes - an account plus its block - only for blocks newly
-recorded by that call. It is not the current set of blocked accounts: an account
-already blocked for an earlier cause is absent because the Engine preserves its
-first cause. Removing the last effective barrier reports no block and does not
-release an existing one. Clearing an override can expose a fallback barrier;
-that effective-barrier change is evaluated normally and can record a block. A
-retune that only changes a barrier's currency is an ordinary effective-barrier
-change: a mismatching account barrier blocks its account with
-`PnlKillSwitchTriggered`, while account barriers that match are evaluated.
-Known-currency accounts that a group or global barrier no longer matches lose
-that fallback control without being unblocked. Accounts without an effective
-currency remain under the first in-scope barrier and are evaluated when that
-barrier changes. Successful account-group registration and removal follow the
-same immediate rule when they change the account's effective barrier or its
-account barrier's currency-match status, whether or not the membership also
-moves its effective currency. The membership call evaluates the current state,
-including implicit zero and `Halted`, and records a block before returning. An
-unchanged effective barrier and unchanged account-barrier currency-match status
-do not cause another evaluation or block attempt. Setting or clearing a currency
-is not part of this contract: it is written blindly and re-checks nothing.
+Realized PnL barriers are runtime-tunable through the
+[Configurator](Dynamic-Policy-Reconfiguration). An omitted tier is unchanged.
+The singular global PATCH value uses each binding's native tri-state
+`Unchanged | Clear | Set(barrier)`; account-group and account iterables replace
+their tiers wholesale, and an engaged empty iterable clears its tier. Clearing
+every tier disables realized PnL bound checks and prevents new
+realized-PnL-triggered blocks, but does not stop accumulation or release
+existing engine blocks. Supplying a barrier to an ordinary Spot Funds policy
+enables bound checks against its live accumulator. Replacing barriers retunes
+bounds only - it **never resets the accumulator**. The same configurator call
+evaluates candidates bounded by the barrier tiers that changed. A global change
+sweeps accounts visible in the account-PnL ledger or holdings, explicit
+account-barrier targets, registered account-group membership, and accounts with
+an explicit account currency. An active in-flight holdings mutation also keeps
+its account in the holdings candidate set after the provisional row is
+physically pruned while rollback can still restore it. Finalized pruned history
+is excluded; this is not a historical seen registry. An account/group-only
+change sweeps changed account targets and members of changed groups. Each
+candidate is resolved through the cascade with its own effective currency. A
+candidate with a known currency has no effective barrier only when it has no
+account barrier and neither fallback matches that currency; it is not blocked. A
+mismatching account barrier blocks its account instead of falling through to a
+fallback. A candidate without an effective currency still selects the first
+in-scope barrier. An unset ledger is evaluated as implicit zero without storing
+or publishing a PnL outcome. An entirely unseen future account is checked
+against the published barrier on its first policy access. If a candidate's state
+is halted or beyond its new barrier, the Engine records an individual account
+block before returning. The retune result contains per-account outcomes - an
+account plus its block - only for blocks newly recorded by that call. It is not
+the current set of blocked accounts: an account already blocked for an earlier
+cause is absent because the Engine preserves its first cause. Removing the last
+effective barrier reports no block and does not release an existing one.
+Clearing an override can expose a fallback barrier; that effective-barrier
+change is evaluated normally and can record a block. A retune that only changes
+a barrier's currency is an ordinary effective-barrier change: a mismatching
+account barrier blocks its account with `PnlKillSwitchTriggered`, while account
+barriers that match are evaluated. Known-currency accounts that a group or
+global barrier no longer matches lose that fallback control without being
+unblocked. Accounts without an effective currency remain under the first
+in-scope barrier and are evaluated when that barrier changes. Successful
+account-group registration and removal follow the same immediate rule when they
+change the account's effective barrier or its account barrier's currency-match
+status, whether or not the membership also moves its effective currency. The
+membership call evaluates the current state, including implicit zero and
+`Halted`, and records a block before returning. An unchanged effective barrier
+and unchanged account-barrier currency-match status do not cause another
+evaluation or block attempt. Setting or clearing a currency is not part of this
+contract: it is written blindly and re-checks nothing.
 
 To move the accumulator itself - for example to reconcile against an external
 ledger after a restart - use the dedicated force-set call, which replaces the
@@ -1849,19 +1859,203 @@ assert_eq!(forced.account_blocks.len(), 1);
 
 </details>
 
+### Unrealized and Total PnL Bounds
+
+No binding's builder takes the four additional axes, and the
+`pnl_bounds_kill_switch` preset does not configure them; Rust can also call the
+`set_pnl_axis_*` setters on `SpotFundsSettings` before `SpotFundsPolicy::new`.
+On a running engine, retune each axis through the configurator - see
+[Dynamic Policy Reconfiguration - Spot Funds: Unrealized and Total PnL Bounds](Dynamic-Policy-Reconfiguration#spot-funds-unrealized-and-total-pnl-bounds).
+The axes:
+
+<!-- markdownlint-disable MD013 MD060 -->
+| Axis | What it measures, in account currency |
+|------|--------------------------------------|
+| `AccountUnrealized` | Sum of unrealized PnL over the account's positions. |
+| `AccountTotal` | Realized account PnL plus account unrealized PnL. |
+| `PositionUnrealized` | Unrealized PnL of each position, compared separately with the same position bounds. |
+| `PositionTotal` | Each position's own realized plus unrealized PnL, compared separately with the same position bounds. |
+<!-- markdownlint-enable MD013 MD060 -->
+
+Unrealized PnL is what a full close of the owned quantity (`available + held`)
+at the current price would add to realized PnL, computed by the same realized
+contribution calculation. Settlement balances without an average entry price
+are not positions unless their position PnL is halted. A flat position has zero
+unrealized PnL; a halted realized operand still halts its total. `AccountTotal`
+reads an unset account PnL ledger as zero realized PnL, the same implicit zero
+the realized barriers use.
+
+Each axis has independent global, account-group, and account tiers with the
+[realized cascade and currency rules](#configuring-barriers). The account tier
+wins, including when its currency mismatches a known account currency and
+therefore blocks. Group, then global barriers are used only when their currency
+matches; without a known account currency, the first in-scope barrier applies.
+Bounds are inclusive and never FX-converted. Every position is compared with
+the same effective position barrier; there is no per-asset barrier on these
+axes.
+
+Valuation needs the account currency and the position's average entry price.
+For a non-flat position it uses a mark for asset/account-currency, trying the
+direct quote before its inverse, with account -> group -> default resolution.
+An asset already in account currency prices at one without a quote. Accounting
+accepts expired quotes; it does not use bid/ask pricing or order slippage.
+Missing prices produce `MissingFx`. Halt reasons, from highest to lowest
+priority, are `ArithmeticOverflow`, `MissingAccountCurrency`, `MissingFx`,
+`MissingCostBasis`, and `MissingInitialPnl` (which totals can inherit from a
+realized operand). Sums propagate the highest-priority halt instead of a
+partial value.
+
+The realized bounds are checked first, then `AccountUnrealized`, `AccountTotal`,
+`PositionUnrealized`, and `PositionTotal`; the first block wins. With an
+effective barrier, a breach, halted value, or account-tier currency mismatch
+produces `PnlKillSwitchTriggered` in every funds limit mode. Breach details name
+the axis, value, configured bounds and currency; halt details name the axis and
+halt reason. Position details also name the asset. An account without effective
+axis barriers reads no holdings or market data for these checks.
+
+Check points are pre-trade, dry run, a fill carrying a trade or non-zero fee
+when the report has produced no block of its own, an account-PnL force-set, and
+a retune that changes an axis's effective barrier. Dry run reports the block
+without latching it. Holdings adjustments, market-data publication, and
+account-currency setters do not check axes.
+
+Moving an account into or out of a group re-evaluates only the realized bounds.
+An axis breach exposed by the move leaves the account unblocked, and an
+is-blocked query returns false if no other block exists. The next order is
+rejected and latches the block; no order passes in that window.
+
+In every mode, rollback of a rejected account-PnL force-set invalidates blocks
+carrying that assertion's provenance and re-checks the restored realized PnL
+against its current barrier. It does not re-check the additional axes against
+the restored state; the next order catches a breach and latches the block.
+Only under `FullSync` can another observer see the unchecked restored state.
+
+In every mode, a fill writes position and account state in several steps.
+Only under `FullSync` can an axis evaluation on another thread read an
+intermediate state and record a false `PnlKillSwitchTriggered` block on any
+axis. That block stays until an admin unblock. `AccountSync` serializes one
+account's events and has no such window.
+
+Unrealized and total values are neither stored nor published. Event outcomes
+are unchanged, and no binding exposes a value read yet. Rust, C and Go expose
+the axis settings; Python, JavaScript and C++ do not expose them yet.
+
+Retune through these calls:
+
+- **Rust**: `settings.set_pnl_axis_global_barrier`,
+  `settings.set_pnl_axis_account_group_barriers`, and
+  `settings.set_pnl_axis_account_barriers` inside
+  `engine.configure().spot_funds(name, |settings| ...)`.
+- **C**: `openpit_engine_configure_spot_funds_pnl_bounds_axis`.
+- **Go**: `engine.Configure().SpotFundsPnlBoundsAxis(...)`.
+
+Each setter or binding retune selects an axis, with the same tier PATCH
+semantics as the [realized retune](#runtime-reconfiguration): omitted tiers stay
+unchanged, engaged tiers replace the whole tier, and engaged empty values clear
+it. Only changed effective barriers are evaluated, with the same candidate scope
+and per-account outcomes for blocks newly recorded by the call. Other axes and
+realized bounds stay unchanged; clearing a barrier never releases an existing
+block and can expose a fallback that is checked immediately.
+
+The examples below use an account that bought one AAPL at 100 USD. The mark
+falls to 90; arming a global `AccountUnrealized` lower bound of -5 USD returns
+one outcome naming that account and carrying its block. The engine, purchase,
+account currency and market-data service are already set up.
+
+<details><summary>Go</summary>
+
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
+```go
+mark, _ := param.NewPriceFromString("90")
+if err := marketData.Push(
+    aaplID,
+    marketdata.NewQuote().WithMark(mark),
+    0,
+); err != nil {
+    panic(err)
+}
+lower, _ := param.NewPnlFromString("-5")
+barrier := policies.SpotFundsPnlBoundsBarrier{
+    Currency:   usd,
+    LowerBound: optional.Some(lower),
+}
+retune, err := engine.Configure().SpotFundsPnlBoundsAxis(
+    policies.SpotFundsPolicyName,
+    policies.SpotFundsPnlBoundsAxisAccountUnrealized,
+    optional.Some(&barrier), nil, nil,
+)
+if err != nil {
+    panic(err)
+}
+if len(retune.AccountBlocks) != 1 {
+    panic("expected one unrealized PnL block")
+}
+outcome := retune.AccountBlocks[0]
+if outcome.AccountID != account ||
+    outcome.Block.Code != reject.CodePnlKillSwitchTriggered {
+    panic("expected the account's PnL kill-switch block")
+}
+if outcome.Block.Reason != "pnl kill switch triggered" {
+    panic("expected a PnL breach, not a calculation halt")
+}
+```
+
+</details>
+
+<details><summary>Rust</summary>
+
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
+```rust
+use openpit::param::{Pnl, Price};
+use openpit::pretrade::policies::{
+    SpotFundsConfigError, SpotFundsPnlBoundsAxis, SpotFundsPnlBoundsBarrier, SpotFundsPolicy,
+};
+use openpit::pretrade::RejectCode;
+use openpit::{FullSync, Quote};
+
+let name = SpotFundsPolicy::<FullSync, FullSync>::NAME;
+market_data.push(
+    aapl_id,
+    Quote::new().with_mark(Price::from_str("90")?),
+    std::time::Duration::ZERO,
+)?;
+let lower = Pnl::from_str("-5")?;
+let retune = engine
+    .configure()
+    .spot_funds::<SpotFundsConfigError>(name, |settings| {
+        settings.set_pnl_axis_global_barrier(
+            SpotFundsPnlBoundsAxis::AccountUnrealized,
+            Some(SpotFundsPnlBoundsBarrier {
+                currency: usd.clone(),
+                lower_bound: Some(lower),
+                upper_bound: None,
+            }),
+        )
+    })?;
+assert_eq!(retune.account_blocks.len(), 1);
+let outcome = &retune.account_blocks[0];
+assert_eq!(outcome.account_id, account);
+assert_eq!(outcome.block.code, RejectCode::PnlKillSwitchTriggered);
+assert_eq!(outcome.block.reason, "pnl kill switch triggered");
+```
+
+</details>
+
 ### When It Blocks the Account
 
 A barrier resolves through the account -> group -> global cascade, as
 [Configuring Barriers](#configuring-barriers) describes. With a known effective
 currency, an account-specific mismatch blocks the account, while group/global
-mismatches are skipped. Without one, the first in-scope barrier resolves.
-When a PnL barrier resolves, pre-trade checks reject an account whose PnL is
+mismatches are skipped. Without one, the first in-scope barrier resolves. When a
+realized PnL barrier resolves, pre-trade checks reject an account whose PnL is
 already `Halted` or numerically outside the effective bounds. Post-trade also
-checks the resulting account-PnL state after applying a contribution. It
-applies the report and publishes its
-outcomes before checking the resulting numeric or halted account state and
-blocking the whole account across every asset and instrument. Later pre-trade
-requests are rejected by that latched engine block, exactly as described in
+checks the resulting account-PnL state after applying a contribution. It applies
+the report and publishes its outcomes before checking the resulting numeric or
+halted account state and blocking the whole account across every asset and
+instrument. Later pre-trade requests are rejected by that latched engine block,
+exactly as described in
 [Account Blocking by Engine](Policies#account-blocking-by-engine):
 
 <!-- markdownlint-disable MD013 MD060 -->
@@ -1869,18 +2063,23 @@ requests are rejected by that latched engine block, exactly as described in
 |---------|----------|
 | An account-specific barrier carries a currency different from the account's effective currency. | Block the account with `PnlKillSwitchTriggered` on the first policy check or barrier retune; do not fall through to group or global bounds. |
 | Numeric account PnL is below the lower bound or above the upper bound after a post-trade contribution. | Publish the outcome, then block the account with `PnlKillSwitchTriggered`; the engine block rejects subsequent pre-trade requests. |
-| A runtime barrier update selects an account from the changed axes, changes its effective barrier, and finds its current state - including implicit zero for an unset ledger - outside the new bounds or `Halted`. | Record and return `PnlKillSwitchTriggered` in the same configurator call; accounts not yet visible to the policy are checked on their next policy access. |
+| A runtime realized-barrier update selects an account from the changed tiers, changes its effective barrier, and finds its current state - including implicit zero for an unset ledger - outside the new bounds or `Halted`. | Record and return `PnlKillSwitchTriggered` in the same configurator call; accounts not yet visible to the policy are checked on their next policy access. |
 | An administrative account-PnL force-set writes a value outside the effective bounds. | Apply the correction, return and latch `PnlKillSwitchTriggered` before the call returns. |
-| Account PnL is `Halted`, including `MissingFx`, while an effective account-PnL barrier resolves. | Reject directly on pre-trade with `PnlKillSwitchTriggered`; on post-trade, apply the report and publish any outcomes it produces before blocking with the same code. Without a barrier, retain and publish the halt without rejecting or blocking. |
+| Account PnL is `Halted`, including `MissingFx`, while an effective account-PnL barrier resolves. | Reject directly on pre-trade with `PnlKillSwitchTriggered`; on post-trade, apply the report and publish any outcomes it produces before blocking with the same code. Without an effective realized barrier, retain and publish the halt without rejecting or blocking through realized bounds; an effective `AccountTotal` barrier still blocks on it at its check points. |
+| An unrealized or total axis with an effective barrier breaches or halts at pre-trade, dry run, a qualifying fill, or account-PnL force-set. | Return `PnlKillSwitchTriggered` and latch the account block, except in dry run, which only reports it. See [Unrealized and Total PnL Bounds](#unrealized-and-total-pnl-bounds) for the check points and order. |
+| An axis-barrier retune changes an effective barrier and finds a breach, halt, or account-tier currency mismatch. | Record and return the newly inserted account block in the same call. |
 <!-- markdownlint-enable MD013 MD060 -->
 
-With no effective barrier, numeric updates and newly halted account-PnL states
-are stored and published without rejecting or blocking. That includes an
-account with no account-specific barrier whose effective currency matches no
-group or global fallback: it is tracked, never gated. An unchanged halt
-remains stored but is not emitted again. Position PnL halts never participate in
-the kill-switch decision. Always consume account-adjustment and account-PnL
-outcomes even when the same result contains an account block.
+With no effective realized barrier, numeric updates and newly halted account-PnL
+states are stored and published without rejecting or blocking through realized
+bounds. That includes an account with no account-specific realized barrier whose
+effective currency matches no group or global fallback: it is tracked, never
+gated by realized bounds. An effective `AccountTotal` barrier still blocks on
+halted or out-of-bounds total PnL at its check points. An unchanged halt remains
+stored but is not emitted again. Position PnL halts never participate in the
+realized-bound decision; the additional axes can block on position halts.
+Always consume account-adjustment and account-PnL outcomes even when the same
+result contains an account block.
 
 ## Two Ways to Watch PnL
 
@@ -1892,11 +2091,11 @@ boundaries; choose by who computes realized PnL.
 |---|---|---|
 | Part of | `SpotFundsPolicy` (shares the funds ledger) | Standalone policy |
 | Realized PnL source | Engine-computed from reconciled fills | Externally supplied on the report |
-| Barrier axis | Account | Settlement asset |
+| Barrier axes | Account realized; optionally account unrealized, account total, position unrealized, position total | Settlement asset |
 | Barrier scopes | Global, account group, account | Broker (per settlement asset), account+asset |
 | Barrier currency | Mandatory; an account-specific mismatch blocks, group/global mismatches are skipped, and without an effective currency the first in-scope barrier resolves | The settlement asset is the axis itself, not a filter on it |
 | Fee | Structured `{amount, currency}`, debited from the fee asset and netted into PnL via FX | Scalar on the report, added to the accumulated total |
-| FX | Position and account contributions convert independently into account currency; only an account-PnL halt can drive this kill switch | Not involved |
+| FX | Position and account contributions convert independently into account currency; only an account-PnL halt drives the realized bounds, while additional axes can halt on valuation or their realized operands | Not involved |
 <!-- markdownlint-enable MD013 MD060 -->
 
 Reach for the Spot Funds kill switch when the engine already reconciles your
@@ -1925,7 +2124,7 @@ what it can, publishes the outcomes, and blocks the account.
 | `InvalidFieldFormat` | `account` | Any account-adjustment field other than the balance asset could not be read as the type the policy requires. |
 | `AccountAdjustmentBoundsExceeded` | `account` | An account adjustment would move `balance`, `held`, or `incoming` outside the bounds carried by the same request. |
 | `ArithmeticOverflow` | `order`, `account` | Decimal arithmetic left the representable range or could not be computed exactly. `order`: while holding or projecting a reservation leg, or when a [position-limit](#position-limit) projection cannot be computed exactly. `account`: while applying an account adjustment, reconciling an execution report, or rolling a reservation back. No funds limit mode suppresses it. |
-| `PnlKillSwitchTriggered` | `account` | An account barrier has a currency different from the account's effective currency (reason `pnl barrier currency mismatch`), or an effective barrier resolves and its [PnL](#self-computed-pnl-kill-switch) is outside a configured bound or its PnL state is halted. |
+| `PnlKillSwitchTriggered` | `account` | A realized, unrealized, or total PnL account-tier barrier has a currency different from the account's effective currency (reason `pnl barrier currency mismatch`), or an effective barrier resolves and its [PnL](#self-computed-pnl-kill-switch) is outside a configured bound or halted. Axis details identify the measure and, for position axes, the asset. |
 | `Other` | `account` | The pre-trade lock carries more than one price for the policy group - two `SpotFundsPolicy` instances share a policy group ID. |
 <!-- markdownlint-enable MD013 MD060 -->
 

@@ -64,7 +64,7 @@ code rather than on `reason` or `details` text.
 | Code | Meaning |
 | --- | --- |
 | `RateLimitExceeded` | Too many requests were submitted inside the configured window |
-| `PnlKillSwitchTriggered` | A configured P&L kill switch (`PnlBoundsKillSwitchPolicy` or the self-computed PnL axis in `SpotFundsPolicy`) either found accumulated P&L outside its configured bounds, or could not keep accumulating it and halted that P&L. Both conditions stop the account the same way, so they share one code |
+| `PnlKillSwitchTriggered` | A configured P&L kill switch (`PnlBoundsKillSwitchPolicy` or the realized, unrealized and total PnL bounds in `SpotFundsPolicy`) found P&L outside its configured bounds or halted, or an account-tier Spot Funds barrier has a currency mismatch. These conditions stop the account the same way, so they share one code |
 | `AccountBlocked` | The account is blocked from new requests |
 | `AccountNotAuthorized` | The account is not authorized for the requested action |
 

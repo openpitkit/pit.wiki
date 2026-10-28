@@ -286,8 +286,8 @@ page. To keep your own ledger aligned with the funds the policy moves, see
 
 - Rejects orders whose cost exceeds `available` plus `held` funds
 - Prices market orders from a [market data](Market-Data) bundle when configured
-- Optionally blocks an account when its single engine-computed account PnL
-  moves outside a configured bound or becomes halted. The barrier axis stays the
+- Optionally blocks an account when its single engine-computed realized account
+  PnL moves outside a configured bound or becomes halted. These bounds watch the
   account, but every barrier carries a currency. For an account with a known
   effective currency, an account barrier in another currency is a
   configuration fault: it blocks that account with `PnlKillSwitchTriggered`
@@ -300,6 +300,9 @@ page. To keep your own ledger aligned with the funds the policy moves, see
   applies, the post-trade report is processed and the account is then blocked;
   subsequent pre-trade requests are rejected - see
   [Spot Funds - Self-Computed PnL Kill Switch](Spot-Funds#self-computed-pnl-kill-switch)
+- Also supports runtime bounds on account unrealized and total PnL and on each
+  position's unrealized and total PnL, using the same tier and currency rules;
+  see [Unrealized and Total PnL Bounds](Spot-Funds#unrealized-and-total-pnl-bounds).
 - Optionally caps how far an order may push an account's worst-case position
   per asset, long or short, working orders included; a breach rejects the
   order without blocking the account - see
@@ -1227,7 +1230,9 @@ let engine = builder.pre_trade(policy).build()?;
 > with a scalar fee added to the accumulated total and no FX involved.
 > `SpotFundsPolicy` offers a second kill switch that instead computes one
 > account-wide realized PnL from the fills it already reconciles, with a
-> structured fee and a fail-closed FX halt. See
+> structured fee and a fail-closed FX halt. It also supports runtime
+> [unrealized and total bounds](Spot-Funds#unrealized-and-total-pnl-bounds)
+> for the account and individual positions. See
 > [Spot Funds - Two Ways to Watch PnL](Spot-Funds#two-ways-to-watch-pnl) to
 > choose between them.
 

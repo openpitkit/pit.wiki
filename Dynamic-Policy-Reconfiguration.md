@@ -82,7 +82,7 @@ Without an effective currency, no level is filtered by currency and the first
 in-scope barrier is effective. Bounds are plain
 numbers in the barrier's own currency and are never FX-converted. The same
 configuration call bounds its
-candidate sweep by the barrier axes that changed. A global change sweeps
+candidate sweep by the barrier tiers that changed. A global change sweeps
 accounts known through the Spot Funds P&L ledger, holdings, explicit account
 barriers, registered account-group membership, or explicit account currency.
 An active in-flight holdings mutation also keeps its account in the holdings
@@ -123,9 +123,10 @@ selection itself stays deterministic: the cascade is re-resolved with the new
 effective currency on the next policy access, and an existing block is neither
 released nor re-recorded. Account-group membership changes remain the
 exception: they resolve the effective currency on each side of the transition
-and re-evaluate when the effective barrier changes or an unchanged account
-barrier flips currency-match status. An otherwise unchanged group or global
-barrier does not trigger another evaluation.
+and re-evaluate realized bounds when the effective realized barrier changes or
+an unchanged realized account barrier flips currency-match status. An otherwise
+unchanged group or global barrier does not trigger another evaluation. See the
+[axis group-change behavior](Spot-Funds#unrealized-and-total-pnl-bounds).
 
 Spot Funds P&L bounds are optional. A plain Spot Funds policy starts with no
 barriers and can receive its first barrier through the runtime configurator.
@@ -134,17 +135,17 @@ that no current account matches; those are configuration without control until
 an account resolves to that currency. An account barrier remains control for its
 named account: a known-currency mismatch blocks rather than becoming inactive.
 The global PATCH value uses each binding's existing tri-state container with
-cardinality at most one; account-group and account axes use iterables. An
-omitted axis is unchanged, a supplied value replaces the axis wholesale, and an
-engaged empty iterable clears it. Clearing all three axes disables only bounds
-checks and fail-closed account blocking. Account and position PnL calculation,
-state, and publication continue. Only the dedicated construction-time Spot
-Funds P&L builder requires at least one barrier. Clearing a barrier returns no
-block for an account when the call records no new individual block - for
-example because no fallback becomes effective, the state is inside that
-fallback, or the account already has a stored block. A newly exposed fallback
-is evaluated for candidates selected by the changed axes in the same call.
-Clearing never releases an existing engine-level account block.
+cardinality at most one; account-group and account tiers use iterables. An
+omitted tier is unchanged, a supplied value replaces the tier wholesale, and an
+engaged empty iterable clears it. Clearing all three tiers disables only
+realized-bound checks and their fail-closed account blocking. Account and
+position PnL calculation, state, and publication continue. Only the dedicated
+construction-time Spot Funds P&L builder requires at least one barrier. Clearing
+a barrier returns no block for an account when the call records no new
+individual block - for example because no fallback becomes effective, the state
+is inside that fallback, or the account already has a stored block. A newly
+exposed fallback is evaluated for candidates selected by the changed tiers in
+the same call. Clearing never releases an existing engine-level account block.
 
 ### Policy Names
 
@@ -1552,6 +1553,25 @@ bindings pin, replace, or clear one at runtime per `(account, asset)` pair:
 
 A change applies from the next order and does not re-evaluate open
 reservations.
+
+## Spot Funds: Unrealized and Total PnL Bounds
+
+The four [additional PnL axes](Spot-Funds#unrealized-and-total-pnl-bounds) are
+independent of the realized bounds and have no builder option in any binding.
+The `pnl_bounds_kill_switch` preset does not configure them. Retune through:
+
+- **Go**: `engine.Configure().SpotFundsPnlBoundsAxis(name, axis,
+  globalBarrier, accountGroupBarriers, accountBarriers)`.
+- **C**: `openpit_engine_configure_spot_funds_pnl_bounds_axis`.
+- **Rust**: `settings.set_pnl_axis_global_barrier(axis, barrier)`,
+  `settings.set_pnl_axis_account_group_barriers(axis, barriers)`, and
+  `settings.set_pnl_axis_account_barriers(axis, barriers)` inside
+  `engine.configure().spot_funds(name, |settings| ...)`. The same setters also
+  work on `SpotFundsSettings` before `SpotFundsPolicy::new`.
+
+Python, JavaScript and C++ do not expose these axes yet. The selected axis uses
+the realized retune's tier PATCH semantics and returns per-account outcomes
+only for blocks newly recorded by the call.
 
 ## Related Pages
 
