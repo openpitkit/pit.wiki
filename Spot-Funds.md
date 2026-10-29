@@ -91,8 +91,10 @@ independent buckets:
 
 A buy reserves settlement-asset funds; a sell reserves the underlying asset. The
 amount a new order may commit is bounded by `available` net of any manager-set
-`held` shortfall. When the required amount is not present the order is rejected
-with `InsufficientFunds` and no state changes.
+`held` shortfall. When the required amount is not present, the order is rejected
+with `InsufficientFunds` and no state changes under the default Enforce mode;
+under TrackOnly it is reserved anyway and `available` goes negative (see
+[Funds Limit Mode](#funds-limit-mode)).
 
 The `incoming` bucket is populated both by orders and by account adjustments.
 When an order is reserved, the acquiring leg's expected inflow is recorded as
@@ -364,7 +366,8 @@ must `commit` the reservation once the order is accepted downstream, or
 
 The policy never invents funds. Initial balances are loaded exclusively through
 the [account adjustment](Account-Adjustments) pipeline. A missing holdings slot
-is treated as zero, so an unseeded account cannot buy or sell anything.
+is treated as zero, so under Enforce an unseeded account cannot buy or sell
+anything; under TrackOnly its orders pass and `available` goes negative.
 
 Use an absolute balance adjustment to establish a starting balance and a delta
 adjustment to move it. Manager-initiated `held` adjustments are allowed to go
