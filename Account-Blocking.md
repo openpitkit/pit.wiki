@@ -247,20 +247,22 @@ Two paths have a reject channel of their own:
   Python still rethrow the callback's exception, and JavaScript throws it as the
   `cause` of a `PolicyCallbackError`.
 - Failure of the rollback that discards a review instance's tentative state
-  (see [Review Mode](Review-Mode)), whether the discard of one
-  `ReviewWithHold` segment in the main stage or the rollback of everything
-  after a `ReviewWithoutHold` mark. The engine arms the kill switch, later
+  (see [Review Mode](Review-Mode)), whether the per-instance rollback of a
+  review-mode instance's own mutations in the main stage or the rollback of
+  everything after a `ReviewWithoutHold` mark. The engine arms the kill switch, later
   policies in the pipeline still run, and the result carries, for each failed
   discard, a reject from policy `Engine`, scope `Order`, code
-  `SystemUnavailable`, reason `review rollback failed`. The full-pipeline
-  execute calls - C++ `ExecutePreTrade()` and `Request::Execute()`, Python
+  `SystemUnavailable`, reason `review rollback failed`. The execute
+  calls - C++ `ExecutePreTrade()` and `Request::Execute()`, Python
   `execute_pre_trade()` and `Request.execute()`, JavaScript `executePreTrade()`
   and `Request.execute()` - return that rejected result and raise nothing; Go
   returns it too. An exception from a policy callback raised in the same call
   still propagates and wins over this reject. Any other mutation rollback
   failure inside execute, such as the compensation of an ordinary reject, still
-  propagates with its original type, unless a review rollback in the same call
-  also failed: then the full reject list is returned and nothing is raised.
+  propagates (C++ and Python with its original type, JavaScript as a
+  `PolicyCallbackError` carrying the value as its `cause`), unless a review
+  rollback in the same call also failed: then the full reject list is returned
+  and nothing is raised.
 
 That reject is the engine's reserved report: a custom policy that emits exactly
 that reject is treated as the engine, so a mutation-rollback exception parked in
