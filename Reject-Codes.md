@@ -53,7 +53,7 @@ code rather than on `reason` or `details` text.
 | `OrderExceedsLimit` | More than one order-size limit would be exceeded |
 | `OrderQtyExceedsLimit` | The requested quantity exceeds its limit |
 | `OrderNotionalExceedsLimit` | The requested notional exceeds its limit |
-| `PositionLimitExceeded` | A position limit would be exceeded. `SpotFundsPolicy` emits it at `order` scope for a breached [position limit](Spot-Funds#position-limit) |
+| `PositionLimitExceeded` | A position limit would be exceeded. `SpotFundsPolicy` emits it at `order` scope for a breached [position limit](Spot-Funds#position-limit). A review-mode position-limit breach in `SpotFundsPolicy` uses this code on the pre-trade review mark. |
 | `ConcentrationLimitExceeded` | A concentration limit would be exceeded |
 | `LeverageLimitExceeded` | A leverage limit would be exceeded |
 | `OrderValueCalculationFailed` | The policy could not evaluate notional, cash flow, or derived quantity safely; this includes missing `price` when the policy needs it |
@@ -64,7 +64,7 @@ code rather than on `reason` or `details` text.
 | Code | Meaning |
 | --- | --- |
 | `RateLimitExceeded` | Too many requests were submitted inside the configured window |
-| `PnlKillSwitchTriggered` | A configured P&L kill switch (`PnlBoundsKillSwitchPolicy` or the realized, unrealized and total PnL bounds in `SpotFundsPolicy`) found P&L outside its configured bounds or halted, or an account-tier Spot Funds barrier has a currency mismatch. `PnlBoundsKillSwitchPolicy` also uses this code on pre-trade marks from review barrier breaches or from `Reject` barrier breaches under a [review-mode registration](Review-Mode#rule-modes) |
+| `PnlKillSwitchTriggered` | A configured P&L kill switch (`PnlBoundsKillSwitchPolicy` or the realized, unrealized and total PnL bounds in `SpotFundsPolicy`) found P&L outside its configured bounds or halted, or an account-tier Spot Funds barrier has a currency mismatch. `PnlBoundsKillSwitchPolicy` also uses this code on pre-trade marks from review barrier breaches or from `Reject` barrier breaches under a [review-mode registration](Review-Mode#rule-modes), and the `SpotFundsPolicy` PnL bounds use it on the pre-trade review mark of a review-mode barrier breach |
 | `AccountBlocked` | The account is blocked from new requests |
 | `AccountNotAuthorized` | The account is not authorized for the requested action |
 

@@ -287,7 +287,9 @@ page. To keep your own ledger aligned with the funds the policy moves, see
 - Rejects orders whose cost exceeds `available` plus `held` funds
 - Prices market orders from a [market data](Market-Data) bundle when configured
 - Optionally blocks an account when its single engine-computed realized account
-  PnL moves outside a configured bound or becomes halted. These bounds watch the
+  PnL moves outside a configured bound or becomes halted; PnL barriers carry a
+  [rule mode](Spot-Funds#configuring-barriers), so numeric breaches block only
+  for `Reject` barriers. These bounds watch the
   account, but every barrier carries a currency. For an account with a known
   effective currency, an account barrier in another currency is a
   configuration fault: it blocks that account with `PnlKillSwitchTriggered`
@@ -304,8 +306,9 @@ page. To keep your own ledger aligned with the funds the policy moves, see
   position's unrealized and total PnL, using the same tier and currency rules;
   see [Unrealized and Total PnL Bounds](Spot-Funds#unrealized-and-total-pnl-bounds).
 - Optionally caps how far an order may push an account's worst-case position
-  per asset, long or short, working orders included; a breach rejects the
-  order without blocking the account - see
+  per asset, long or short, working orders included. Each limit carries a rule
+  mode: a `Reject` limit's breach rejects the order without blocking the
+  account; a review limit's breach produces a review mark - see
   [Spot Funds - Position Limit](Spot-Funds#position-limit)
 
 Required fields to populate:
@@ -318,7 +321,7 @@ Rejects:
 
 - Insufficient spendable funds
   Code: `InsufficientFunds`, Scope: `order`
-- Projected position beyond a configured position limit
+- Projected position beyond a configured `Reject`-mode position limit
   Code: `PositionLimitExceeded`, Scope: `order`
 - Market order with no market-data bundle configured
   Code: `UnsupportedOrderType`, Scope: `order`
