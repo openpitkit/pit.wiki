@@ -72,7 +72,7 @@ code rather than on `reason` or `details` text.
 
 | Code | Meaning |
 | --- | --- |
-| `ComplianceRestriction` | A compliance rule blocks the request |
+| `ComplianceRestriction` | A compliance rule blocks the request. `ReviewRulePolicy` emits it at `order` scope, with no account block, for an order that matches a [review rule](Review-Rules); the instance mode decides whether it rejects or becomes a review mark. |
 | `InstrumentRestricted` | The instrument is restricted |
 | `JurisdictionRestriction` | The request is blocked by jurisdiction rules |
 | `WashTradePrevention` | The request would violate wash-trade prevention |

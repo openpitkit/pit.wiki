@@ -43,6 +43,8 @@ package.
 
 - [Spot Funds](https://wiki.openpit.dev/Spot-Funds/): per-account funds checks,
   reservations, and holdings lifecycle.
+- [Review Rules](https://wiki.openpit.dev/Review-Rules/): per-account,
+  per-group, or global rules that reject or flag matching orders for review.
 - [Pre-Trade Lock](https://wiki.openpit.dev/Pre-Trade-Lock/): persisted
   reservation lock data used for reconciliation.
 - [Non-Mutating Dry-Run](https://wiki.openpit.dev/Non-Mutating-Dry-Run/):

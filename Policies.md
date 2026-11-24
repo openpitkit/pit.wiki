@@ -1727,6 +1727,42 @@ with `EngineBuilder::with_order_review()` when using review barriers.
 > [Spot Funds - Two Ways to Watch PnL](Spot-Funds#two-ways-to-watch-pnl) to
 > choose between them.
 
+### ReviewRulePolicy
+
+It is a stateless policy that turns every order matching a configured rule into
+the verdict of its instance mode: a reject under `Reject`, or a review mark
+under `ReviewWithHold` or `ReviewWithoutHold`. A rule belongs to one account, one
+account group, or all accounts, and selects all instruments or an exact list.
+The policy keeps no counters and records no mutations; the mode is set when the
+instance is registered, not on the rule.
+
+For levels, instruments, matching, runtime configuration, and per-language
+examples, see the dedicated [Review Rules](Review-Rules) page.
+
+**What it controls:**
+
+- Matches an order by the rules of its account, its account group, and the
+  global rule together; the most specific matching rule is named on the record
+- Selects all instruments or an exact, non-empty list of instruments per rule
+- Returns one `ComplianceRestriction` record at `order` scope per instance,
+  without blocking the account; the engine classifies it by the instance mode -
+  see [Review Mode](Review-Mode)
+- Accepts runtime rule changes per level without rebuilding the engine - see
+  [Dynamic Policy Reconfiguration](Dynamic-Policy-Reconfiguration)
+
+Required fields to populate:
+
+- `Order`: `account id` (only when the instance holds at least one rule),
+  `instrument` (only when an applicable rule with an exact list is reached).
+  An instance with no rules reads no order fields.
+
+Rejects:
+
+- Order matches a review rule
+  Code: `ComplianceRestriction`, Scope: `order`
+- Account or instrument cannot be read from the order, in every mode
+  Code: `MissingRequiredField`, Scope: `order`
+
 ## Custom Policy API
 
 Custom policy interfaces, callbacks, and language-specific examples: [Policy API](Policy-API).

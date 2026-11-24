@@ -8,6 +8,10 @@ code, settings, and keys in any mode. For a stateless check with a hard cap
 and a separate review threshold on the same target, register two instances.
 Each instance has its own settings and policy state.
 
+A stateless policy whose instance mode alone decides the verdict is
+[Review Rules](Review-Rules): it matches orders by account, group, or
+instrument and returns that instance's verdict.
+
 A policy that counts attempts, such as [RateLimit](Policies#ratelimitpolicy),
 uses one instance with a mode per threshold. Reject and review thresholds on
 the same target keep separate counters within that instance.

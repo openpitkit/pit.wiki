@@ -85,6 +85,8 @@ directory of the main repository.
   finalization rules
 - [Review Mode](Review-Mode): Hold orders for a human decision and rerun
   pre-trade after confirmation
+- [Review Rules](Review-Rules): Per-account, per-group, or global rules that
+  turn matching orders into a reject or a review mark
 - [Account Adjustments](Account-Adjustments): Non-trade (NTO) adjustment model,
   atomic batch validation, and policy hooks
 - [Account Groups](Account-Groups): Compact account-group identifiers, the

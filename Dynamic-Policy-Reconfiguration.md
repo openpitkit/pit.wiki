@@ -43,8 +43,8 @@ you want to retune:
   accountAssets)`.
 - **Rust**: `engine.configure().rate_limit(name, |settings| ...)`.
 
-The same surface exposes `pnl bounds killswitch`, `order size limit`, and
-`spot funds` for the other built-ins.
+The same surface exposes `pnl bounds killswitch`, `order size limit`,
+`spot funds`, and `review rule` for the other built-ins.
 
 The rate-limit broker axis uses a patch list across every mode: not supplied
 leaves it unchanged, a supplied list replaces it, and an empty list clears it.
@@ -80,6 +80,30 @@ Order-size broker barriers use a separate singular update:
   `Set(barrier)` for order size. Vector axes use
   `std::nullopt` for unchanged and an engaged empty vector for clear.
 - **Rust**: call `settings.set_broker(None)` inside the configure closure.
+
+The review rule updates each level - account, account group, and global - on
+its own. A level that is not supplied stays as it is, a list replaces it, and
+an empty list clears it; the global rule is set or cleared.
+
+- **Go**: `ReviewRule(name, global, groups, accounts)` takes the global rule as
+  an `optional.Option`: `optional.None` keeps it,
+  `optional.Some[*policies.ReviewRuleGlobalRule](nil)` clears it, and
+  `optional.Some(&rule)` sets it. A `nil` slice keeps a level and an empty
+  non-nil slice clears it.
+- **Python**: omit an argument or pass `None` to keep a level; an empty list
+  clears it. `clear_global_rule=True` removes the global rule, and it cannot be
+  combined with `global_rule`.
+- **JavaScript**: omit an option or pass `null` to keep a level; an empty array
+  clears it. `clearGlobalRule: true` removes the global rule, and it cannot be
+  combined with `globalRule`.
+- **C++**: pass `ReviewRuleGlobalRuleUpdate::Unchanged()`, `Clear()`, or
+  `Set(instruments)` for the global rule; `std::nullopt` keeps a level and an
+  engaged empty vector clears it.
+- **Rust**: call `settings.set_global(None)` to clear the global rule, and
+  `settings.set_account_group_rules(rules)` or `settings.set_account_rules(rules)`
+  with an empty iterable to clear a level.
+
+See [Review Rules](Review-Rules#examples) for a complete example.
 
 The C++ Spot Funds global P&L tier takes
 `std::optional<std::vector<SpotFundsPnlBoundsBarrier>>`: `std::nullopt` leaves
@@ -192,6 +216,7 @@ call. See [Review Mode](Review-Mode#rule-modes) for the registration options.
 | Order-size limit            | `OrderSizeLimitPolicy`        |
 | P&L bounds kill-switch      | `PnlBoundsKillSwitchPolicy`   |
 | Spot funds                  | `SpotFundsPolicy`             |
+| Review rule                 | `ReviewRulePolicy`            |
 
 ### Error Handling
 
@@ -208,6 +233,13 @@ through its idiomatic error surface:
 
 For rate limit, a repeated (target, mode) pair in any input list is a validation
 error. The entire configure call fails without changing any live settings.
+
+For review rule, a repeated account or account-group key in a level, an empty
+exact instrument list, and a repeated instrument inside a list are validation
+errors. A rule placed at the wrong level, or a global rule set together with
+the clear flag, is refused as a shape error before the policy is touched: a
+`ValueError` in Python and a `ParamError` in JavaScript. See
+[Review Rules](Review-Rules#errors).
 
 Configuring the same engine again from inside a configuration closure breaks
 the [callback contract](Policy-API#calling-back-into-the-engine-from-a-callback):
