@@ -12,6 +12,26 @@ A policy that counts attempts, such as [RateLimit](Policies#ratelimitpolicy),
 uses one instance with a mode per threshold. Reject and review thresholds on
 the same target keep separate counters within that instance.
 
+A policy that keeps its own state - [Spot Funds](Spot-Funds),
+[the rate limit](Policies#ratelimitpolicy),
+[the P&L bounds kill switch](Policies#pnlboundskillswitchpolicy), or a custom
+policy that holds funds or counts - is registered in `Reject` mode; a custom
+one that needs review sets a review mode on the reject records it returns,
+as described below.
+
+Registered in a review mode, the changes it records as main-stage mutations
+for an order it marks in pre-trade are rolled back, also after the reviewer
+confirms that order; changes it makes at once, such as rate-limit counters,
+stay. For Spot Funds this means nothing is held, no lock price is recorded,
+balances and positions are not updated, and a later fill or cancel of that
+order can block the account for a missing lock price.
+
+The rejects and account blocks it returns become marks or are dropped unless
+their code is an [evaluation failure](Reject-Codes#evaluation-failures-and-drop-copy),
+so a P&L kill switch registered this way does not block the account on a fill;
+a block it writes directly through the account control and a block from an
+accepted [account adjustment](Account-Adjustments) latch in any mode.
+
 ## Rule Modes
 
 `Reject` is the default instance mode. Every instance has a unique name
