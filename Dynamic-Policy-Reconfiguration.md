@@ -231,6 +231,12 @@ through its idiomatic error surface:
 - C++: `openpit::ConfigureError` and `openpit::ConfigureErrorKind`.
 - Rust: `ConfigureError`.
 
+In JavaScript, an options object that carries an own enumerable string key the
+method does not know, including in a nested entry, throws `TypeError` naming the
+key before anything is applied, so the live settings stay unchanged. Symbol,
+inherited and non-enumerable properties are not checked for unknown keys; known
+fields are read as usual. This is not one of the three configure error kinds.
+
 For rate limit, a repeated (target, mode) pair in any input list is a validation
 error. The entire configure call fails without changing any live settings.
 
