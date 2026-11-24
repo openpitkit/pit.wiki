@@ -3,11 +3,12 @@
 
 **Probe the pre-trade pipeline without changing any engine state.**
 
-The normal pre-trade pipeline mutates by design. The start stage spends
-rate-limit budget on every call, even rejected ones. The main stage creates
-reservations and holds. There is no "undo path" that restores the engine to
-its exact pre-call state: rollback cancels the reservation but the budget is
-already spent.
+The normal pre-trade pipeline mutates by design. Every live start that reaches
+the rate-limit check spends budget, even a rejected one; a required-field read
+failure returns `MissingRequiredField` before any counting. The main stage
+creates reservations and holds. There is no "undo path" that restores the
+engine to its exact pre-call state: rollback cancels the reservation but the
+budget is already spent.
 
 A dry-run is a completely separate, explicitly non-mutating path in the engine.
 It runs the same policy checks against the current engine state and reports
@@ -280,9 +281,9 @@ import {
 
 const engine = Engine.builder()
   .builtin(
-    buildRateLimit().brokerBarrier(
+    buildRateLimit().brokerBarriers([
       new RateLimitBrokerBarrier(new RateLimit(1, 60_000)),
-    ),
+    ]),
   )
   .build();
 const order = (): OrderInit => ({

@@ -523,6 +523,7 @@ import (
  "go.openpit.dev/openpit/model"
  "go.openpit.dev/openpit/param"
  "go.openpit.dev/openpit/pretrade/policies"
+ "go.openpit.dev/openpit/reject"
 )
 
 func main() {
@@ -533,8 +534,9 @@ func main() {
   AccountSync().
   Builtin(policies.BuildOrderValidation()).
   Builtin(
-   policies.BuildRateLimit().BrokerBarrier(
+   policies.BuildRateLimit().BrokerBarriers(
     policies.RateLimitBrokerBarrier{
+     Mode: reject.RuleModeReject,
      Limit: policies.RateLimit{
       MaxOrders: 100,
       Window:    time.Second,

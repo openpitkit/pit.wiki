@@ -8,6 +8,10 @@ code, settings, and keys in any mode. For a stateless check with a hard cap
 and a separate review threshold on the same target, register two instances.
 Each instance has its own settings and policy state.
 
+A policy that counts attempts, such as [RateLimit](Policies#ratelimitpolicy),
+uses one instance with a mode per threshold. Reject and review thresholds on
+the same target keep separate counters within that instance.
+
 ## Rule Modes
 
 `Reject` is the default instance mode. Every instance has a unique name
@@ -150,7 +154,8 @@ review modes, suppresses marks, and aborts on evaluation failures.
 rejects the batch, and every entry in the failed batch is reported with
 mode `Reject`.
 
-Every live start that reaches a rate-limit check spends one unit.
+After its required fields are read, every live rate-limit start spends one
+unit on every applicable threshold, in every mode.
 A confirmed rerun starts again and spends another unit. Execute does not
 charge it a second time. A dry run spends no units.
 

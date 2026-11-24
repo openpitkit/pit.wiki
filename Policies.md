@@ -537,6 +537,19 @@ let engine = Engine::builder::<OrderOperation, (), ()>()
 Counts start-stage attempts inside a time window. Flood semantics: rejected
 attempts count against the limit to prevent bypass by retrying.
 
+One instance carries both reject and review thresholds. Every barrier on every
+axis has a mode: `Reject`, `ReviewWithHold`, or `ReviewWithoutHold`. The mode is
+part of the rule's key, so a target can have one barrier per mode, each with its
+own counter. For example, a broker can reject above three attempts and request
+review above one attempt in the same window.
+
+An omitted mode means `Reject`: C mode 0, the Go zero value, the C++ member
+default, Python `mode=None`, and an absent or `null` JavaScript mode. Rust
+struct literals supply `mode` explicitly. Repeating the same target and mode
+in one input is a configuration error, both at build and at runtime. Each
+binding uses its existing error channel; a failed retune leaves all settings
+unchanged.
+
 Drop copy spends the same budget at the same start-stage point as an ordinary
 request. The attempt remains counted even if a later policy cannot evaluate the
 historical order or the caller rolls back the returned operation; rate-limit
@@ -552,14 +565,28 @@ counters are not deferred or rolled back specially for drop copy.
 - **Account+Asset axis**: limit per account and settlement asset pair. Uses a
   precise sliding-window log.
 
-Every axis rejects with `scope = order`, including the account and
-account+asset axes. A breach refuses the current request and nothing more: the
-counter and its configured window decide when the account is admitted again,
-and no rate-limit axis records a block in the blocked-accounts registry.
+Every axis uses `scope = order`, including account and account+asset. A
+`Reject` breach refuses the current request; a review breach produces a review
+mark. No rate-limit axis records a block in the blocked-accounts registry.
+The counter and its configured window decide when the target is back within
+the threshold.
 Choose an axis by what it should meter, not by how far its refusal reaches.
 
-All configured axes are incremented and checked on every call. Checks run in
-order: broker -> asset -> account -> account+asset.
+- After required fields are read, every live start spends one unit on every
+  applicable threshold, in every mode. A confirmed rerun also spends a unit;
+  the engine drops its review marks. Execute spends no second unit. A
+  [dry run](Non-Mutating-Dry-Run) spends nothing.
+- A required-field access failure returns `MissingRequiredField` before
+  counting any threshold.
+- All applicable axes are counted before breaches are resolved. Within each
+  mode the priority is broker -> asset -> account -> account+asset.
+- Each run returns at most one mark per review mode, from that mode's
+  highest-priority breached axis. Any effective reject wins over every mark.
+
+The refusal and one-mark-per-review-mode statements above assume the default
+`Reject` instance mode. In a [review instance](Review-Mode#rule-modes), a
+`Reject` threshold breach instead becomes a mark of the instance mode and can
+appear alongside a review-threshold mark of that same mode.
 
 **Limit parameters** (`RateLimit`):
 
@@ -587,6 +614,15 @@ Rejects:
 - Code: `MissingRequiredField`, Scope: `order`
   (when a required field cannot be read)
 
+Review marks use `RateLimitExceeded`, scope `order`, the breached barrier's
+reason above, and its review mode. `MissingRequiredField` remains a reject.
+
+The broker builder accepts a list, at most one barrier per mode: Go
+`BrokerBarriers(...)`, Python `broker_barriers(*barriers)`, JavaScript
+`brokerBarriers([...])`, repeated C++ `BrokerBarrier(...)` calls, and the
+first iterable passed to Rust `RateLimitSettings::new`. Runtime replacement
+uses a [patch list](Dynamic-Policy-Reconfiguration#the-retune-api).
+
 <details><summary>Go</summary>
 
 <!-- markdownlint-disable-next-line MD013 -->
@@ -596,8 +632,9 @@ engine, err := openpit.NewEngineBuilder().
 	NoSync().
 	Builtin(
 		policies.BuildRateLimit().
-			BrokerBarrier(
+			BrokerBarriers(
 				policies.RateLimitBrokerBarrier{
+					Mode: reject.RuleModeReject,
 					Limit: policies.RateLimit{
 						MaxOrders: 100,
 						Window:    time.Second,
@@ -624,7 +661,7 @@ engine = (
     .no_sync()
     .builtin(
         openpit.pretrade.policies.build_rate_limit()
-        .broker_barrier(
+        .broker_barriers(
             openpit.pretrade.policies.RateLimitBrokerBarrier(
                 limit=openpit.pretrade.policies.RateLimit(
                     max_orders=100,
@@ -654,9 +691,9 @@ import {
 // windowMs is the rolling-window length in milliseconds (1 second here).
 const engine = Engine.builder()
   .builtin(
-    buildRateLimit().brokerBarrier(
+    buildRateLimit().brokerBarriers([
       new RateLimitBrokerBarrier(new RateLimit(100, 1000)),
-    ),
+    ]),
   )
   .build();
 ```
@@ -700,12 +737,13 @@ type Report = WithExecutionReportOperation<WithFinancialImpact<()>>;
 let builder = Engine::builder::<OrderOperation, Report, ()>().no_sync();
 let policy = RateLimitPolicy::new(
     RateLimitSettings::new(
-        Some(RateLimitBrokerBarrier {
+        [RateLimitBrokerBarrier {
+            mode: openpit::pretrade::RuleMode::Reject,
             limit: RateLimit {
                 max_orders: 100,
                 window: Duration::from_secs(1),
             },
-        }),
+        }],
         [],  // asset barriers
         [],  // account barriers
         [],  // account+asset barriers
@@ -713,6 +751,402 @@ let policy = RateLimitPolicy::new(
     builder.storage_builder(),
 );
 let engine = builder.pre_trade(policy).build()?;
+```
+
+</details>
+
+#### Review modes
+
+One policy has a one-hour broker window with `Reject` at three attempts and
+`ReviewWithoutHold` at one. Order 1 passes without marks, order 2 passes with
+one mark, and its confirmed rerun passes without marks while spending the
+third unit. Order 3 is rejected.
+
+<details><summary>Go</summary>
+
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
+```go
+engine, err := openpit.NewEngineBuilder().NoSync().Builtin(
+	policies.BuildRateLimit().BrokerBarriers(
+		policies.RateLimitBrokerBarrier{
+			Mode:  reject.RuleModeReject,
+			Limit: policies.RateLimit{MaxOrders: 3, Window: time.Hour},
+		},
+		policies.RateLimitBrokerBarrier{
+			Mode:  reject.RuleModeReviewWithoutHold,
+			Limit: policies.RateLimit{MaxOrders: 1, Window: time.Hour},
+		},
+	),
+).Build()
+if err != nil {
+	return err
+}
+defer engine.Stop()
+order := model.NewOrder()
+
+// First order: accepted, no review marks.
+request, rejects, err := engine.StartPreTrade(order)
+if err != nil {
+	return err
+}
+if request == nil || len(rejects) != 0 {
+	return fmt.Errorf("first order rejects: %v", rejects)
+}
+reviews, err := request.Reviews()
+request.Close()
+if err != nil {
+	return err
+}
+fmt.Println(len(reviews)) // 0
+
+// Second order: accepted, one review mark.
+request, rejects, err = engine.StartPreTrade(order)
+if err != nil {
+	return err
+}
+if request == nil || len(rejects) != 0 {
+	return fmt.Errorf("second order rejects: %v", rejects)
+}
+reviews, err = request.Reviews()
+request.Close()
+if err != nil {
+	return err
+}
+if len(reviews) != 1 {
+	return fmt.Errorf("second order reviews: %v, want one mark", reviews)
+}
+// Both comparisons print true.
+fmt.Println(reviews[0].Code == reject.CodeRateLimitExceeded)
+fmt.Println(reviews[0].Mode == reject.RuleModeReviewWithoutHold)
+
+// Confirm the second order: no mark, but the attempt still counts.
+review := order.EnsureReviewView()
+review.SetConfirmed(true)
+request, rejects, err = engine.StartPreTrade(order)
+if err != nil {
+	return err
+}
+if request == nil || len(rejects) != 0 {
+	return fmt.Errorf("confirmed order rejects: %v", rejects)
+}
+reviews, err = request.Reviews()
+request.Close()
+if err != nil {
+	return err
+}
+fmt.Println(len(reviews)) // 0
+
+// Third order: rejected after the confirmed attempt spent the third unit.
+review.SetConfirmed(false)
+request, rejects, err = engine.StartPreTrade(order)
+if err != nil {
+	return err
+}
+if request != nil {
+	request.Close()
+}
+if request != nil || len(rejects) != 1 {
+	return fmt.Errorf("third order rejects: %v, want one reject", rejects)
+}
+// Both comparisons print true.
+fmt.Println(rejects[0].Code == reject.CodeRateLimitExceeded)
+fmt.Println(rejects[0].Mode == reject.RuleModeReject)
+```
+
+</details>
+
+<details><summary>Python</summary>
+
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_wiki.py -->
+```python
+import datetime
+
+import openpit
+from openpit.pretrade import RuleMode, policies
+
+engine = (
+    openpit.Engine.builder()
+    .no_sync()
+    .builtin(
+        policies.build_rate_limit().broker_barriers(
+            policies.RateLimitBrokerBarrier(
+                limit=policies.RateLimit(3, datetime.timedelta(hours=1)),
+                mode=RuleMode.REJECT,
+            ),
+            policies.RateLimitBrokerBarrier(
+                limit=policies.RateLimit(1, datetime.timedelta(hours=1)),
+                mode=RuleMode.REVIEW_WITHOUT_HOLD,
+            ),
+        )
+    )
+    .build()
+)
+order = openpit.Order(
+    operation=openpit.OrderOperation(
+        instrument=openpit.Instrument("AAPL", "USD"),
+        account_id=openpit.param.AccountId.from_int(99224416),
+        side=openpit.param.Side.BUY,
+        trade_amount=openpit.param.TradeAmount.quantity("1"),
+        price=openpit.param.Price("100"),
+    )
+)
+
+# The first order is accepted without review marks.
+first = engine.execute_pre_trade(order=order)
+assert first.ok and first.reviews == []
+first.reservation.commit()
+
+# The second order is accepted with one review mark.
+second = engine.execute_pre_trade(order=order)
+assert second.ok and len(second.reviews) == 1
+assert second.reviews[0].mode == RuleMode.REVIEW_WITHOUT_HOLD
+assert second.reviews[0].code == openpit.pretrade.RejectCode.RATE_LIMIT_EXCEEDED
+second.reservation.commit()
+
+# Confirm the second order: no mark, but the attempt still counts.
+confirmed_order = openpit.Order(
+    operation=order.operation, review=openpit.OrderReview(confirmed=True)
+)
+confirmed = engine.execute_pre_trade(order=confirmed_order)
+assert confirmed.ok and confirmed.reviews == []
+confirmed.reservation.commit()
+
+# The third order is rejected after the confirmed attempt spent a unit.
+third = engine.execute_pre_trade(order=order)
+assert not third.ok
+assert third.rejects[0].mode == RuleMode.REJECT
+assert third.rejects[0].code == openpit.pretrade.RejectCode.RATE_LIMIT_EXCEEDED
+```
+
+</details>
+
+<details><summary>JavaScript</summary>
+
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/examples_wiki.test.ts -->
+```ts
+import { Engine } from "@openpit/engine";
+import { type OrderInit } from "@openpit/engine/model";
+import { TradeAmount } from "@openpit/engine/param";
+import { RuleMode } from "@openpit/engine/reject";
+import {
+  buildRateLimit,
+  RateLimit,
+  RateLimitBrokerBarrier,
+} from "@openpit/engine/pretrade/policies";
+
+const engine = Engine.builder()
+  .builtin(
+    buildRateLimit().brokerBarriers([
+      new RateLimitBrokerBarrier(
+        new RateLimit(3, 3_600_000),
+        RuleMode.Reject,
+      ),
+      new RateLimitBrokerBarrier(
+        new RateLimit(1, 3_600_000),
+        RuleMode.ReviewWithoutHold,
+      ),
+    ]),
+  )
+  .build();
+
+const order: OrderInit = {
+  operation: {
+    underlyingAsset: "AAPL",
+    settlementAsset: "USD",
+    accountId: 99224416,
+    side: "BUY",
+    tradeAmount: TradeAmount.quantity("1"),
+    price: "100",
+  },
+};
+
+// The first order is accepted without review marks.
+const first = engine.startPreTrade(order);
+if (!first.ok) {
+  throw new Error("unexpected rejects");
+}
+console.log(first.reviews.length); // 0
+
+// The second order is accepted with one review mark.
+const second = engine.startPreTrade(order);
+if (!second.ok) {
+  throw new Error("unexpected rejects");
+}
+console.log(second.reviews.length); // 1
+console.log(second.reviews[0]?.code); // "RateLimitExceeded"
+console.log(second.reviews[0]?.mode === RuleMode.ReviewWithoutHold); // true
+
+// Confirm the second order: no mark, but the attempt still counts.
+order.review = { confirmed: true };
+const confirmed = engine.startPreTrade(order);
+if (!confirmed.ok) {
+  throw new Error("unexpected rejects");
+}
+console.log(confirmed.reviews.length); // 0
+
+// The third order is rejected after the confirmed attempt spent a unit.
+order.review = { confirmed: false };
+const third = engine.startPreTrade(order);
+if (third.ok) {
+  throw new Error("expected a rate-limit reject");
+}
+console.log(third.rejects[0]?.code); // "RateLimitExceeded"
+console.log(third.rejects[0]?.mode === RuleMode.Reject); // true
+```
+
+</details>
+
+<details><summary>C++</summary>
+
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/policies_test.cpp -->
+```cpp
+namespace policies = openpit::pretrade::policies;
+
+using openpit::reject::RuleMode;
+openpit::EngineBuilder builder(openpit::SyncPolicy::None);
+builder.Add(
+    policies::RateLimitPolicy{}
+        .BrokerBarrier(policies::RateLimitBrokerBarrier(
+            policies::RateLimit(3, 3'600'000'000'000), RuleMode::Reject))
+        .BrokerBarrier(policies::RateLimitBrokerBarrier(
+            policies::RateLimit(1, 3'600'000'000'000),
+            RuleMode::ReviewWithoutHold)));
+const openpit::Engine engine = builder.Build();
+openpit::model::Order order;
+
+const auto first = engine.StartPreTrade(order);
+std::cout << std::boolalpha << first.Passed() << "\n";  // true
+if (!first.Passed()) {
+  throw std::runtime_error("unexpected first-order rejects");
+}
+std::cout << first.request->Reviews().empty() << "\n";  // true
+const auto second = engine.StartPreTrade(order);
+std::cout << std::boolalpha << second.Passed() << "\n";  // true
+if (!second.Passed()) {
+  throw std::runtime_error("unexpected second-order rejects");
+}
+const auto reviews = second.request->Reviews();
+std::cout << reviews.size() << "\n";  // 1
+if (reviews.size() != 1) {
+  throw std::logic_error("expected one review mark");
+}
+std::cout << (reviews.front().code ==
+              openpit::pretrade::RejectCode::RateLimitExceeded)
+          << "\n";  // true
+std::cout << (reviews.front().mode == RuleMode::ReviewWithoutHold)
+          << "\n";  // true
+
+// Confirm the second order: no mark, but the attempt still counts.
+order.review.emplace().confirmed = true;
+const auto confirmed = engine.StartPreTrade(order);
+std::cout << std::boolalpha << confirmed.Passed() << "\n";  // true
+if (!confirmed.Passed()) {
+  throw std::runtime_error("unexpected confirmed-order rejects");
+}
+std::cout << confirmed.request->Reviews().empty() << "\n";  // true
+
+// The third order is rejected after the confirmed attempt spent a unit.
+order.review->confirmed = false;
+const auto third = engine.StartPreTrade(order);
+std::cout << third.Passed() << "\n";  // false
+if (third.Passed()) {
+  throw std::logic_error("expected a rate-limit reject");
+}
+std::cout << third.rejects.size() << "\n";  // 1
+if (third.rejects.size() != 1) {
+  throw std::logic_error("expected one rate-limit reject");
+}
+std::cout << (third.rejects.front().code ==
+              openpit::pretrade::RejectCode::RateLimitExceeded)
+          << "\n";  // true
+std::cout << (third.rejects.front().mode == RuleMode::Reject)
+          << "\n";  // true
+```
+
+</details>
+
+<details><summary>Rust</summary>
+
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
+```rust
+use std::str::FromStr;
+use std::time::Duration;
+
+use openpit::param::{AccountId, Asset, Price, Quantity, Side, TradeAmount};
+use openpit::pretrade::policies::{
+    RateLimit, RateLimitBrokerBarrier, RateLimitPolicy, RateLimitSettings,
+};
+use openpit::pretrade::{RejectCode, RuleMode};
+use openpit::{Engine, Instrument, OrderOperation, OrderReview, WithOrderReview};
+
+let builder = Engine::builder::<WithOrderReview<OrderOperation>, (), ()>()
+    .with_order_review()
+    .no_sync();
+let policy = RateLimitPolicy::new(
+    RateLimitSettings::new(
+        [
+            RateLimitBrokerBarrier {
+                mode: RuleMode::Reject,
+                limit: RateLimit {
+                    max_orders: 3,
+                    window: Duration::from_secs(3600),
+                },
+            },
+            RateLimitBrokerBarrier {
+                mode: RuleMode::ReviewWithoutHold,
+                limit: RateLimit {
+                    max_orders: 1,
+                    window: Duration::from_secs(3600),
+                },
+            },
+        ],
+        [],
+        [],
+        [],
+    )?,
+    builder.storage_builder(),
+);
+let engine = builder.pre_trade(policy).build()?;
+let mut order = WithOrderReview {
+    inner: OrderOperation {
+        instrument: Instrument::new(Asset::new("AAPL")?, Asset::new("USD")?),
+        account_id: AccountId::from_u64(99224416),
+        side: Side::Buy,
+        trade_amount: TradeAmount::Quantity(Quantity::from_str("1")?),
+        price: Some(Price::from_str("100")?),
+    },
+    review: OrderReview::default(),
+};
+
+// The first order is accepted without review marks.
+let first = engine.start_pre_trade(order.clone())?;
+assert!(first.reviews().is_empty());
+first.execute()?.commit();
+
+// The second order is accepted with one review mark.
+let second = engine.start_pre_trade(order.clone())?;
+assert_eq!(second.reviews().len(), 1);
+assert_eq!(second.reviews()[0].code, RejectCode::RateLimitExceeded);
+assert_eq!(second.reviews()[0].mode, RuleMode::ReviewWithoutHold);
+second.execute()?.commit();
+
+// Confirm the second order: no mark, but the attempt still counts.
+order.review.confirmed = true;
+let confirmed = engine.start_pre_trade(order.clone())?;
+assert!(confirmed.reviews().is_empty());
+confirmed.execute()?.commit();
+
+// The third order is rejected after the confirmed attempt spent a unit.
+order.review.confirmed = false;
+let rejects = engine.start_pre_trade(order).unwrap_err();
+assert_eq!(rejects.len(), 1);
+assert_eq!(rejects[0].code, RejectCode::RateLimitExceeded);
+assert_eq!(rejects[0].mode, RuleMode::Reject);
 ```
 
 </details>

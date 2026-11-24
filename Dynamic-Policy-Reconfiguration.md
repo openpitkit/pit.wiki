@@ -9,7 +9,8 @@ global transition: concurrent account-state operations can wait across all
 accounts until it completes.
 
 A settings retune never resets live counters or accumulated state. A rate-limit
-barrier key that survives a replacement keeps counting in the same window.
+barrier key, including its mode, that survives a replacement keeps counting
+in the same window.
 Rate-limit, order-size, and Spot Funds pricing, slippage, limit-mode, or
 position-limit changes apply from the next order onward. Spot Funds P&L barrier
 retunes are immediate. The same call sweeps the affected known accounts.
@@ -32,34 +33,49 @@ the running instance on its next check.
 Obtain the configurator from the engine and call the typed method for the policy
 you want to retune:
 
-- **Go**: `engine.Configure().RateLimit(name, broker, assets, accounts,
+- **Go**: `engine.Configure().RateLimit(name, brokers, assets, accounts,
   accountAssets)`.
-- **Python**: `engine.configure().rate_limit(name, broker=...)`.
-- **JavaScript**: `engine.configure().rateLimit(name, { broker: ... })`.
-- **C++**: `engine.Configure().RateLimit(name, broker, assets, accounts,
+- **Python**: `engine.configure().rate_limit(name, broker_barriers=...)`.
+- **JavaScript**: `engine.configure().rateLimit(name, { brokerBarriers: ... })`.
+- **C++**: `engine.Configure().RateLimit(name, brokers, assets, accounts,
   accountAssets)`.
 - **Rust**: `engine.configure().rate_limit(name, |settings| ...)`.
 
 The same surface exposes `pnl bounds killswitch`, `order size limit`, and
 `spot funds` for the other built-ins.
 
-Broker barriers have one extra distinction because the compatibility retune
-calls use a missing value to mean "leave unchanged":
+The rate-limit broker axis uses a patch list across every mode: not supplied
+leaves it unchanged, a supplied list replaces it, and an empty list clears it.
+Each barrier's mode is part of its key; the list accepts at most one broker
+barrier per mode.
 
-- **Go**: use `RateLimitUpdate` or `OrderSizeLimitUpdate` when the broker axis
-  itself changes. `optional.None` leaves it unchanged,
-  `optional.Some[*policies.RateLimitBrokerBarrier](nil)` clears the rate-limit
-  broker barrier, and `optional.Some(&barrier)` replaces it. For order-size
-  use the matching `optional.Some[*policies.OrderSizeBrokerBarrier](nil)`.
+- **Go**: the single `RateLimit(name, brokers, assets, accounts, accountAssets)`
+  method takes slices. `nil` leaves an axis unchanged, an empty non-nil slice
+  clears it, and a nonempty slice replaces it across every mode.
+- **Python**: omit `broker_barriers` or pass `None` to leave it unchanged;
+  `broker_barriers=[]` clears it.
+- **JavaScript**: omit `brokerBarriers` or pass `null` to leave it unchanged;
+  `brokerBarriers: []` clears it.
+- **C++**: pass `std::optional<std::vector<RateLimitBrokerBarrier>>`;
+  `std::nullopt` leaves it unchanged, an engaged empty vector clears it.
+- **Rust**: omit the setter to leave it unchanged; call
+  `settings.set_broker_barriers(barriers)` to replace it, or pass an empty
+  iterable to clear it.
+
+Order-size broker barriers use a separate singular update:
+
+- **Go**: use `OrderSizeLimitUpdate` when the broker axis itself changes.
+  `optional.None` leaves it unchanged,
+  `optional.Some[*policies.OrderSizeBrokerBarrier](nil)` clears it, and
+  `optional.Some(&barrier)` replaces it.
 - **Python**: `broker=None` leaves the broker barrier unchanged; pass
   `clear_broker=True` to remove it. `broker` and `clear_broker=True` cannot be
   provided together.
 - **JavaScript**: omit `broker` to leave it unchanged; pass
   `clearBroker: true` to remove it. `broker` and `clearBroker: true` cannot be
   provided together.
-- **C++**: use `RateLimitBrokerBarrierUpdate::Unchanged()`, `Clear()`, or
-  `Set(barrier)` for the rate-limit broker axis, and the matching
-  `OrderSizeBrokerBarrierUpdate` type for order size. Vector axes use
+- **C++**: use `OrderSizeBrokerBarrierUpdate::Unchanged()`, `Clear()`, or
+  `Set(barrier)` for order size. Vector axes use
   `std::nullopt` for unchanged and an engaged empty vector for clear.
 - **Rust**: call `settings.set_broker(None)` inside the configure closure.
 
@@ -178,6 +194,9 @@ through its idiomatic error surface:
 - C++: `openpit::ConfigureError` and `openpit::ConfigureErrorKind`.
 - Rust: `ConfigureError`.
 
+For rate limit, a repeated (target, mode) pair in any input list is a validation
+error. The entire configure call fails without changing any live settings.
+
 Configuring the same engine again from inside a configuration closure breaks
 the [callback contract](Policy-API#calling-back-into-the-engine-from-a-callback):
 debug builds panic, release builds do not check.
@@ -199,8 +218,9 @@ rejected against the new limit, proving the live policy reads the retuned value.
 engine, err := openpit.NewEngineBuilder().
 	NoSync().
 	Builtin(
-		policies.BuildRateLimit().BrokerBarrier(
+		policies.BuildRateLimit().BrokerBarriers(
 			policies.RateLimitBrokerBarrier{
+				Mode: reject.RuleModeReject,
 				Limit: policies.RateLimit{
 					MaxOrders: 5,
 					Window:    60 * time.Second,
@@ -230,9 +250,10 @@ for i := 0; i < 3; i++ {
 // Built-in policies register under their type name (policies.RateLimitPolicyName).
 err = engine.Configure().RateLimit(
 	policies.RateLimitPolicyName,
-	&policies.RateLimitBrokerBarrier{
+	[]policies.RateLimitBrokerBarrier{{
+		Mode:  reject.RuleModeReject,
 		Limit: policies.RateLimit{MaxOrders: 2, Window: 60 * time.Second},
-	},
+	}},
 	nil,
 	nil,
 	nil,
@@ -267,7 +288,7 @@ engine = (
     openpit.Engine.builder()
     .no_sync()
     .builtin(
-        openpit.pretrade.policies.build_rate_limit().broker_barrier(
+        openpit.pretrade.policies.build_rate_limit().broker_barriers(
             openpit.pretrade.policies.RateLimitBrokerBarrier(
                 limit=openpit.pretrade.policies.RateLimit(
                     max_orders=5,
@@ -289,12 +310,14 @@ for _ in range(3):
 # Built-in policies register under their type name (RateLimitBuilder.NAME).
 engine.configure().rate_limit(
     openpit.pretrade.policies.RateLimitBuilder.NAME,
-    broker=openpit.pretrade.policies.RateLimitBrokerBarrier(
-        limit=openpit.pretrade.policies.RateLimit(
-            max_orders=2,
-            window=datetime.timedelta(seconds=60),
+    broker_barriers=[
+        openpit.pretrade.policies.RateLimitBrokerBarrier(
+            limit=openpit.pretrade.policies.RateLimit(
+                max_orders=2,
+                window=datetime.timedelta(seconds=60),
+            ),
         ),
-    ),
+    ],
 )
 
 # The next order would have passed under the old limit of 5; the new limit
@@ -335,9 +358,9 @@ const order = (): OrderInit => ({
 // handle to its settings; built-in policies are configurable by name.
 const engine = Engine.builder()
   .builtin(
-    buildRateLimit().brokerBarrier(
+    buildRateLimit().brokerBarriers([
       new RateLimitBrokerBarrier(new RateLimit(5, 60_000)),
-    ),
+    ]),
   )
   .build();
 
@@ -357,7 +380,7 @@ for (let i = 0; i < 3; i += 1) {
 // Tighten the broker limit to 2 at runtime, without rebuilding the engine.
 // Built-in policies register under their type name (RateLimitBuilder.NAME).
 engine.configure().rateLimit(RateLimitBuilder.NAME, {
-  broker: new RateLimitBrokerBarrier(new RateLimit(2, 60_000)),
+  brokerBarriers: [new RateLimitBrokerBarrier(new RateLimit(2, 60_000))],
 });
 
 // The next order would have passed under the old limit of 5; the new limit
@@ -395,10 +418,10 @@ for (int i = 0; i < 3; ++i) {
 // Built-in policies register under their type name (RateLimitPolicyName).
 engine.Configure().RateLimit(
     policies::RateLimitPolicyName,
-    policies::RateLimitBrokerBarrierUpdate::Set(
+    std::vector{
         policies::RateLimitBrokerBarrier(policies::RateLimit(
             /*maxOrders=*/2,
-            /*windowNanoseconds=*/60'000'000'000))));
+            /*windowNanoseconds=*/60'000'000'000))});
 
 // The next order would have passed under the old limit of 5; the new limit
 // of 2 rejects it, proving the live policy reads the retuned value.
@@ -432,12 +455,13 @@ type Report = WithExecutionReportOperation<WithFinancialImpact<()>>;
 let builder = Engine::builder::<OrderOperation, Report, ()>().no_sync();
 let policy = RateLimitPolicy::new(
     RateLimitSettings::new(
-        Some(RateLimitBrokerBarrier {
+        [RateLimitBrokerBarrier {
+            mode: openpit::pretrade::RuleMode::Reject,
             limit: RateLimit {
                 max_orders: 5,
                 window: Duration::from_secs(60),
             },
-        }),
+        }],
         [],
         [],
         [],
@@ -458,12 +482,13 @@ let name = RateLimitPolicy::<NoLocking>::NAME;
 engine
     .configure()
     .rate_limit::<RateLimitPolicyError>(name, |settings| {
-        settings.set_broker(Some(RateLimitBrokerBarrier {
+        settings.set_broker_barriers([RateLimitBrokerBarrier {
+            mode: openpit::pretrade::RuleMode::Reject,
             limit: RateLimit {
                 max_orders: 2,
                 window: Duration::from_secs(60),
             },
-        }))
+        }])
     })?;
 
 // The next order would have passed under the old limit of 5; the new limit

@@ -260,6 +260,7 @@ import (
  "go.openpit.dev/openpit/param"
  "go.openpit.dev/openpit/pkg/optional"
  "go.openpit.dev/openpit/pretrade/policies"
+ "go.openpit.dev/openpit/reject"
 )
 
 func main() {
@@ -308,8 +309,9 @@ func main() {
   ).
   Builtin(
    policies.BuildRateLimit().
-    BrokerBarrier(
+    BrokerBarriers(
      policies.RateLimitBrokerBarrier{
+      Mode: reject.RuleModeReject,
       Limit: policies.RateLimit{
        MaxOrders: 100,
        Window:    time.Second,
@@ -486,7 +488,7 @@ engine = (
     )
     .builtin(
         openpit.pretrade.policies.build_rate_limit()
-        .broker_barrier(
+        .broker_barriers(
             openpit.pretrade.policies.RateLimitBrokerBarrier(
                 limit=openpit.pretrade.policies.RateLimit(
                     max_orders=100,
@@ -646,9 +648,9 @@ ready.builtin(
 );
 
 ready.builtin(
-  buildRateLimit().brokerBarrier(
+  buildRateLimit().brokerBarriers([
     new RateLimitBrokerBarrier(new RateLimit(100, 1000)),
-  ),
+  ]),
 );
 
 // Quantity is keyed by the underlying asset, notional by the
@@ -946,12 +948,13 @@ let pnl_policy = PnlBoundsKillSwitchPolicy::new(
 
 let rate_limit_policy = RateLimitPolicy::new(
     RateLimitSettings::new(
-        Some(RateLimitBrokerBarrier {
+        [RateLimitBrokerBarrier {
+            mode: openpit::pretrade::RuleMode::Reject,
             limit: RateLimit {
                 max_orders: 100,
                 window: Duration::from_secs(1),
             },
-        }),
+        }],
         [],
         [],
         [],
