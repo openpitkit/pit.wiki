@@ -222,8 +222,9 @@ registration time has no failure mode to report.
 
 ### Language-Level Surfacing
 
-Arming the kill switch does not replace a binding's own callback-error channel.
-Both effects happen for the same failure:
+Except for the review-instance rollback below, arming the kill switch does not
+replace a binding's own callback-error channel. Both effects happen for the same
+failure:
 
 - Go recovers a panicking callback at the SDK boundary and reports it to the
   core as exactly such a failure. `Commit`, `Rollback`, and `Close` stay void, so
@@ -238,10 +239,32 @@ Both effects happen for the same failure:
 - Rust adds no containment around policy or mutation callbacks, so a native
   Rust finalizer must not panic.
 
-On the one path that has a reject channel of its own - compensation of a fatal
-drop-copy evaluation exit - the `SystemUnavailable` reject is **appended** after
-the fatal policy rejects, so `rejects[0]` still answers why the operation
-failed rather than how the cleanup failed.
+Two paths have a reject channel of their own:
+
+- Compensation of a fatal drop-copy evaluation exit: the `SystemUnavailable`
+  reject is **appended** after the fatal policy rejects, so `rejects[0]` still
+  answers why the operation failed rather than how the cleanup failed. C++ and
+  Python still rethrow the callback's exception, and JavaScript throws it as the
+  `cause` of a `PolicyCallbackError`.
+- Failure of the rollback that discards a review instance's tentative state
+  (see [Review Mode](Review-Mode)), whether the discard of one
+  `ReviewWithHold` segment in the main stage or the rollback of everything
+  after a `ReviewWithoutHold` mark. The engine arms the kill switch, later
+  policies in the pipeline still run, and the result carries, for each failed
+  discard, a reject from policy `Engine`, scope `Order`, code
+  `SystemUnavailable`, reason `review rollback failed`. The full-pipeline
+  execute calls - C++ `ExecutePreTrade()` and `Request::Execute()`, Python
+  `execute_pre_trade()` and `Request.execute()`, JavaScript `executePreTrade()`
+  and `Request.execute()` - return that rejected result and raise nothing; Go
+  returns it too. An exception from a policy callback raised in the same call
+  still propagates and wins over this reject. Any other mutation rollback
+  failure inside execute, such as the compensation of an ordinary reject, still
+  propagates with its original type, unless a review rollback in the same call
+  also failed: then the full reject list is returned and nothing is raised.
+
+That reject is the engine's reserved report: a custom policy that emits exactly
+that reject is treated as the engine, so a mutation-rollback exception parked in
+the same call is then not raised either.
 
 ## Reason
 
