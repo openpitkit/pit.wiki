@@ -21,21 +21,31 @@ produces the same answer.
 
 The engine returns an inert report object (not a transaction). There is nothing
 to commit or roll back.
+A passing report can carry [Review Mode](Review-Mode) marks in `reviews`.
+If the list contains any marks, leave the order unsent for a human decision.
+The engine uses the same instance and record modes as in live pre-trade.
+Effective rejects take precedence over marks. For a confirmed order, the
+engine runs the checks and discards the marks.
 
 <!-- markdownlint-disable MD013 -->
 | Accessor | Meaning |
 | --- | --- |
-| `is pass` | `true` when all stages would have admitted the order |
+| `is pass` | `true` when the stages that would run found no effective rejects |
 | `rejects` | The rejects the pipeline would have collected, or empty/nil |
+| `reviews` | Review marks from the stages that would run, or empty/nil |
 | `lock` | The [`PreTradeLock`](Pre-Trade-Lock) the main stage would have produced |
 | `account adjustments` | Per-asset `held`/`available` outcomes the main stage would have reported |
 | `account block` | The account block a real call would have recorded in the engine's blocked-accounts registry |
 <!-- markdownlint-enable MD013 -->
 
-`lock` and `account adjustments` are empty when the start stage would have
-rejected (the main stage never runs in that case, exactly as in the real
-pipeline). `account block` is reported here but is **not** recorded in the
-engine.
+`lock` and `account adjustments` are empty on a start-stage reject or a
+`ReviewWithoutHold` mark. A start-stage `ReviewWithoutHold` mark skips the
+main stage. The dry run discards registered mutations without running their
+callbacks. Only an effective reject can yield a would-be account block.
+
+A [drop-copy operation](Pre-trade-Pipeline#drop-copy-operation) applies historical
+bookkeeping in every instance mode. It keeps applicable policy results and
+mutations, suppresses marks, and aborts on evaluation failures.
 
 ## Entry Points
 
@@ -44,9 +54,9 @@ Two entry points mirror the real pre-trade API:
 - `start pre trade dry run` - runs only the start
   stage in dry-run mode. Use this when you want a fast admission check without
   computing a lock or adjustments.
-- `execute pre trade dry run` - runs both stages in
-  dry-run mode. Returns the full report including would-be lock and
-  adjustments.
+- `execute pre trade dry run` - simulates the live pre-trade flow, including
+  the rules for skipping the main stage. Returns the full report including
+  would-be lock and adjustments.
 
 ## Examples
 
@@ -63,13 +73,20 @@ if err != nil {
 }
 defer report.Close()
 
+reviews, err := report.Reviews()
+if err != nil {
+  panic(err)
+}
 pass, err := report.IsPass()
 if err != nil {
   panic(err)
 }
-if pass {
-  fmt.Println("order would be admitted")
-} else {
+switch {
+case len(reviews) > 0:
+  fmt.Println("order would require a human decision before sending")
+case pass:
+  fmt.Println("order had no rejects or review marks in the simulation")
+default:
   rejects, err := report.Rejects()
   if err != nil {
     panic(err)
@@ -94,8 +111,10 @@ if pass {
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 report = engine.execute_pre_trade_dry_run(order=order)
-if report.is_pass:
-    print("order would be admitted")
+if report.reviews:
+    print("order would require a human decision before sending")
+elif report.is_pass:
+    print("order had no rejects or review marks in the simulation")
 else:
     for reject in report.rejects:
         print(
@@ -129,8 +148,10 @@ const order: OrderInit = {
 };
 
 const report = engine.executePreTradeDryRun(order);
-if (report.isPass) {
-  console.log("order would be admitted");
+if (report.reviews.length > 0) {
+  console.log("order would require a human decision before sending");
+} else if (report.isPass) {
+  console.log("order had no rejects or review marks in the simulation");
 } else {
   for (const reject of report.rejects) {
     console.log(
@@ -149,8 +170,10 @@ if (report.isPass) {
 ```cpp
 const openpit::pretrade::DryRunReport report =
     engine.ExecutePreTradeDryRun(order);
-if (report.Passed()) {
-  std::cout << "order would be admitted\n";
+if (!report.Reviews().empty()) {
+  std::cout << "order would require a human decision before sending\n";
+} else if (report.Passed()) {
+  std::cout << "order had no rejects or review marks in the simulation\n";
 } else {
   for (const openpit::pretrade::Reject& reject : report.Rejects()) {
     std::cout << "would reject by " << reject.policy << " ["
@@ -168,8 +191,10 @@ if (report.Passed()) {
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
 let report = engine.execute_pre_trade_dry_run(order);
-if report.is_pass() {
-    println!("order would be admitted");
+if !report.reviews().is_empty() {
+    println!("order would require a human decision before sending");
+} else if report.is_pass() {
+    println!("order had no rejects or review marks in the simulation");
 } else {
     for reject in report.rejects().unwrap().iter() {
         eprintln!(
@@ -184,7 +209,8 @@ if report.is_pass() {
 
 ### Use the Dry-Run Before a Real Call
 
-A common pattern: probe first, then commit only when the probe passes.
+Use the probe to skip the live call when it predicts a reject. The live call
+checks the order again against current state and owns the reservation.
 
 <details><summary>Go</summary>
 

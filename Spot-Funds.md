@@ -7,6 +7,9 @@ hard pre-trade control that sees every order, reserves the exact funds it would
 consume, and rejects - deterministically, in microseconds - anything the account
 cannot actually pay for. No order can bypass it.
 
+The behavior below assumes the default `Reject` instance mode. See
+[Account Blocking](Account-Blocking) for blocks returned by review instances.
+
 It is the control most teams adopt first, because it eliminates the single most
 expensive class of trading incident: the over-spend. Oversells, double-spends,
 and "phantom buying power" simply cannot happen when every working order is
@@ -1247,8 +1250,8 @@ effective currency, the global barrier controls only USD accounts where no
 account barrier takes precedence; the account barrier controls its named
 account and blocks it if its currency does not match. Enabling the PnL kill
 switch is a distinct builder entry point that produces the same
-`SpotFundsPolicy` (registered under
-the same name), so barriers and the funds ledger live in one policy.
+`SpotFundsPolicy` with the same default instance name, so the barriers and
+funds ledger live in one policy.
 
 That entry point is a **preset**, not a bare constructor. Besides the barriers
 it pins mark pricing with zero slippage and no overrides, and it sets the

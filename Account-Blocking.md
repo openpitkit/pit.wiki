@@ -5,9 +5,15 @@ The `accounts` handle exposed by the engine carries an admin API for
 blocking and unblocking accounts and account groups from outside any
 policy callback. This is distinct from the in-policy kill-switch
 facility (see [Policies - Account Blocking by Engine](Policies#account-blocking-by-engine)),
-which triggers a block automatically when a policy returns a
-`scope = account` reject or when `apply execution report` emits an
-`AccountBlock` value.
+which triggers a block when pre-trade produces an effective account-scoped
+reject or when execution-report handling or runtime configuration yields
+an effective account block.
+
+Review marks never latch account blocks. An account-scoped evaluation
+failure from a review instance still blocks during pre-trade. During
+execution-report handling or runtime configuration, the engine keeps a
+review instance's blocks only when their code is an
+[evaluation failure](Reject-Codes#evaluation-failures-and-drop-copy).
 
 The same engine-owned path covers a recovered panic from a Go policy's
 `ApplyExecutionReport` callback. The binding converts it to a
@@ -69,7 +75,7 @@ transaction provenance is not restored, so rollback cannot remove it; only
 `unblock(account)` can.
 
 Persist the cause that later rejects on the account report, not the triggering
-pre-trade reject: a block latched from a pre-trade reject with `scope = account`
+pre-trade reject: a block latched from an effective reject with `scope = account`
 keeps that reject's `policy`, `reason`, `details`, and `user data` but carries
 `code = AccountBlocked`; a post-trade or account-adjustment block is stored as
 returned.

@@ -46,6 +46,9 @@ switch.
 - on reject, the caller receives the `failed index` together with the policy
   reject payload.
 
+Every returned reject entry fails the batch and is reported with mode
+`Reject`, regardless of the policy instance or record mode.
+
 Operational guidance:
 
 - If external logic needs to correct policy-related state while the engine

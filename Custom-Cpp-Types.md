@@ -50,11 +50,11 @@ A client policy is a plain C++ object. The adapters detect each hook by its
 signature, so a policy implements only the hooks it needs:
 
 <!-- markdownlint-disable MD013 -->
-- `std::string_view Name() const` - stable policy name (required by the
-  adapters).
+- `std::string_view Name() const` - stable policy name required by the
+  adapters. It is the default instance name.
 - `std::optional<Reject> CheckPreTradeStart(const ClientOrder&) const` -
-  start-stage check; return an engaged `Reject` to reject, `std::nullopt` to
-  accept.
+  start-stage check; return an engaged `Reject` for the engine to classify
+  using the [instance mode](Review-Mode#rule-modes), or `std::nullopt` to accept.
 - `void PerformPreTradeCheck(const ClientOrder&, const Context&, tx::Mutations&, Result&, PolicyDecision&) const` -
   main-stage check; push zero or more rejects into the `PolicyDecision`, and
   optionally register mutations or push lock prices / outcomes into the

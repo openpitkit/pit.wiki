@@ -46,7 +46,8 @@ Public architecture of OpenPit and its integration model.
 
 Current engine behavior:
 
-- Policy names must be unique across both stages.
+- Registered policy instance names must be unique across both stages. The
+  instance name defaults to the policy name.
 - Threading capability of the engine handle follows from the chosen sync
   policy. See [Threading Contract](Threading-Contract).
 - A deferred request or reservation depends on the engine instance that

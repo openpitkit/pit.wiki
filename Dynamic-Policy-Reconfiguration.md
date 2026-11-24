@@ -12,18 +12,20 @@ A settings retune never resets live counters or accumulated state. A rate-limit
 barrier key that survives a replacement keeps counting in the same window.
 Rate-limit, order-size, and Spot Funds pricing, slippage, limit-mode, or
 position-limit changes apply from the next order onward. Spot Funds P&L barrier
-retunes are immediate: the same call sweeps the affected known accounts, and a
-halted or breached account is blocked before configuration returns.
+retunes are immediate. The same call sweeps the affected known accounts.
+In the default `Reject` mode, a halted or breached account is blocked before
+configuration returns. For a review-mode instance, only blocks with an
+evaluation-failure code take effect.
 Force-setting a P&L accumulator is immediate too; it is the explicit call
 covered in [Force-set Accumulated P&L](#force-set-accumulated-pl) below.
 
 ## How It Works
 
 A built-in policy holds its runtime-tunable configuration in a settings cell.
-Registering a built-in through the normal builder path auto-captures that cell,
-keyed by the policy's name - there is no separate "register as configurable"
-step. Updating through the engine and reading from the policy touch one shared
-value: a published update is visible to the running policy on its next check.
+Registering a built-in through the normal builder path captures that cell
+under the policy instance name. Updating through the engine and reading
+from the instance touch one shared value: a published update is visible to
+the running instance on its next check.
 
 ## The Retune API
 
@@ -73,8 +75,9 @@ re-seeds state. The replacement is applied to the current live accumulator on
 the next policy check; if tightened bounds are already breached, subsequent
 orders fail.
 
-Spot Funds follows a different runtime contract. Its barriers carry a mandatory
-currency and at least one bound, and never seed account state. For an account
+In the default `Reject` mode, Spot Funds follows the runtime contract below.
+Its barriers carry a mandatory currency and at least one bound, and never
+seed account state. For an account
 with a known effective currency, a mismatching account-specific barrier blocks
 the account. Mismatching account-group and global barriers are skipped; if no
 fallback matches and there is no account barrier, the account has no control.
@@ -149,8 +152,10 @@ the same call. Clearing never releases an existing engine-level account block.
 
 ### Policy Names
 
-The `name` selects which registered policy to retune. Each built-in registers
-under a fixed name:
+The `name` selects which registered instance to retune. It defaults to the
+policy name shown below. Give two instances of the same policy distinct names
+at registration, then pass the intended instance's name to each configure
+call. See [Review Mode](Review-Mode#rule-modes) for the registration options.
 
 | Policy                      | Name                          |
 |-----------------------------|-------------------------------|

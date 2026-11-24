@@ -237,6 +237,10 @@ APIs. Use the binding READMEs in the [integration route](#integration-route) for
 a self-contained first example. When wiring a real venue, follow the
 [reservation lifecycle](Pre-trade-Pipeline#reservation) and
 [lock persistence rules](Pre-Trade-Lock#the-order-lifecycle).
+An instance registered in a [review mode](Review-Mode) can produce marks in
+a passing result's `reviews`. Commit the reservation and leave the order
+unsent while it awaits approval. On an approved rerun, the engine evaluates
+the order again and discards review marks. Send only if that run passes.
 
 <details>
 <summary>Go</summary>
@@ -398,6 +402,18 @@ func main() {
  // Optional shortcut for the same two-stage flow:
  // reservation, rejects, err := engine.ExecutePreTrade(order)
 
+ reviews, err := reservation.Reviews()
+ if err != nil {
+  log.Fatal(err)
+ }
+ if len(reviews) > 0 {
+  // Leave unsent. After approval, set confirmation and rerun the order:
+  // review := order.EnsureReviewView()
+  // review.SetConfirmed(true)
+  reservation.Commit()
+  return
+ }
+
  // 5. If the request is successfully sent to the venue, it must be committed.
  // The rollback must be called otherwise to revert all performed reservations.
  reservation.Commit()
@@ -554,39 +570,40 @@ if not execute_result:
 
 reservation = execute_result.reservation
 
-# 5. If the request is successfully sent to the venue, it must be committed.
-# The rollback must be called otherwise to revert all performed reservations.
-try:
-    send_order_to_venue(order)
-except Exception:
-    reservation.rollback()
-    raise
+# 5. Commit on successful submission and roll back on failure.
+if execute_result.reviews:
+    # Leave unsent. After approval, rerun with OrderReview(confirmed=True).
+    reservation.commit()
+else:
+    try:
+        send_order_to_venue(order)
+    except Exception:
+        reservation.rollback()
+        raise
 
-reservation.commit()
+    reservation.commit()
 
-# 6. The order goes to the venue and returns with an execution report.
-report = openpit.ExecutionReport(
-    operation=openpit.ExecutionReportOperation(
-        instrument=openpit.Instrument("AAPL", "USD"),
-        account_id=openpit.param.AccountId.from_int(99224416),
-        side=openpit.param.Side.BUY,
-    ),
-    financial_impact=openpit.FinancialImpact(
-        pnl=openpit.param.Pnl("-50"),
-        fee=openpit.param.Fee("3.4"),
-    ),
-)
+    # 6. The order goes to the venue and returns with an execution report.
+    report = openpit.ExecutionReport(
+        operation=openpit.ExecutionReportOperation(
+            instrument=openpit.Instrument("AAPL", "USD"),
+            account_id=openpit.param.AccountId.from_int(99224416),
+            side=openpit.param.Side.BUY,
+        ),
+        financial_impact=openpit.FinancialImpact(
+            pnl=openpit.param.Pnl("-50"),
+            fee=openpit.param.Fee("3.4"),
+        ),
+    )
 
-result = engine.apply_execution_report(report=report)
-for outcome in result.account_pnls:
-    print(f"account P&L outcome for {outcome.account_id}")
-for outcome in result.account_adjustments:
-    print(f"account adjustment from group {outcome.policy_group_id}")
+    result = engine.apply_execution_report(report=report)
+    for outcome in result.account_pnls:
+        print(f"account P&L outcome for {outcome.account_id}")
+    for outcome in result.account_adjustments:
+        print(f"account adjustment from group {outcome.policy_group_id}")
 
-# 7. After each execution report is applied, the system may report that it has
-# been determined in advance that all subsequent requests will be rejected if
-# the account status does not change.
-assert not result.account_blocks
+    # 7. An execution report can block new orders.
+    assert not result.account_blocks
 ```
 
 </details>
@@ -694,41 +711,48 @@ if (!execute.ok) {
 // const execute = engine.executePreTrade(order);
 
 // 5. If the request is successfully sent to the venue, commit; roll back
-// otherwise to revert all performed reservations.
+// otherwise to revert all performed reservations. A review mark is not
+// permission to send: commit now, keep the order unsent, and run it again
+// with review.confirmed after approval.
 const reservation = execute.reservation;
 if (reservation === undefined) {
   throw new Error("accepted execute result is missing its reservation");
 }
-try {
-  // sendOrderToVenue(order);
+if (execute.reviews.length > 0) {
   reservation.commit();
-} catch (err) {
-  reservation.rollback();
-  throw err;
-}
+} else {
+  try {
+    // sendOrderToVenue(order);
+    reservation.commit();
+  } catch (err) {
+    reservation.rollback();
+    throw err;
+  }
 
-// 6. The order goes to the venue and returns with an execution report.
-const report: ExecutionReportInit = {
-  operation: {
-    underlyingAsset: "AAPL",
-    settlementAsset: "USD",
-    accountId: 99224416,
-    side: "BUY",
-  },
-  financialImpact: { pnl: "-50", fee: "3.4" },
-};
+  // 6. The order goes to the venue and returns with an execution report.
+  const report: ExecutionReportInit = {
+    operation: {
+      underlyingAsset: "AAPL",
+      settlementAsset: "USD",
+      accountId: 99224416,
+      side: "BUY",
+    },
+    financialImpact: { pnl: "-50", fee: "3.4" },
+  };
 
-const result = engine.applyExecutionReport(report);
-for (const outcome of result.accountPnls) {
-  console.log(`account P&L outcome for ${outcome.accountId.toString()}`);
-}
-for (const outcome of result.accountAdjustments) {
-  console.log(`account adjustment from group ${outcome.policyGroupId}`);
-}
+  const result = engine.applyExecutionReport(report);
+  for (const outcome of result.accountPnls) {
+    console.log(`account P&L outcome for ${outcome.accountId.toString()}`);
+  }
+  for (const outcome of result.accountAdjustments) {
+    console.log(`account adjustment from group ${outcome.policyGroupId}`);
+  }
 
-// 7. A non-empty accountBlocks means a kill switch has fired for the account.
-if (result.accountBlocks.length > 0) {
-  console.log("halt new orders until the blocked state is cleared");
+  // 7. A non-empty accountBlocks means a kill switch has fired for the
+  // account.
+  if (result.accountBlocks.length > 0) {
+    console.log("halt new orders until the blocked state is cleared");
+  }
 }
 ```
 
@@ -825,6 +849,12 @@ int main() {
     return 0;
   }
   openpit::pretrade::Reservation reservation = std::move(*executed.reservation);
+
+  if (!reservation.Reviews().empty()) {
+    // Leave unsent. After approval, rerun with OrderReview::confirmed set.
+    reservation.Commit();
+    return 0;
+  }
 
   // 5. Commit after a successful venue handoff. Call Rollback() on a known
   // failure; if an exception exits this scope first, Reservation destruction
@@ -1012,6 +1042,13 @@ let mut reservation = request.execute().map_err(|rejects| {
 
 // Optional shortcut for the same two-stage flow:
 // let reservation = engine.execute_pre_trade(order)?;
+
+if !reservation.reviews().is_empty() {
+    // Leave unsent. After approval, rerun with the order-review reader
+    // enabled, confirmed set, and already_held set if a hold was kept.
+    reservation.commit();
+    return Ok(());
+}
 
 // 7. If the request is successfully sent to the venue, it must be committed.
 // The rollback must be called otherwise to revert all performed reservations.

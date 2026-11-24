@@ -120,9 +120,9 @@ are:
   whole state-bearing surface. Discard every handle from that instance and
   reload the module.
 - `EngineBuildError` - building an engine with no policy registered, or with a
-  duplicate policy name or group id, or with an invalid built-in configuration.
-- `PolicyConfigureError` - unknown policy, settings-type mismatch, or rejected
-  update.
+  duplicate policy instance name or group id, or with an invalid configuration.
+- `PolicyConfigureError` - unknown policy instance, settings-type mismatch,
+  or rejected update.
 - `PolicyCallbackError` - a custom callback threw. Its `cause` is the original
   thrown value, whatever its class; `result` carries the completed post-trade or
   account-adjustment result when that operation produces one. An operation

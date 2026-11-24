@@ -107,6 +107,9 @@ collected mutations and return the rejects instead of an operation.
 Ordinary risk and compliance rejects do not enforce admission because the
 order already happened.
 
+In live or dry-run pre-trade, evaluation failures remain effective rejects
+even when the instance or returned record uses a [review mode](Review-Mode).
+
 Use the binding-native classifier instead of copying this list into application
 code:
 
@@ -115,6 +118,7 @@ code:
 - JavaScript: `isEvaluationFailure(code)`
 - C++: `IsEvaluationFailure(code)`
 - Rust: `RejectCode::is_evaluation_failure()`
+- C: `openpit_pretrade_reject_code_is_evaluation_failure(code)`
 
 The current evaluation-failure codes are `MissingRequiredField`,
 `UnknownInstrument`, `UnknownAccount`, `UnknownVenue`,

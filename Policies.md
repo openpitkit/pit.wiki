@@ -163,10 +163,9 @@ The choice depends on the embedding; the SDK does not impose a default.
 ## Account Blocking by Engine
 
 The engine maintains an internal blocked-accounts registry next to the
-policy chain. When a policy emits a reject with `scope = account` or signals
-a kill switch from `apply execution report`, the engine records the affected
-account and short-circuits every subsequent ordinary pre-trade request for
-that account before any policy runs.
+policy chain. An effective account-scoped reject or an effective account block
+records the affected account. The engine short-circuits subsequent ordinary
+pre-trade requests for that account before any policy runs.
 
 The block is owned by the engine, not by the policy. A policy must not keep
 its own "this account is blocked" flag and must not re-check the condition
@@ -178,10 +177,13 @@ happened.
 
 ### When the engine records a block
 
-- A `start stage` callback returns rejects that include `scope = account`.
-- A `main stage` callback returns rejects that include `scope = account`.
-- `apply execution report` returns a non-empty list of `AccountBlock` values
-  (a kill switch).
+- A start-stage or main-stage callback returns an effective account-scoped
+  reject. A review mark cannot latch a block. An evaluation failure remains
+  eligible in any mode.
+- A policy reports an effective `AccountBlock` during execution-report handling
+  or runtime configuration. For a review instance, only blocks with
+  [evaluation-failure codes](Reject-Codes#evaluation-failures-and-drop-copy)
+  are effective.
 - In Go, an `ApplyExecutionReport` policy callback panics; the binding recovers
   it as a `SystemUnavailable` account block.
 - A mutation commit or rollback callback reports a failure. That finalizer had no
@@ -189,20 +191,15 @@ happened.
   dropping the failure; see
   [Account Blocking - Mutation Finalizer Contract](Account-Blocking#mutation-finalizer-contract).
 
-**Caution:** returning a `Reject` with `scope = account` from any pre-trade
-stage triggers an engine-recorded account block. A policy that intends to
-reject only the current order, for example for a transient condition that
-may resolve on its own, must use `scope = order` instead. An engine-recorded
-block can be lifted explicitly via `accounts().unblock(account)` without
-rebuilding the engine; see [Account Blocking](Account-Blocking).
+Use `scope = order` when an effective reject should affect only the current
+order, for example for a transient condition. Lift an engine-recorded block
+with `accounts().unblock(account)`; see [Account Blocking](Account-Blocking).
 
 Only the first `AccountBlock` recorded for an account is kept. Later
 recordings for the same account are no-ops - first cause wins. When
 `apply execution report` is dispatched across policies, the engine records
-only the first `AccountBlock` from the first policy that returned a non-empty
-list. Remaining blocks, whether from the same policy or from later policies,
-are still returned to the caller in `PostTradeResult` `account blocks` but do
-not affect the registry.
+only the first effective block. `PostTradeResult` reports all effective blocks
+from that call.
 
 ### What gets blocked
 
@@ -227,13 +224,13 @@ not affect the registry.
 
 ### Drop-copy exception
 
-Existing account and account-group blocks do not gate drop copy. Account-scoped
-rejects remain non-enforcing for the historical order, but on the accepted path
-the engine applies their ordered account-control operations before returning the
-operation. Those effects persist across caller rollback, so later ordinary
-pre-trade requests are stopped. The accepted operation reports both the first
-block requested by that call and a snapshot of the effective state at apply
-return, which may already be blocked by an older account or group block. A fatal
+Existing account and account-group blocks do not gate drop copy. Effective
+account-scoped rejects remain non-enforcing for the historical order. On the
+accepted path, the engine applies their ordered account-control operations
+before returning the operation. Those effects persist across caller rollback,
+so later ordinary pre-trade requests are stopped. The accepted operation
+reports the first block requested by that call and a snapshot of the effective
+state when apply returned, which can reflect an earlier block. A fatal
 evaluation failure returns rejects instead of an operation and abandons the
 recorded account-control operations.
 
@@ -261,6 +258,9 @@ leaves accounts and account groups blocked individually intact; see
 names.
 
 ## Built-in Policies
+
+The descriptions below use the default `Reject` instance mode. See
+[Review Mode](Review-Mode) for how the engine classifies other modes.
 
 ### SpotFundsPolicy
 
@@ -721,6 +721,14 @@ let engine = builder.pre_trade(policy).build()?;
 
 Limits the size of a single order by quantity and notional value. Prevents
 fat-finger errors.
+
+To enforce one size barrier and review another for the same target, register
+two named instances with independent settings. For example, use a quantity
+cap of 1,000 in a `Reject` instance and 500 in a `ReviewWithoutHold` instance.
+An order for 750 units produces an order-scoped review mark with the policy's
+`OrderQtyExceedsLimit` code. An order above 1,000 units is rejected. A failed
+size calculation (`OrderValueCalculationFailed`) remains a reject in either
+instance. See [Review Mode](Review-Mode#rule-modes) for registration.
 
 This is a live-admission policy and is intentionally inert for drop copy. It
 does not recalculate a size verdict or require quantity, notional, price, or

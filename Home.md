@@ -83,6 +83,8 @@ directory of the main repository.
 - [Architecture](Architecture): Public integration model and current SDK surfaces
 - [Pre-trade Pipeline](Pre-trade-Pipeline): Lifecycle, result handling, and
   finalization rules
+- [Review Mode](Review-Mode): Hold orders for a human decision and rerun
+  pre-trade after confirmation
 - [Account Adjustments](Account-Adjustments): Non-trade (NTO) adjustment model,
   atomic batch validation, and policy hooks
 - [Account Groups](Account-Groups): Compact account-group identifiers, the

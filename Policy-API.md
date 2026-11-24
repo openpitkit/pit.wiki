@@ -1,21 +1,27 @@
 <!-- markdownlint-disable MD013 MD033 -->
 # Policy API
 
-OpenPit exposes custom policy hooks for two stages:
+OpenPit exposes custom policy hooks for two pre-trade stages:
 
 - `Start stage`: cheap checks that must run for every request.
-- `Main stage`: deeper checks that can emit one or more rejects and register
-  reversible mutations.
+- `Main stage`: deeper checks that can return rejects and register reversible
+  mutations.
 
-Behavioral contract first, then language-specific examples.
+The engine classifies returned entries using the
+[registered instance's mode](Review-Mode#rule-modes). A policy can return
+ordinary rejects and leave the review decision to registration. A custom policy
+can also set an explicit review mode on individual entries.
 
 ## Stage Contracts
 
-- Start stage returns one reject outcome or pass-through.
-- Main stage can collect multiple rejects and register reversible mutations.
+- Both stages can let the request through or return entries. The engine reports
+  effective rejects and review marks through separate result lists.
 - Main-stage context provides read-only access to request data.
-- Main-stage mutations are committed only when the full `execute request`
-  step succeeds.
+- The caller commits retained main-stage mutations through the reservation.
+  A review instance that returns only marks has its own main-stage mutations
+  rolled back and its policy result discarded. A reject-mode instance can
+  return explicit marks and keep its contribution. The reservation keeps
+  remaining mutations and results if every mark is `ReviewWithHold`.
 - A registered mutation's commit and rollback callbacks are finalizers and have
   no right to fail; a failure arms an engine kill switch whose reach follows the
   registering policy. See
@@ -27,6 +33,9 @@ hook declares that the policy holds no account-scoped state.
 
 For account-adjustment batch policy hooks, see
 [Account Adjustments](Account-Adjustments).
+
+See [Review Mode](Review-Mode) for instance registration, result handling, and the
+confirmed rerun.
 
 ### Context Lifetime
 
@@ -66,6 +75,10 @@ flag only when necessary to preserve bookkeeping - for example, Spot Funds
 forces TrackOnly. Pure admission policies such as order validation and order
 size limits do no work in drop-copy mode.
 
+Every instance keeps its historical bookkeeping, including mutations and
+policy results returned alongside marks. The engine discards the marks and
+applies the usual evaluation-failure rules.
+
 The context surfaces use each language's native naming:
 
 | Language | Detect drop copy | Register a start-stage mutation |
@@ -88,8 +101,9 @@ and no operation is produced. Main-stage policies keep using their ordinary
 mutation channel.
 
 There is no public `record drop-copy account block` hook. A custom policy asks
-for a block in the normal way by returning an account-scoped reject. Drop copy
-does not use that reject to deny the historical order. Ordered account-control
+for a block in the normal way by returning an account-scoped effective reject.
+Review marks never set a block. Drop copy does not use that reject to deny the
+historical order; it records the account block. Ordered account-control
 operations are applied before the accepted operation is returned and remain in
 effect even if the caller later rolls the operation back. To abort the
 bookkeeping because the policy cannot calculate or apply the historical effect,
@@ -226,6 +240,11 @@ The post-trade hook returns account blocks and may push group-tagged
 account-adjustment and account-PnL outcomes into `pretrade.PostTradeAdjustments`
 and `pretrade.PostTradePnls`. The three channels are independent.
 
+`reject.New` and `reject.NewSingleItemList` create ordinary reject entries.
+The zero value of `reject.Reject.Mode` has reject semantics. To set an
+explicit review mode on a record, assign `reject.RuleModeReviewWithHold` or
+`reject.RuleModeReviewWithoutHold` to its `Mode` field.
+
 ### Python Interface
 
 Python exposes a unified policy class over record-style `openpit.Order` and
@@ -241,6 +260,12 @@ Business outcomes are returned, not raised:
 - account adjustment returns `PolicyAccountAdjustmentResult`; its independent
   `rejects`, `mutations`, `account_blocks`, and `account_adjustments` channels may
   be omitted or empty for a no-op
+
+`PolicyReject(..., mode=None)` takes an optional keyword argument that defaults to
+`openpit.pretrade.RuleMode.REJECT`. The other values are `REVIEW_WITH_HOLD`
+and `REVIEW_WITHOUT_HOLD`. Their case-sensitive string values are `Reject`,
+`ReviewWithHold`, and `ReviewWithoutHold`, respectively. The returned
+`Reject.mode` reports the effective mode.
 
 Policies can register:
 
@@ -268,6 +293,11 @@ failure and is re-thrown to the caller. Each policy receives a fresh clone of
 the submitted order or report, including host-specific fields; account
 adjustments use the concrete OpenPit `AccountAdjustment` model.
 
+`PolicyReject.mode` is optional and defaults to `RuleMode.Reject`. The other
+values are `RuleMode.ReviewWithHold` and `RuleMode.ReviewWithoutHold`. Their
+case-sensitive string values are `"Reject"`, `"ReviewWithHold"`, and
+`"ReviewWithoutHold"`, respectively. `Reject.mode` reports the effective mode.
+
 ### C++ Interface
 
 C++ has no single policy base class. A direct `CustomPolicy<Handler>` receives
@@ -276,12 +306,15 @@ detected at compile time; any other hook is registered as null and treated as
 "accept by default":
 
 - start stage: `std::optional<Reject> CheckPreTradeStart(const Order&) const` -
-  return a `Reject` or `std::nullopt`
+  return one `Reject` or `std::nullopt`. This hook and the start dry-run each
+  return at most one entry. Choose an evaluation failure first when one
+  applies. The engine classifies the entry that the hook returns.
 - optional read-only start dry-run:
   `std::optional<Reject> CheckPreTradeStartDryRun(const Order&) const`
 - main stage: `void PerformPreTradeCheck(const Context&, tx::Mutations&, Result&, PolicyDecision&) const` -
-  report zero or more rejects through `PushReject(decision, ...)`, and optionally
-  register mutations or push lock prices / outcomes into the collectors
+  report zero or more rejects or review marks through `PushReject(decision, ...)`,
+  and optionally register mutations or push lock prices / outcomes into the
+  collectors
 - optional read-only main dry-run:
   `void PerformPreTradeCheckDryRun(const Context&, tx::Mutations&, Result&, PolicyDecision&) const`
 - post-trade: `std::vector<accounts::AccountBlock> ApplyExecutionReport(const PostTradeContext&, const ExecutionReport&, PostTradeAdjustments&, PostTradePnls&) const` -
@@ -323,6 +356,11 @@ original exception after the call returns. Exceptions represent API
 failures; expected business outcomes are returned as `Reject` /
 `PolicyDecision` values.
 
+`Reject::mode` defaults to `RuleMode::Reject`. Set the field to
+`RuleMode::ReviewWithHold` or `RuleMode::ReviewWithoutHold` to specify an explicit
+record mode. `PolicyDecision::IsRejected()` tests whether the collector contains
+an entry. Read the engine result for the effective verdict.
+
 ### Rust Interface
 
 Rust exposes a unified trait for custom policies and caller-defined order
@@ -340,6 +378,17 @@ contracts:
 
 Implement `PreTradePolicy::retire_account` if the policy keeps account-scoped
 state; see [Account Retirement](Account-Retirement).
+
+`Reject::new` sets the `mode` field to `RuleMode::Reject`. Use
+`Reject::with_mode` to set an explicit record mode. In a reject-mode
+instance, use `Rejects::with_policy_result` to preserve lock prices and
+outcomes when returning only review marks in `Err(Rejects)`.
+
+### C ABI
+
+For an input `OpenPitPretradeReject`, mode 0 defaults to `Reject`.
+An explicit `OpenPitPretradeRuleMode` can set the record mode.
+`openpit_pretrade_reject_list_push` returns `false` for a mode above 3.
 
 ### Example: Custom Main-Stage Policy
 
@@ -889,8 +938,12 @@ where
 
 ## Rollback on Main-Stage Error
 
-If at least one main-stage policy rejects, the engine does not return a
-reservation and rolls back all registered mutations in reverse order.
+An effective reject rolls back all registered mutations in reverse order and
+ends the run without a reservation. With review marks alone, the engine returns
+a reservation. It keeps the remaining mutations, lock prices, and account
+adjustments only if all marks are `ReviewWithHold`. Any
+`ReviewWithoutHold` mark causes rollback and leaves the reservation without
+those effects.
 
 Rollback order is deterministic:
 
@@ -1045,10 +1098,7 @@ class ReserveThenValidatePolicy(openpit.pretrade.Policy):
                     openpit.pretrade.PolicyReject(
                         code=openpit.pretrade.RejectCode.RISK_LIMIT_EXCEEDED,
                         reason="temporary reservation exceeds limit",
-                        details=(
-                            f"reserved {next_reserved}, "
-                            f"limit: {self._limit}"
-                        ),
+                        details=(f"reserved {next_reserved}, limit: {self._limit}"),
                         scope=openpit.pretrade.RejectScope.ORDER,
                     )
                 ],
@@ -1498,9 +1548,7 @@ class StrategyTagPolicy(openpit.pretrade.Policy):
                     code=openpit.pretrade.RejectCode.COMPLIANCE_RESTRICTION,
                     reason="strategy blocked",
                     details=(
-                        "strategy tag "
-                        f"{strategy_order.strategy_tag!r}"
-                        " is not allowed"
+                        f"strategy tag {strategy_order.strategy_tag!r} is not allowed"
                     ),
                     scope=openpit.pretrade.RejectScope.ORDER,
                 )

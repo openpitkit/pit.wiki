@@ -114,6 +114,20 @@ Compatibility is guaranteed for the supported path where `RequestFields` is
 re-exported from `openpit` under the `derive` feature and both crates move in
 lockstep.
 
+## Review Confirmation
+
+`EngineBuilder::with_order_review()` requires the order type to implement
+`HasConfirmed` and `HasAlreadyHeld`. Wrap the order in `WithOrderReview<T>`
+or implement both traits on the custom type. `WithOrderReview<T>` reads its
+own `OrderReview` group. `OrderOperation` returns `Ok(false)` for both flags.
+Other SDK `With*` wrappers forward the corresponding capability when their
+inner type implements it.
+
+The engine reads both flags at the start of live or dry-run pre-trade and
+rejects an unreadable flag with `MissingRequiredField`. It still runs the
+registered instances for confirmed orders and discards their review marks.
+See [Review Mode](Review-Mode#enabling-the-order-review-reader-in-rust).
+
 ## Model Example
 
 The runnable [Policy API - Rust Custom Models](Policy-API#rust-custom-models)

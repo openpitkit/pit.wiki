@@ -18,7 +18,7 @@ start stage
 
 execute request
   -> main-stage policies
-  -> either return one or more rejects or return a reservation
+  -> either return rejects or return a reservation that may carry review marks
 
 finalize reservation
   -> finalize the reserved state exactly once
@@ -38,9 +38,13 @@ apply execution report
 ## Stage Semantics
 
 - Start stage: runs fast admission checks in registration order and
-  aggregates rejects from all registered policies.
-- Main stage: runs all registered main-stage policies, aggregates rejects,
-  and rolls back collected mutations when any reject is produced.
+  classifies all returned entries using their policy instances' modes.
+- Main stage: runs registered main-stage policies, aggregates rejects,
+  and rolls back collected mutations on an effective reject or any
+  review-without-hold mark. A start-stage review-without-hold mark skips the
+  main stage after the account-block check.
+- Confirmed orders: all instances run in each reached stage, and the engine
+  discards their review marks. Effective rejects still apply.
 - Reservation: state that must be committed or rolled back explicitly by the
   caller.
 - Drop-copy operation: applied historical bookkeeping that must be committed
@@ -213,7 +217,8 @@ failures and policy callback failures stay unchanged.
 ## Request
 
 `Pre-trade request` is the deferred, single-use handle returned after the
-`start stage` passes. The main stage consumes it.
+`start stage` passes. Its `reviews` contain any marks from the start stage.
+The main stage consumes the request.
 
 - In Rust, `Request::execute(self)` consumes the request by type.
 - In Python, calling `request.execute()` twice raises `RuntimeError`.
@@ -226,6 +231,11 @@ failures and policy callback failures stay unchanged.
 
 The reservation handle is returned after `execute request` passes (see the
 return-type table above for the per-language name).
+A passing result with any [Review Mode](Review-Mode) marks in `reviews`
+requires a human decision before sending. Commit the reservation immediately
+and keep the order unsent. After approval, rerun with `confirmed` set and set
+`already_held` if the earlier run retained a hold. Send after the fresh run
+passes with an empty review list.
 
 A mutation finalizer has no right to fail. A failure arms a kill switch;
 how that failure is surfaced also depends on the binding, as described below.
