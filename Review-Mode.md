@@ -186,11 +186,18 @@ keeps only the contributions left after the
 
 On approval, rerun the order from the start with `confirmed` set. Set
 `already_held` too only if Spot Funds kept its own hold in the committed
-review: every mark was with-hold and no Spot Funds instance registered in a
-review mode marked the order. If any mark was without-hold or a Spot Funds
-review-mode instance marked the order, rerun with `confirmed` alone. The
-engine trusts the flag. Setting it when Spot Funds kept no hold leaves the
-order without a Spot Funds hold.
+review of a first run: every mark was with-hold and no Spot Funds instance
+registered in a review mode marked the order. If any mark of that first run was
+without-hold or a Spot Funds review-mode instance marked the order, rerun with
+`confirmed` alone. The engine trusts the flag. Setting it when Spot Funds kept
+no hold leaves the order without a Spot Funds hold.
+
+A review of an already-held rerun changes no Spot Funds hold: whatever its
+marks, the hold the first review kept stays. On approval, rerun with
+`confirmed` and `already_held` again; if the order ends without a committed
+approval rerun, release that hold with a final cancel report carrying the
+remaining reserved quantity and the first run's Spot Funds lock prices (the
+first run's lock when Spot Funds is the only policy that locks prices).
 
 With `already_held` set, [Spot Funds](Spot-Funds#already-held-rerun) checks the
 current balance with this order's own hold temporarily given back. It adds no
@@ -220,11 +227,13 @@ order, the rerun rejects it, or you roll back the rerun because the order was
 never sent or the venue did not accept it. Rejecting or rolling back the rerun
 leaves the original hold in place.
 
-A without-hold review needs no cancel report because it holds nothing. A
-Spot Funds review-mode instance that marked the order also holds nothing. A
-final cancel report carrying the first run's lock and a remaining reserved
-quantity blocks the account with `MissingRequiredField` in that case because
-the lock has no price for that instance.
+A without-hold review of a first run needs no cancel report because it holds
+nothing. A Spot Funds review-mode instance that marked the order also holds
+nothing. A final cancel report carrying the first run's lock and a remaining
+reserved quantity blocks the account with `MissingRequiredField` in that case
+because the lock has no price for that instance. For a review of an
+already-held rerun, the first hold stays and the final cancel report above
+still releases it, with the first run's Spot Funds prices.
 
 ## Dry Run, Drop Copy, and Account Adjustment
 

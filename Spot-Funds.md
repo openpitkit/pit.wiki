@@ -394,18 +394,27 @@ back. The reservation check writes no hold, registers no rollback, and emits
 no account adjustment or lock price.
 
 For a limit order, those reservation checks give the same verdict as the
-first run on the same pre-order state with the same settings, except that
-the already-held path discards review marks. For a market
-order, Spot Funds prices the hold it gives back using the current price. A
-price move since the first run changes the amount given back.
+first run on the same pre-order state with the same settings. Review marks
+are returned as in the first run - a breached review-mode P&L bound,
+position limit, or funds control - with no hold, lock price, or account
+adjustment. For a market order, Spot Funds prices the hold it gives back using
+the current price. A price move since the first run changes the amount given
+back.
 
 On approval, rerun the order from the start with `confirmed` set, adding
 `already_held` only if Spot Funds kept its own hold in the committed review. If
 the order ends before that rerun is committed, release the hold by sending the
 final cancel report described in
 [Review With Hold](Review-Mode#review-with-hold). After a `ReviewWithoutHold`
-mark or a mark from a Spot Funds instance registered in a review mode, Spot
-Funds kept no hold: use `confirmed` alone, and there is no hold to release.
+mark or a mark from a Spot Funds instance registered in a review mode on a
+first run, Spot Funds kept no hold: use `confirmed` alone, and there is no
+hold to release. A review of an already-held rerun changes no Spot Funds
+hold: whatever its marks, the hold the first review kept stays. On approval,
+rerun with `confirmed` and `already_held` again; if the order ends without a
+committed approval rerun, release that hold with a final cancel report
+carrying the remaining reserved quantity and the first run's Spot Funds lock
+prices (the first run's lock when Spot Funds is the only policy that locks
+prices).
 
 ## Seeding Balances
 
@@ -1154,7 +1163,8 @@ The other two modes request review on a shortfall:
   `InsufficientFunds` and mode `ReviewWithoutHold`. The short leg and later
   reservation legs write nothing; remaining checks still run on the would-be
   balances. The engine rolls back every earlier mutation of an order marked
-  without hold, so nothing is held for that order.
+  without hold, so nothing is held for that run (a hold kept by an earlier
+  review stays; see [Already-Held Rerun](#already-held-rerun)).
 
 A funds shortfall under either review mode neither rejects the order nor
 blocks the account. With sufficient funds, both behave as Enforce and produce
