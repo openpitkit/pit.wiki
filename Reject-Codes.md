@@ -45,7 +45,7 @@ code rather than on `reason` or `details` text.
 
 | Code | Meaning |
 | --- | --- |
-| `InsufficientFunds` | Available cash is not enough |
+| `InsufficientFunds` | Available cash is not enough. A shortfall under a [review funds limit mode](Spot-Funds#funds-limit-mode) in `SpotFundsPolicy` uses this code on the pre-trade review mark. |
 | `InsufficientMargin` | Available margin is not enough |
 | `InsufficientPosition` | Available position is not enough |
 | `CreditLimitExceeded` | A credit limit would be exceeded |

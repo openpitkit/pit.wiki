@@ -284,7 +284,9 @@ page. To keep your own ledger aligned with the funds the policy moves, see
 
 **What it controls:**
 
-- Rejects orders whose cost exceeds `available` plus `held` funds
+- Rejects orders whose cost exceeds `available` plus `held` funds under the
+  default Enforce mode; review modes produce a review mark instead - see
+  [Spot Funds - Funds Limit Mode](Spot-Funds#funds-limit-mode)
 - Prices market orders from a [market data](Market-Data) bundle when configured
 - Optionally blocks an account when its single engine-computed realized account
   PnL moves outside a configured bound or becomes halted; PnL barriers carry a
@@ -319,7 +321,9 @@ Required fields to populate:
 
 Rejects:
 
-- Insufficient spendable funds
+- Insufficient spendable funds under the default Enforce mode; review modes
+  produce a review mark instead - see
+  [Spot Funds - Funds Limit Mode](Spot-Funds#funds-limit-mode)
   Code: `InsufficientFunds`, Scope: `order`
 - Projected position beyond a configured `Reject`-mode position limit
   Code: `PositionLimitExceeded`, Scope: `order`

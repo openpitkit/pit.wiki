@@ -102,7 +102,8 @@ amount a new order may commit is bounded by `available` net of any manager-set
 `held` shortfall. When the required amount is not present, the order is rejected
 with `InsufficientFunds` and no state changes under the default Enforce mode;
 under TrackOnly it is reserved anyway and `available` goes negative (see
-[Funds Limit Mode](#funds-limit-mode)).
+[Funds Limit Mode](#funds-limit-mode)); the review modes produce a review mark
+instead of rejecting the shortfall.
 
 The `incoming` bucket is populated both by orders and by account adjustments.
 When an order is reserved, the acquiring leg's expected inflow is recorded as
@@ -393,7 +394,8 @@ back. The reservation check writes no hold, registers no rollback, and emits
 no account adjustment or lock price.
 
 For a limit order, those reservation checks give the same verdict as the
-first run on the same pre-order state with the same settings. For a market
+first run on the same pre-order state with the same settings, except that
+the already-held path discards review marks. For a market
 order, Spot Funds prices the hold it gives back using the current price. A
 price move since the first run changes the amount given back.
 
@@ -411,6 +413,8 @@ The policy never invents funds. Initial balances are loaded exclusively through
 the [account adjustment](Account-Adjustments) pipeline. A missing holdings slot
 is treated as zero, so under Enforce an unseeded account cannot buy or sell
 anything; under TrackOnly its orders pass and `available` goes negative.
+Under a [review funds limit mode](#funds-limit-mode), a shortfall produces a
+review mark instead.
 
 Use an absolute balance adjustment to establish a starting balance and a delta
 adjustment to move it. Manager-initiated `held` adjustments are allowed to go
@@ -750,7 +754,9 @@ The bundle has three parameters:
   falls through to the next tier.
 
 A market order whose worst-case commitment exceeds `available` is rejected with
-`InsufficientFunds`, exactly like a priced order.
+`InsufficientFunds` under the default Enforce mode; a
+[review funds limit mode](#funds-limit-mode) produces a review mark instead,
+exactly like a priced order.
 
 The market-data publisher supplies each quote's source age. If it observed a
 mark 20 ms before publishing it, it passes a 20 ms age; with a finite effective
@@ -1121,7 +1127,7 @@ engine.execute_pre_trade(order)?.commit();
 ## Funds Limit Mode
 
 By default the policy operates in **Enforce** mode: a reservation that would
-exceed `available` settlement funds is rejected with `InsufficientFunds` before
+exceed spendable funds is rejected with `InsufficientFunds` before
 any state changes. Switching to **TrackOnly** disables that gate. Every order
 passes the solvency check - the reservation is recorded as normal, `held`
 grows, and `available` may go negative. The account is never blocked for
@@ -1130,6 +1136,47 @@ insufficiency; arithmetic overflow is still an error.
 TrackOnly is useful for observation windows (recording what *would* have been
 rejected without rejecting it), for desks where a settlement layer handles
 shortfalls externally, or as a staged rollout before enforcement is enabled.
+
+The other two modes request review on a shortfall:
+
+- **ReviewWithHold** records the full reservation as under TrackOnly, allowing
+  `available` to go negative, and produces a pre-trade review mark with code
+  `InsufficientFunds` and mode `ReviewWithHold`. When the review outcome keeps
+  the reservation, committing it retains the hold. A final cancel execution
+  report with the first run's lock releases it; see
+  [Review With Hold](Review-Mode#review-with-hold) for the outcome and lifecycle
+  rules.
+- **ReviewWithoutHold** produces a pre-trade review mark with code
+  `InsufficientFunds` and mode `ReviewWithoutHold`. The short leg and later
+  reservation legs write nothing; remaining checks still run on the would-be
+  balances. The engine rolls back every earlier mutation of an order marked
+  without hold, so nothing is held for that order.
+
+A funds shortfall under either review mode neither rejects the order nor
+blocks the account. With sufficient funds, both behave as Enforce and produce
+no funds review mark. On a confirmed rerun, both behave as TrackOnly: the
+reservation is recorded, `available` may go negative, and no funds review mark
+is produced. With `already_held`, Spot Funds adds no hold; see
+[Already-Held Rerun](#already-held-rerun). Arithmetic overflow rejects in every
+mode. Dry run reports the same verdict and marks as live without changing
+state. Spot Funds reports at most one mark per mode per run across funds
+checks, P&L barriers, and position limits together.
+
+The review values are exposed as follows:
+
+<!-- markdownlint-disable MD013 MD060 -->
+| Binding | With hold | Without hold |
+|------|-------|------|
+| Rust | `SpotFundsLimitMode::ReviewWithHold` | `SpotFundsLimitMode::ReviewWithoutHold` |
+| C | `OPENPIT_PRETRADE_POLICIES_SPOT_FUNDS_LIMIT_MODE_REVIEW_WITH_HOLD` (`2`) | `OPENPIT_PRETRADE_POLICIES_SPOT_FUNDS_LIMIT_MODE_REVIEW_WITHOUT_HOLD` (`3`) |
+| Go | `policies.SpotFundsLimitModeReviewWithHold` | `policies.SpotFundsLimitModeReviewWithoutHold` |
+| C++ | `SpotFundsLimitMode::ReviewWithHold` | `SpotFundsLimitMode::ReviewWithoutHold` |
+| Python | `SpotFundsLimitMode.REVIEW_WITH_HOLD` | `SpotFundsLimitMode.REVIEW_WITHOUT_HOLD` |
+| JavaScript | `SpotFundsLimitMode.ReviewWithHold` (`"ReviewWithHold"`) | `SpotFundsLimitMode.ReviewWithoutHold` (`"ReviewWithoutHold"`) |
+<!-- markdownlint-enable MD013 MD060 -->
+
+C's `OpenPitPretradePoliciesSpotFundsLimitMode` uses `0` for Enforce and `1`
+for TrackOnly; a value above `3` is a validation error.
 
 Drop copy always uses TrackOnly for Spot Funds, regardless of the configured
 global, group, or account mode. The completed order is recorded even when it
@@ -1145,7 +1192,7 @@ mutations and returns those rejects instead of a drop-copy operation.
 ### Cascade
 
 The mode is resolved at reservation time through three tiers, from lowest to
-highest precedence:
+highest precedence. Each tier accepts any of the four modes:
 
 <!-- markdownlint-disable MD013 MD060 -->
 | Tier | Scope | Overrides |
@@ -1198,28 +1245,16 @@ a review mark with that code and the limit's mode. Neither breach blocks the
 account. The mark's mode decides the reservation behavior; see
 [Review Mode](Review-Mode) for that behavior and the confirmation flow. Spot
 Funds reports at most one mark per mode per run, across position limits and
-P&L barriers together.
+P&L barriers together with [funds checks](#funds-limit-mode).
 
 A projection that cannot be computed exactly within the decimal range rejects
 with `ArithmeticOverflow` at `order` scope in every mode, and its details name
 the stage and the cause. The funds check on an asset runs before its position
-check, so an asset that fails both reports `InsufficientFunds`. Dry run reports
+check, so an Enforce-mode funds shortfall rejects with `InsufficientFunds`
+before the position check; a review funds shortfall collects a mark and
+continues. Dry run reports
 the same rejects and marks without changing state. Drop copy, account
 adjustments, and execution reports are never gated by the limit.
-
-Rust, C, Go and C++ require an explicit `mode` argument. C uses `0` or `1` for
-`Reject`, `2` for `ReviewWithHold`, and `3` for `ReviewWithoutHold`; an unknown
-value is a validation error and changes nothing. Zero also means `Reject` in
-Go and C++; an unknown mode throws `ConfigureError` in C++. Go rejects an
-unknown mode before the C call with a validation `configure.Error` whose
-message includes the supplied value. Python's keyword-only
-`SpotFundsPositionLimitEntry.mode` is annotated `RuleMode | None`, with input default
-`None`. Construction stores a `RuleMode`, normalizing omitted or `None` to
-`RuleMode.REJECT` and accepting the exact strings `"Reject"`, `"ReviewWithHold"`,
-and `"ReviewWithoutHold"`. An invalid mode raises `ValueError` at construction.
-JavaScript's optional
-entry field `mode` defaults to `Reject` when omitted, `undefined`, or `null`;
-a non-string throws `TypeError`, and an unknown name throws `RangeError`.
 
 No binding's builder takes a limit; Rust can also call
 `SpotFundsSettings::set_position_limit(account_id, asset, mode, limit)` before
@@ -1228,6 +1263,42 @@ No binding's builder takes a limit; Rust can also call
 the other modes untouched. A change applies from the next order and does not
 re-evaluate open reservations - see
 [Dynamic Policy Reconfiguration - Spot Funds: Position Limit](Dynamic-Policy-Reconfiguration#spot-funds-position-limit).
+
+## Rule Mode by Binding
+
+Position limits and P&L barriers accept `Reject`, `ReviewWithHold`, and
+`ReviewWithoutHold`. See [Review Mode](Review-Mode#rule-modes) for each
+binding's constants and the case-sensitive Python and JavaScript strings.
+
+- Rust requires a `mode: RuleMode` field in a P&L barrier and an explicit
+  `mode: RuleMode` argument for a position limit. The enum admits only the
+  three modes above.
+- Go uses a P&L barrier's `Mode reject.RuleMode` field and an explicit
+  `mode reject.RuleMode` argument for a position limit. Zero means `Reject`.
+  An unknown mode returns a build error from the policy builder or a
+  validation `configure.Error` from runtime configuration.
+- The C ABI uses a P&L barrier DTO's `mode` field and an explicit
+  `OpenPitPretradeRuleMode mode` argument for a position limit. Both accept
+  `0` or `1` for `Reject`, `2` for `ReviewWithHold`, and `3` for
+  `ReviewWithoutHold`; zero-initializing the field selects `Reject`. An
+  unknown value fails the builder through `OpenPitOutError` or runtime
+  configuration through a validation `OpenPitConfigureError`, with nothing
+  applied.
+- C++ defaults a P&L barrier's `mode` member to
+  `openpit::reject::RuleMode::Reject` and requires an explicit
+  `reject::RuleMode mode` argument for a position limit. A mode cast from
+  zero also selects `Reject`. An unknown mode throws `openpit::Error` from
+  the policy builder or validation `openpit::ConfigureError` from runtime
+  configuration.
+- Python's keyword-only `SpotFundsPnlBoundsBarrier.mode` and
+  `SpotFundsPositionLimitEntry.mode` fields are annotated `RuleMode | None`
+  and default to `None`. Construction stores a `RuleMode`, normalizing
+  omitted or `None` to `RuleMode.REJECT`. An invalid mode raises `ValueError`.
+- JavaScript uses an optional trailing `mode` constructor argument for
+  `SpotFundsPnlBoundsBarrier` and an optional `mode` entry field for
+  `SpotFundsPositionLimitEntry`. Omitted, `undefined`, or `null` means
+  `Reject`; a non-string throws `TypeError`, and an unknown string throws
+  `RangeError`.
 
 ## Self-Computed PnL Kill Switch
 
@@ -1282,23 +1353,8 @@ a configuration error: the whole call fails before any settings apply. Rust
 reports `DuplicatePnlGlobalBarrier`, `DuplicatePnlAccountGroupBarrier`, or
 `DuplicatePnlAccountBarrier` through `SpotFundsConfigError` as appropriate.
 
-Python's keyword-only `SpotFundsPnlBoundsBarrier.mode` is annotated
-`RuleMode | None`, with input default `None`. Construction stores a
-`RuleMode`, normalizing omitted or `None` to `RuleMode.REJECT` and accepting
-the exact strings `"Reject"`, `"ReviewWithHold"`, and `"ReviewWithoutHold"`.
-An invalid mode raises `ValueError` at construction.
-C++'s `mode` member defaults to `openpit::reject::RuleMode::Reject`; zero also
-means `Reject`, and an unknown mode throws when the policy is built or retuned.
-JavaScript accepts an optional
-last constructor argument `mode`: omitted, `undefined`, or `null` means
-`Reject`; an unknown string throws `RangeError`, and a non-string throws
-`TypeError`. Rust struct literals must supply `mode: RuleMode::Reject` or a
-review mode. Go's `Mode` zero value is `reject.RuleModeReject`. Go rejects an
-unknown mode before the C call, naming the supplied value: the policy builder
-returns a build error, and runtime configuration returns a validation
-`configure.Error`. The C DTO
-accepts `0` or `1` for `Reject`, `2` for `ReviewWithHold`, and `3` for
-`ReviewWithoutHold`; an unknown value is a validation error and changes nothing.
+See [Rule Mode by Binding](#rule-mode-by-binding) for the mode field,
+accepted values, defaults, and invalid-value errors in each binding.
 Account-group and account entries carry the mode in their nested `barrier`.
 
 **Review-mode barriers.** A pre-trade numeric breach produces a review mark
@@ -2269,7 +2325,7 @@ watch.
 ## Rejects
 
 Scope tells you where the code lands, not only what it names. An `order`-scoped
-code refuses one pre-trade request and changes nothing. An `account`-scoped one
+reject refuses one pre-trade request and changes nothing. An `account`-scoped one
 raised while reconciling an execution report arrives as an account block rather
 than a reject, because the venue's report is already fact: the policy applies
 what it can, publishes the outcomes, and blocks the account.
@@ -2277,7 +2333,7 @@ what it can, publishes the outcomes, and blocks the account.
 <!-- markdownlint-disable MD013 MD060 -->
 | Code | Scope | When |
 |------|-------|------|
-| `InsufficientFunds` | `order` | The reservation exceeds spendable funds for the asset. Emitted only under [Enforce](#funds-limit-mode); TrackOnly never emits it. |
+| `InsufficientFunds` | `order` | The reservation exceeds spendable funds for the asset. A reject under [Enforce](#funds-limit-mode); a pre-trade review mark under ReviewWithHold or ReviewWithoutHold. TrackOnly never emits it. |
 | `PositionLimitExceeded` | `order` | The order's worst-case projected position in an asset, on the side the order moves toward, goes beyond its configured [position limit](#position-limit). A review-mode limit's breach uses this code on the pre-trade review mark. The account is not blocked. |
 | `UnsupportedOrderType` | `order` | Market order received while in limit-only mode. |
 | `MarkPriceUnavailable` | `order` | An order - buy or sell - carries no price and no usable market-data price resolves for it: the instrument is not registered, no quote is available, the quote is stale, or the field the pricing source requires (`mark`, or `ask` / `bid` under `BookTop`) is absent from the quote. |

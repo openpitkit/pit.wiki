@@ -807,6 +807,7 @@ assert_eq!(rejects[0].reason, "pnl kill switch triggered: broker barrier");
 
 The global limit mode is the base tier of the three-tier enforcement cascade
 described in [Spot Funds - Funds Limit Mode](Spot-Funds#funds-limit-mode).
+Each tier accepts Enforce, TrackOnly, ReviewWithHold, or ReviewWithoutHold.
 Switching it at runtime takes effect on the next pre-trade check with no engine
 rebuild.
 
@@ -1582,33 +1583,29 @@ bindings pin, replace, or clear one at runtime per `(account, asset, mode)`:
 
 - **Go**: `engine.Configure().SpotFundsPositionLimit(name, accountID, asset,
   mode, limit)` with `mode reject.RuleMode`; `optional.None` clears only that
-  mode. Zero means `Reject`; Go rejects an unknown mode before the C call with
-  a validation `configure.Error` whose message includes the supplied value.
+  mode.
 - **Python**: `engine.configure().spot_funds(name, position_limits=[...])` with
   `SpotFundsPositionLimitEntry` items; each entry carries `mode: RuleMode | None`
-  (default `None`) and requires `limit`. `limit=None` clears only that mode;
-  construction stores a `RuleMode`, normalizing omitted or `None` mode to
-  `RuleMode.REJECT` and accepting the exact strings `"Reject"`,
-  `"ReviewWithHold"`, and `"ReviewWithoutHold"`. An invalid mode raises
-  `ValueError` at construction.
+  and requires `limit`. `limit=None` clears only that mode.
 - **JavaScript**: `engine.configure().spotFunds(name, {
   positionLimits: [...] })` with `SpotFundsPositionLimitEntry` items; each
-  entry has `mode?: RuleMode | null` and requires `limit`. Omitted,
-  `undefined`, or `null` mode means `Reject`; a non-string throws `TypeError`,
-  and an unknown name throws `RangeError`. `limit: null` clears only that mode.
+  entry has `mode?: RuleMode | null` and requires `limit`.
+  `limit: null` clears only that mode.
 - **C++**: `engine.Configure().SpotFundsPositionLimit(name, accountId, asset,
   mode, limit)` with `reject::RuleMode mode`; `std::nullopt` clears only that
-  mode. Zero means `Reject`; an unknown mode throws `ConfigureError`.
-- **C**: `openpit_engine_configure_spot_funds_position_limit` takes `mode`
-  immediately after `asset`; zero means `Reject`. An unknown value fails with
-  a validation error and changes nothing. `has_limit = false` clears only that
   mode.
+- **C**: `openpit_engine_configure_spot_funds_position_limit` takes `mode`
+  of type `OpenPitPretradeRuleMode` immediately after `asset`;
+  `has_limit = false` clears only that mode.
 - **Rust**: `settings.set_position_limit(account_id, asset, mode, limit)` inside
   `engine.configure().spot_funds(name, |settings| ...)`; `None` clears only
   that mode. `settings.set_position_limits(...)` applies an iterable of
   `(AccountId, Asset, RuleMode, Option<Quantity>)` atomically; a repeated key
   returns `SpotFundsConfigError::DuplicatePositionLimit` with nothing applied.
   Both setters also work on `SpotFundsSettings` before `SpotFundsPolicy::new`.
+
+See [Spot Funds - Rule Mode by Binding](Spot-Funds#rule-mode-by-binding) for
+accepted values, defaults, and invalid-value errors.
 
 Python's `position_limits` and JavaScript's `positionLimits` lists apply
 atomically: a repeated `(account, asset, mode)` raises or throws
