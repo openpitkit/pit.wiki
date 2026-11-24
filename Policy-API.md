@@ -164,9 +164,12 @@ data, or a lease-free call - made from inside a callback does not disturb the
 exception owned by the operation that encloses it. Each operation owns its own callback-exception slot. A policy may catch a
 nested lookup failure without losing the enclosing operation's failure, and a
 failing account-group lookup is reported by the call that asked for it rather
-than being read as "this account has no group". Python keeps the first callback
-exception raised within one operation; remaining callbacks still run, but a
-later exception does not replace the first.
+than being read as "this account has no group". Python, C++ and JavaScript keep
+the first callback exception within one operation; remaining callbacks still
+run, and the exception is raised after the stage finishes. A policy callback
+exception replaces an earlier mutation commit/rollback exception. For the
+execute review-rollback exception, see
+[Language-Level Surfacing](Account-Blocking#language-level-surfacing).
 
 ### When a Callback Itself Fails
 
