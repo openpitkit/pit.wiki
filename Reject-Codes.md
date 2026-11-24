@@ -64,7 +64,7 @@ code rather than on `reason` or `details` text.
 | Code | Meaning |
 | --- | --- |
 | `RateLimitExceeded` | Too many requests were submitted inside the configured window |
-| `PnlKillSwitchTriggered` | A configured P&L kill switch (`PnlBoundsKillSwitchPolicy` or the realized, unrealized and total PnL bounds in `SpotFundsPolicy`) found P&L outside its configured bounds or halted, or an account-tier Spot Funds barrier has a currency mismatch. These conditions stop the account the same way, so they share one code |
+| `PnlKillSwitchTriggered` | A configured P&L kill switch (`PnlBoundsKillSwitchPolicy` or the realized, unrealized and total PnL bounds in `SpotFundsPolicy`) found P&L outside its configured bounds or halted, or an account-tier Spot Funds barrier has a currency mismatch. `PnlBoundsKillSwitchPolicy` also uses this code on pre-trade marks from review barrier breaches or from `Reject` barrier breaches under a [review-mode registration](Review-Mode#rule-modes) |
 | `AccountBlocked` | The account is blocked from new requests |
 | `AccountNotAuthorized` | The account is not authorized for the requested action |
 

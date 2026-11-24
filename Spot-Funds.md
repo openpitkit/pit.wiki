@@ -1180,7 +1180,7 @@ authority: ordinary contributions are computed from reconciled fills and fees.
 Explicit account-PnL corrections remain authoritative state replacements. When
 an effective barrier is configured and the account-wide PnL moves outside its
 bound, or its state becomes halted, the engine blocks that account exactly like
-the standalone
+a `Reject`-mode barrier of the standalone
 [PnlBoundsKillSwitchPolicy](Policies#pnlboundskillswitchpolicy), but with the
 funds ledger, FX handling, and fee accounting that Spot Funds already owns. See
 [Two Ways to Watch PnL](#two-ways-to-watch-pnl) for how the two controls differ.

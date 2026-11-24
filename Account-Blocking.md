@@ -58,10 +58,11 @@ changed. This does not create a global account block.
 `block(account, reason)` adds the account to the engine's blocked set.
 `unblock(account)` removes it - clearing the block regardless of its origin:
 it lifts both an admin block set through this API and a kill-switch block
-recorded by the engine from a policy (for example a PnL limit). If the
-account is already blocked, calling `block` again is a no-op - the first
-reason is kept. Use `replace block reason` to change the reason of an
-existing block.
+recorded by the engine from a policy (for example, a `Reject` P&L barrier breach
+in a policy registered in the default `Reject`
+[instance mode](Review-Mode#rule-modes)). If the account is already blocked,
+calling `block` again is a no-op - the first reason is kept. Use
+`replace block reason` to change the reason of an existing block.
 
 [Account retirement](Account-Retirement) also clears the account's own block
 of any origin. Group-level and engine-wide blocks remain.

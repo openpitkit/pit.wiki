@@ -70,10 +70,11 @@ rather than silently changing meaning.
 
 For the standalone P&L bounds kill switch, `initial pnl` is mandatory when an
 account+asset barrier is constructed because it seeds P&L accumulated before
-engine startup. Runtime barrier replacement has no `initial pnl` and never
-re-seeds state. The replacement is applied to the current live accumulator on
-the next policy check; if tightened bounds are already breached, subsequent
-orders fail.
+engine startup. Runtime barrier replacement has no `initial pnl` and uses the
+current live accumulator on the next policy check. A duplicate `(settlement
+asset, mode)` on the broker axis or `(account, settlement asset, mode)` on the
+account axis fails the entire retune and leaves the previous barriers in force
+on both axes.
 
 In the default `Reject` mode, Spot Funds follows the runtime contract below.
 Its barriers carry a mandatory currency and at least one bound, and never
@@ -487,15 +488,16 @@ P&L for one `(account, settlement asset)` entry. It creates the entry if absent,
 exactly as a construction-time seed would, and the new value is evaluated against
 the live bounds on the next order.
 
-One caveat follows from the kill-switch semantics. Forcing the accumulator past
-a bound trips the kill switch, and a tripped kill switch latches an
-engine-level account block. That block is a separate concern owned by the
-engine; force-setting the accumulator back inside the bound does not clear it -
-only an explicit admin unblock does. So this call can move an account into a
-blocked state but never out of one.
+If the forced value breaches a `Reject` bound, a policy in the default `Reject`
+[instance mode](Review-Mode#rule-modes) rejects the next order and latches an
+account block. For that breach, a review-mode registration gives the next
+unconfirmed order a mark of its mode. A review bound breach gives the next
+unconfirmed order a mark of the barrier's mode. Neither mark blocks the account.
+See [Review Mode](Review-Mode). Force-setting the accumulator never clears an
+existing block.
 
-The example below registers a kill-switch policy with a broker barrier whose
-lower bound is -100 USD, admits an order while the account's P&L is 0, then
+The example below registers a kill-switch policy with a `Reject` broker barrier
+whose lower bound is -100 USD, admits an order while the account's P&L is 0, then
 force-sets the account's accumulated P&L to -150 USD. The next order for that
 account is rejected against the breached lower bound.
 
@@ -732,6 +734,7 @@ let builder = Engine::builder::<OrderOperation, Report, ()>().no_sync();
 let policy = PnlBoundsKillSwitchPolicy::new(
     PnlBoundsKillSwitchSettings::new(
         [PnlBoundsBrokerBarrier {
+            mode: openpit::pretrade::RuleMode::Reject,
             settlement_asset: Asset::new("USD")?,
             lower_bound: Some(Pnl::from_str("-100")?),
             upper_bound: None,

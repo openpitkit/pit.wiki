@@ -1030,38 +1030,72 @@ let engine = Engine::builder::<OrderOperation, Report, ()>()
 
 ### PnlBoundsKillSwitchPolicy
 
-Tracks accumulated realized P&L and blocks new orders when it moves outside
-configured bounds. After a kill switch triggers, the engine blocks the
-affected `account id` from every subsequent pre-trade request across all
-settlement assets - see [Account Blocking by Engine](#account-blocking-by-engine)
-for how the block is recorded and cleared.
+Tracks accumulated realized P&L against configured bounds. With the default
+`Reject` [instance mode](Review-Mode#rule-modes), a `Reject` barrier breach
+rejects the order in pre-trade and latches an account block across all
+settlement assets. The same breach detected during execution-report processing
+also blocks the account. With a review-mode registration, the same breach
+yields a pre-trade mark of the instance's mode for an unconfirmed order, with
+no account block on either path. See
+[Account Blocking by Engine](#account-blocking-by-engine) for how blocks are
+recorded and cleared.
 
-Unlike pure admission policies, this kill switch remains active during drop
-copy. A triggered account-scoped verdict does not reject the historical order;
-the engine records its effects and then blocks the account for later ordinary
-pre-trade calls. Fields are required only after a configured barrier is found
+In pre-trade, a `ReviewWithHold` or `ReviewWithoutHold` breach yields a review
+mark with the barrier's mode and code `PnlKillSwitchTriggered` for an
+unconfirmed order. Review barrier breaches never block the account, including
+during execution-report processing. See
+[Review Mode](Review-Mode) for how the engine handles review marks.
+
+This kill switch remains active during drop copy. A barrier breach does not
+reject the historical order. If drop copy succeeds, a `Reject` barrier breach
+in a `Reject` instance blocks later ordinary pre-trade requests.
+Fields are required only after a configured barrier is found
 to apply to that account and settlement asset.
 
 **What it controls (by axis):**
 
 - **Broker barrier**: P&L bounds applied to all accounts with a given settlement
-  asset. If no broker barrier is configured for an order's settlement asset and
-  no account barrier matches, the order passes without P&L tracking.
+  asset, keyed by `(settlement asset, mode)`.
 - **Account+Asset barrier**: P&L bounds for a specific account and settlement
-  asset pair. Accepts an `initial pnl` to resume tracking from a previously
-  accumulated value.
+  asset pair, keyed by `(account, settlement asset, mode)`.
 
-Both barriers are checked on every order; the broker barrier is checked first.
+Different modes can coexist for the same settlement asset or account and asset.
+Duplicate keys within an axis are rejected both at construction and during
+runtime reconfiguration. A failed retune leaves both axes as they were.
+
+For each mode, a broker breach takes precedence over an account+asset breach.
+If no barrier matches, the policy passes the order.
+
+All modes share one P&L accumulator per `(account, settlement asset)`. At
+construction, account+asset barriers for the same pair must supply the same
+`initial pnl` to seed that accumulator. Unequal seeds fail construction.
+Runtime barrier updates carry no seed.
 
 **Barrier parameters** (`PnlBoundsBrokerBarrier`):
 
 <!-- markdownlint-disable MD013 -->
-| Field              | Type           | Required | Description                             |
-|--------------------|----------------|----------|-----------------------------------------|
-| `settlement asset` | Asset          | yes      | settlement asset for P&L tracking       |
-| `lower bound`      | optional P&L   | no       | loss limit (typically negative)         |
-| `upper bound`      | optional P&L   | no       | profit-taking limit (typically positive)|
+| Field              | Type         | Required  | Description                              |
+|--------------------|--------------|-----------|------------------------------------------|
+| `settlement asset` | Asset        | yes       | settlement asset for P&L tracking        |
+| `mode`             | RuleMode     | Rust only | enforcement mode and part of the key     |
+| `lower bound`      | optional P&L | no        | loss limit (typically negative)          |
+| `upper bound`      | optional P&L | no        | profit-taking limit (typically positive) |
 <!-- markdownlint-enable MD013 -->
+
+- Rust requires `mode: RuleMode`.
+- Go uses `Mode`, whose zero value means `Reject`.
+- In the C ABI, each barrier DTO's `mode` accepts 0 and 1 for `Reject`, 2 for
+  `ReviewWithHold`, and 3 for `ReviewWithoutHold`. Values above 3 fail the call.
+- In C++, `mode` defaults to `RuleMode::Reject`. A mode cast from 0 also selects
+  `Reject`. Values above 3 throw `openpit::Error`.
+- In Python, `mode=None` is the default and selects `RuleMode.REJECT`, which is
+  the value of the `mode` attribute after construction.
+- In JavaScript, the optional trailing constructor argument defaults to
+  `"Reject"`.
+
+For account+asset barriers and updates, Rust, Go and Python carry the mode on
+the nested broker barrier. C, C++ and JavaScript carry it directly on each
+barrier or update.
 
 At least one bound must be set. The constructor does not validate bound signs or
 the order of `lower bound` <= `upper bound`. Bounds are exclusive: equality
@@ -1070,8 +1104,9 @@ bound or above the upper bound breach.
 
 P&L accumulation uses the `account id` from the execution report (not from the
 original order). Each report contributes `pnl + fee` to the accumulated total.
-P&L overflow causes an account block (cleared like any engine-recorded block;
-see [When a block is cleared](#when-a-block-is-cleared)).
+A missing required order field rejects the order. A missing required
+execution-report field or P&L that cannot be computed blocks the account.
+Both outcomes apply in every mode, including review modes.
 
 **Post-trade behavior:**
 
@@ -1086,7 +1121,7 @@ Required fields to populate:
 - `Order`: `instrument`, `account id`
 - `Execution Report`: `instrument`, `account id`, `pnl`, `fee`
 
-Rejects:
+Rejects and review marks:
 
 - First detection via broker barrier
   Code: `PnlKillSwitchTriggered`, Scope: `account`
@@ -1094,15 +1129,16 @@ Rejects:
 - First detection via account+asset barrier
   Code: `PnlKillSwitchTriggered`, Scope: `account`
   Reason: `pnl kill switch triggered: account + asset barrier`
-- Later requests after a pre-trade detection, replayed from the account block
-  the engine recorded from the triggering reject
-  Code: `AccountBlocked`, Scope: `account`
-  Reason and details: those of the triggering reject
-- Later requests after an `apply execution report` detection, replayed from the
-  `AccountBlock` the policy returned
-  Code: `PnlKillSwitchTriggered`, Scope: `account`
-  Reason: `pnl kill switch triggered`
-- Missing required field
+- The following account blocks occur only in a `Reject` instance.
+  - Later requests after a pre-trade `Reject` barrier breach replay the account
+    block recorded from the triggering reject
+    Code: `AccountBlocked`, Scope: `account`
+    Reason and details: those of the triggering reject
+  - Later requests after a `Reject` barrier breach in `apply execution report`
+    replay the `AccountBlock` the policy returned
+    Code: `PnlKillSwitchTriggered`, Scope: `account`
+    Reason: `pnl kill switch triggered`
+- Missing required order field
   Code: `MissingRequiredField`
 
 <details><summary>Go</summary>
@@ -1220,6 +1256,7 @@ let builder = Engine::builder::<OrderOperation, Report, ()>().no_sync();
 let policy = PnlBoundsKillSwitchPolicy::new(
     PnlBoundsKillSwitchSettings::new(
         [PnlBoundsBrokerBarrier {
+            mode: openpit::pretrade::RuleMode::Reject,
             settlement_asset: Asset::new("USD")?,
             lower_bound: Some(Pnl::from_str("-1000")?),
             upper_bound: Some(Pnl::from_str("500")?),
@@ -1230,6 +1267,11 @@ let policy = PnlBoundsKillSwitchPolicy::new(
 );
 let engine = builder.pre_trade(policy).build()?;
 ```
+
+Use `mode: openpit::pretrade::RuleMode::ReviewWithoutHold` in this barrier to
+request review without a hold at the same bounds. Enable the
+[Rust order-review reader](Review-Mode#enabling-the-order-review-reader-in-rust)
+with `EngineBuilder::with_order_review()` when using review barriers.
 
 </details>
 

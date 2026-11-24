@@ -934,6 +934,7 @@ let builder = Engine::builder::<OrderOperation, Report, ()>().no_sync();
 let pnl_policy = PnlBoundsKillSwitchPolicy::new(
     PnlBoundsKillSwitchSettings::new(
         [PnlBoundsBrokerBarrier {
+            mode: openpit::pretrade::RuleMode::Reject,
             settlement_asset: usd.clone(),
             lower_bound: Some(Pnl::from_str("-1000")?),
             upper_bound: None,
