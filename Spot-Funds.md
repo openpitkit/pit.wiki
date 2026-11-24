@@ -137,11 +137,17 @@ account-PnL key: the account keeps exactly one accumulator whatever its
 currency is.
 
 **Warning:** direct currency writes on an account or account group are
+caller-guaranteed exclusive in every mode, including full sync. Before an
+active account's effective currency changes, the caller explicitly clears and
+zeros the account. This also covers group moves, group currency, global/default
+currency and retirement clearing an explicit account currency. The SDK does not
+validate activity, reset, convert or recalculate state. These writes are
 unchecked and re-evaluate nothing. Stored PnL and cost basis accumulated under
 a different effective currency lose their meaning; the SDK guarantees nothing
 about them and does not convert, detect, or report the change. Barrier
 selection itself stays deterministic: the cascade is re-resolved with the new
-effective currency on the next policy access, and an existing block is neither
+effective currency for new operations; in-flight operations retain resolved
+values. An existing block is neither
 released nor re-recorded.
 
 For an example of good practice in building a control plane on this SDK, see

@@ -2239,13 +2239,23 @@ results into the result returned to the caller, as described in
 
 ### Reading the Account Group
 
+Pre-trade and post-trade contexts expose the account read exactly once at
+engine entry: `account_id()` in Rust, `AccountID()` in Go, `AccountId()` in C++,
+`account_id` in Python and `accountId` in JavaScript. An unreadable account
+returns an idiomatic explicit error, never an absent optional field. Policies
+use this value instead of calling the order or report accessor again.
+
 The post-trade context exposes the report account's
 [`account group id`](Account-Groups) through `account_group()` (Rust) /
 `AccountGroup()` (Go, returning an `optional.Option`) / `account_group`
 (Python). The pre-trade and account-adjustment contexts expose the same
-accessor for their bound account. The lookup is performed once and cached for
-the lifetime of the context, so a policy can branch on the account's group
-cheaply:
+accessor for their bound account. Group and effective currency resolve lazily
+on first use. Every policy shares the same snapshot, and pre-trade retains
+resolved values from start through execute, including across administrative
+changes between calls. Unrequested values are pinned when first requested;
+the caller owns the validity of changes between stages. Quotes are shared per
+pair, account and resolution for one engine call; execute starts a fresh quote cache. Live block checks
+continue to use current group membership.
 
 - pre-trade context: the order's account; the accessor yields nothing when the
   order carries no account;

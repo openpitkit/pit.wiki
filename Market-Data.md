@@ -9,8 +9,17 @@ quotes.
 
 The service is pull-based: it never calls back into producer or policy code. A
 producer writes the newest snapshot whenever it has one, and a reader gets
-whatever is currently stored. There are no callbacks, queues, or background
+the first selected result for each pair, account and resolution within an engine
+call, including
+unavailable or expired results. Applicable policies share that quote, so a fill
+and its fee use the same FX quote. Execute starts a fresh cache after pre-trade
+start. Reads outside engine calls observe current storage. Existing stale-FX
+acceptance and pre-trade expiration rules still apply.
+There are no callbacks, queues, or background
 threads.
+
+Policy callbacks use the context's snapshotted operation account and group
+instead of resolving them again through public registries.
 
 This page covers registration, synchronization, quote buckets, and the read/write
 API. Two related topics live on their own pages:

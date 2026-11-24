@@ -33,24 +33,18 @@ guarantee supplied by `FullSync`.
 A few rare operations change state that every account reads:
 
 - account-group membership: register and unregister;
-- group currency: set and clear;
+- account and group currency: every setter and clearer, including the global default;
 - the Spot Funds retune: every Spot Funds configurator method except the one
   that replaces an account's P&L ledger;
 - account retirement.
 
 They are exclusive operations:
 
-- Under **full sync** the engine orders each of them after the account-state
-  writes already in flight and holds new ones until it returns. The hold
-  covers the state-write scope of a built-in policy, not a whole engine call,
-  so an exclusive operation may land between two such scopes of one call. For
-  the Spot Funds retune it covers publishing the new settings and the sweep
-  over accounts; the caller's settings update runs before it.
-- Under **no sync** and **account sync** the engine takes no lock for them, so
-  ordinary calls pay nothing. The caller runs each one with no other call on
-  the engine in flight on any thread, policy callbacks included. Breaking that
-  rule is undefined behavior; debug builds of the Rust crate detect an overlap
-  with an account-state write and panic.
+In **every mode**, including full sync, the caller runs each transition with
+no other engine call in flight, custom policy callbacks included. Debug builds
+detect overlap with an entire call and panic; release builds have no transition
+coordinator, lock or wait. A Spot Funds retune is exclusive from settings
+preparation through publication and the account sweep.
 
 The Go and C++ async engines provide this as one method, `Exclusive`: it stops
 every lane behind the work it already accepted, runs a callback with the

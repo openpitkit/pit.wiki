@@ -34,9 +34,8 @@ for the per-language forms. Remove account-specific policy settings that still
 reference the ID, then finish or discard in-flight operations before retrying.
 
 Retirement is an
-[exclusive operation](Threading-Contract#exclusive-operations): under full sync
-the engine pauses account-state writers during the check and removal, and under
-no sync and account sync the caller runs it with nothing else in flight. It
+[exclusive operation](Threading-Contract#exclusive-operations): in every mode,
+including full sync, the caller runs it with no other engine call in flight. It
 commits policy removals only if every policy accepts. If a commit finalizer
 fails, some policy state may already be removed, the
 [kill switch](Account-Blocking#mutation-finalizer-contract) is armed, and the
@@ -48,7 +47,8 @@ failure blocks the account; a custom policy's blocks every account until
 
 **Before retirement, finalize or drop every pre-trade request, reservation,
 and drop-copy operation for the account, and submit no new work for it. Under
-no sync and account sync, run retirement with no other call on the engine in
+every mode, including full sync, run retirement with no other call on the engine
+in
 flight.** Retire several accounts in one exclusive stretch rather than one at a
 time.
 An unexecuted request can hold no policy state and be invisible to the engine.
@@ -58,6 +58,11 @@ can act on someone else's account.
 Reuse the account ID only after retirement succeeds and all old handles are
 gone. **After `finalizer failed`, never reuse that ID, even if a later
 retirement succeeds.**
+
+Retirement clears explicit account currency and may expose a different group
+or default currency. As with every effective-currency change, the caller first
+clears and zeros the account. The SDK does not validate activity, convert or
+recalculate state, or perform an implicit reset.
 
 ## Custom Policies
 

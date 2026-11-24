@@ -345,7 +345,8 @@ behavior.
 
 ## Exclusive Operations
 
-Account-group membership, group currency, the Spot Funds retune, and - in Go -
+Account-group membership, every account/group currency setter and clearer,
+the Spot Funds retune, and - in Go -
 account retirement are
 [exclusive operations](Threading-Contract#exclusive-operations): under
 `AccountSync` the engine takes no lock for them, so nothing else may be in
@@ -361,6 +362,15 @@ engine driver:
   throws `openpit::Error`; an expired timeout returns
   `ErrorCode::SubmitCancelled`. An exception from `fn` propagates after the
   lanes continue.
+
+Go's `ChainBuilder.SetAccountCurrency` and `ClearAccountCurrency` keep their
+account queue API. The caller first excludes other new engine calls, then waits
+for already accepted work to finish. Submit and run the currency chain while
+keeping other calls excluded until completion, then reopen admission.
+The account queue and a point-in-time idle check do not
+supply that exclusion. Never call `Chain.Run` inside `Exclusive`: it waits on
+the stopped lanes. Use the supplied `Driver` setters directly inside
+`Exclusive`, or control the chain's complete quiet window externally.
 
 Ordinary tasks pay nothing for this. Each lane stops at a barrier queued behind
 the work it already accepted: every task whose submit returned before the

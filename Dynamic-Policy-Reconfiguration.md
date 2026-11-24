@@ -108,19 +108,19 @@ preserves its first cause. To set the live accumulator deliberately - instead
 of retuning the bounds around it - use the explicit call described in
 [Spot Funds runtime reconfiguration](Spot-Funds#runtime-reconfiguration).
 
-Spot Funds P&L barrier retunes and account-group membership changes use one
-global state-transition coordinator. While either rare administrative
-operation waits for current state readers and publishes its transition, new
-account-state writes pause for every account, not only the changed accounts.
-The coordinator yields briefly and then waits in short sleeps; this global
-pause is the intentional coordination cost of making the transition atomic.
+Spot Funds retunes, account-group membership, retirement and all currency
+setters and clearers are caller-guaranteed exclusive operations in every mode,
+including full sync. No other engine call may be in flight, including custom
+callbacks. Debug builds detect overlap; release builds have no transition
+coordinator, lock or wait. The existing async `Exclusive` protocol provides
+this boundary in Go and C++.
 
 **Warning:** direct currency writes on an account or account group are
 unchecked and re-evaluate nothing. Stored PnL and cost basis accumulated under
 a different effective currency lose their meaning; the SDK guarantees nothing
 about them and does not convert, detect, or report the change. Barrier
-selection itself stays deterministic: the cascade is re-resolved with the new
-effective currency on the next policy access, and an existing block is neither
+selection itself stays deterministic: new operations resolve the new effective
+currency, while in-flight operations keep resolved values. An existing block is neither
 released nor re-recorded. Account-group membership changes remain the
 exception: they resolve the effective currency on each side of the transition
 and re-evaluate realized bounds when the effective realized barrier changes or

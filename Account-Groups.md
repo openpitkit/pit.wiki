@@ -64,13 +64,21 @@ one: a failed multi-account call leaves the registry exactly as it was.
 ### Concurrency
 
 `register group` and `unregister group` - like the group currency writes - are
-[exclusive operations](Threading-Contract#exclusive-operations). Under no sync
-and account sync the engine takes no lock for them: run each with no other call
+[exclusive operations](Threading-Contract#exclusive-operations). In every mode,
+including full sync, the caller runs each with no other call
 on the engine in flight. With the Go or C++ async engine that is
 [`Exclusive`](Async-Engine#exclusive-operations). Moving an account to another
 group is `unregister group` followed by `register group`; run both in one
 exclusive stretch, so no other call sees the account in the default group
-between them. `group of` is an ordinary account call.
+between them. `group of` is an ordinary account call. Policy callbacks use the
+context's cheaper first-use snapshot instead of reading the registry again.
+
+Before changing an active account's effective currency, the caller explicitly
+clears and zeros the account. This includes group moves, group currency,
+global/default currency and retirement clearing an explicit account currency.
+The SDK does not validate activity, reset, convert or recalculate stored state.
+An in-flight operation keeps already resolved account, group and currency
+values; unrequested optional values resolve on first use.
 
 ## The `account group id` Type
 
