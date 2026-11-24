@@ -128,6 +128,11 @@ rejects an unreadable flag with `MissingRequiredField`. It still runs the
 registered instances for confirmed orders and discards their review marks.
 See [Review Mode](Review-Mode#enabling-the-order-review-reader-in-rust).
 
+Spot Funds and other policies that use `already_held` read it from the
+pre-trade context filled by this reader. Without `with_order_review()`, the
+flag is false and a passing rerun of an already-held order reserves its funds
+again. See [Review With Hold](Review-Mode#review-with-hold).
+
 ## Model Example
 
 The runnable [Policy API - Rust Custom Models](Policy-API#rust-custom-models)

@@ -237,10 +237,13 @@ APIs. Use the binding READMEs in the [integration route](#integration-route) for
 a self-contained first example. When wiring a real venue, follow the
 [reservation lifecycle](Pre-trade-Pipeline#reservation) and
 [lock persistence rules](Pre-Trade-Lock#the-order-lifecycle).
-An instance registered in a [review mode](Review-Mode) can produce marks in
-a passing result's `reviews`. Commit the reservation and leave the order
-unsent while it awaits approval. On an approved rerun, the engine evaluates
-the order again and discards review marks. Send only if that run passes.
+An instance registered in a [review mode](Review-Mode) can produce marks in a
+passing result's `reviews`. Commit the reservation and leave the order unsent
+while it awaits approval. After approval, rerun from the start with `confirmed`
+set, adding `already_held` only if Spot Funds kept its own hold in the committed
+review. The engine evaluates the order again and discards review marks. Send
+only if the rerun passes. See [Review With Hold](Review-Mode#review-with-hold)
+for handling the original hold and lock.
 
 <details>
 <summary>Go</summary>
@@ -409,9 +412,9 @@ func main() {
   log.Fatal(err)
  }
  if len(reviews) > 0 {
-  // Leave unsent. After approval, set confirmation and rerun the order:
-  // review := order.EnsureReviewView()
-  // review.SetConfirmed(true)
+  // Leave unsent. On approval, rerun with Confirmed set.
+  // Add AlreadyHeld only if Spot Funds kept its own hold in the committed
+  // review.
   reservation.Commit()
   return
  }
@@ -574,7 +577,9 @@ reservation = execute_result.reservation
 
 # 5. Commit on successful submission and roll back on failure.
 if execute_result.reviews:
-    # Leave unsent. After approval, rerun with OrderReview(confirmed=True).
+    # Leave unsent. On approval, rerun with OrderReview(confirmed=True).
+    # Add already_held=True only if Spot Funds kept its own hold in the
+    # committed review.
     reservation.commit()
 else:
     try:
@@ -713,14 +718,15 @@ if (!execute.ok) {
 // const execute = engine.executePreTrade(order);
 
 // 5. If the request is successfully sent to the venue, commit; roll back
-// otherwise to revert all performed reservations. A review mark is not
-// permission to send: commit now, keep the order unsent, and run it again
-// with review.confirmed after approval.
+// otherwise to revert all performed reservations.
 const reservation = execute.reservation;
 if (reservation === undefined) {
   throw new Error("accepted execute result is missing its reservation");
 }
 if (execute.reviews.length > 0) {
+  // Leave unsent. On approval, rerun with `review.confirmed` set.
+  // Add `review.alreadyHeld` only if Spot Funds kept its own hold in the
+  // committed review.
   reservation.commit();
 } else {
   try {
@@ -853,7 +859,9 @@ int main() {
   openpit::pretrade::Reservation reservation = std::move(*executed.reservation);
 
   if (!reservation.Reviews().empty()) {
-    // Leave unsent. After approval, rerun with OrderReview::confirmed set.
+    // Leave unsent. On approval, rerun with `order.review->confirmed` set.
+    // Add `alreadyHeld` only if Spot Funds kept its own hold in the committed
+    // review.
     reservation.Commit();
     return 0;
   }
@@ -1048,8 +1056,10 @@ let mut reservation = request.execute().map_err(|rejects| {
 // let reservation = engine.execute_pre_trade(order)?;
 
 if !reservation.reviews().is_empty() {
-    // Leave unsent. After approval, rerun with the order-review reader
-    // enabled, confirmed set, and already_held set if a hold was kept.
+    // Leave unsent. On approval, rerun with the order-review reader enabled
+    // and `confirmed` set.
+    // Add `already_held` only if Spot Funds kept its own hold in the
+    // committed review.
     reservation.commit();
     return Ok(());
 }

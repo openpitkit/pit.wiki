@@ -233,9 +233,10 @@ The reservation handle is returned after `execute request` passes (see the
 return-type table above for the per-language name).
 A passing result with any [Review Mode](Review-Mode) marks in `reviews`
 requires a human decision before sending. Commit the reservation immediately
-and keep the order unsent. After approval, rerun with `confirmed` set and set
-`already_held` if the earlier run retained a hold. Send after the fresh run
-passes with an empty review list.
+and keep the order unsent. After approval, rerun from the start with
+`confirmed` set. Add `already_held` only if Spot Funds kept its own hold in
+the [committed review](Review-Mode#review-with-hold). Send after the fresh
+run passes with an empty review list.
 
 A mutation finalizer has no right to fail. A failure arms a kill switch;
 how that failure is surfaced also depends on the binding, as described below.
@@ -291,8 +292,9 @@ return their type's closed-handle sentinel after `Close`; the zero lock's
 The reservation also carries a [pre-trade lock](Pre-Trade-Lock): the
 reservation-time context a policy needs to reconcile later. If a registered
 policy (such as [Spot Funds](Spot-Funds)) reconciles fills against what it
-reserved, read the lock off the reservation, persist it, and attach it to every
-execution report for that order - see [Execution Reports](#execution-reports).
+reserved, persist the order's lock and attach it to every
+[execution report](#execution-reports). For an already-held rerun, prepare
+that lock as described in [Review With Hold](Review-Mode#review-with-hold).
 
 ## Drop-Copy Operation
 

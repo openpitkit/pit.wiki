@@ -10,7 +10,8 @@ cannot actually pay for. No order can bypass it.
 The behavior below assumes the default `Reject` instance mode. In pre-trade,
 a review rule keeps its mode in any instance; a `Reject` rule in a review
 instance becomes a mark of the instance's mode. Evaluation failures remain
-rejects in every mode. See [Review Mode](Review-Mode) for classification and
+rejects in every mode. See [Review Mode](Review-Mode) for classification,
+[Already-Held Rerun](#already-held-rerun) for review handling and
 [Account Blocking](Account-Blocking) for blocks returned by review instances.
 
 It is the control most teams adopt first, because it eliminates the single most
@@ -307,7 +308,7 @@ reservation).
 
 The policy moves funds between buckets across the order lifecycle:
 
-1. **Reserve** - a passing order moves the outflow amount from `available` to
+1. **Reserve** - a new reservation moves the outflow amount from `available` to
    `held`, and simultaneously records the expected inflow as `incoming` on the
    acquiring leg. A buy of 10 units at a price of 200:
    - settlement (USD): `available` drops by 2000, `held` rises by 2000.
@@ -362,19 +363,47 @@ moves neither `held` nor `incoming` is a clean no-op - no holdings slot is
 created and no entry is emitted for it - so consume the entries a result
 actually carries rather than expecting one per instrument leg.
 
-Reservations are explicit: after `execute_pre_trade` accepts an order the caller
-must `commit` the reservation once the order is accepted downstream, or
-`rollback` if submission fails.
+For an order cleared to send, `commit` the reservation once the order is
+accepted downstream, or `rollback` if submission fails. For a reviewed order,
+commit immediately and keep the order unsent as described in
+[Review With Hold](Review-Mode#review-with-hold).
 
 > **The lock price is mandatory for reconciliation.** The fill and cancel steps
 > above do not re-price from a live quote - they reconcile against the exact
 > price the order was *reserved* at, carried in the order's
-> [pre-trade lock](Pre-Trade-Lock). You **must** read the lock off the
-> reservation, persist it, and attach it to every execution report for the
-> order until the final report. An execution report - for a **buy or a sell** -
-> that arrives without its lock price cannot be reconciled and blocks the account
-> with `MissingRequiredField`. This also governs restart recovery - see
+> [pre-trade lock](Pre-Trade-Lock). You **must** persist the order's lock and
+> attach it to every execution report through the final report. For an
+> already-held rerun, prepare the lock as described in
+> [Review With Hold](Review-Mode#review-with-hold). An execution report for a
+> **buy or a sell** without its lock price blocks the account with
+> `MissingRequiredField`. This also governs restart recovery - see
 > [Pre-Trade Lock → Surviving a Restart](Pre-Trade-Lock#surviving-a-restart).
+
+## Already-Held Rerun
+
+Spot Funds reads `already_held` from the pre-trade context. In Rust, enable
+the reader with `EngineBuilder::with_order_review()`. The flag is false
+without it. An unreadable flag rejects with `MissingRequiredField`.
+
+With the flag set, drop-copy price validation and the P&L barrier run as
+usual, before the reservation checks. Spot Funds checks funds under the
+configured funds limit mode, the position limit, and exact arithmetic
+against the current balance with this order's own hold temporarily given
+back. The reservation check writes no hold, registers no rollback, and emits
+no account adjustment or lock price.
+
+For a limit order, those reservation checks give the same verdict as the
+first run on the same pre-order state with the same settings. For a market
+order, Spot Funds prices the hold it gives back using the current price. A
+price move since the first run changes the amount given back.
+
+On approval, rerun the order from the start with `confirmed` set, adding
+`already_held` only if Spot Funds kept its own hold in the committed review. If
+the order ends before that rerun is committed, release the hold by sending the
+final cancel report described in
+[Review With Hold](Review-Mode#review-with-hold). After a `ReviewWithoutHold`
+mark or a mark from a Spot Funds instance registered in a review mode, Spot
+Funds kept no hold: use `confirmed` alone, and there is no hold to release.
 
 ## Seeding Balances
 

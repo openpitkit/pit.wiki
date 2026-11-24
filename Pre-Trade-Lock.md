@@ -120,6 +120,9 @@ See [Spot Funds](Spot-Funds) for the holdings model the lock reconciles against.
 5. **Release.** Keep the stored lock until the **final** report (filled,
    cancelled, or rejected) has been processed. Only then is it safe to drop.
 
+For orders held for review with hold, the commit, attach, and release steps
+differ. See [Review With Hold](Review-Mode#review-with-hold).
+
 ## Persisting and Restoring a Lock
 
 The example below reserves a buy, serializes its lock, then - as if after a
@@ -646,23 +649,29 @@ must be reloaded, and missing either one corrupts reconciliation:
 
 1. **Every balance bucket, for every `(account, asset)`.** Replay your balances
    through the [account-adjustment](Account-Adjustments) pipeline - and not just
-   `available`. You must also restore `held` (funds reserved against orders that
-   were still working at shutdown) and `incoming` (expected inflows that had not
-   yet settled). An `AccountAdjustmentAmount` carries all three fields; seed them
+   `available`. Restore `held` for orders still working at shutdown and
+   `incoming` for expected inflows that had not yet settled. Restore the balance
+   buckets for every order whose committed reservation from a reviewed run is
+   still in place. This covers orders awaiting review, approved orders awaiting
+   a rerun, and declined orders whose final cancel report has yet to release the
+   reservation. An `AccountAdjustmentAmount` carries all three fields. Seed them
    together so the engine's view matches reality. Restoring only `available`
    silently understates committed exposure and lets the account over-commit.
 
-2. **The lock of every non-finalized order.** For each order that had not reached
-   a final execution report (open, partially filled, pending cancel), reload its
-   persisted lock and keep it until that order's final report is processed. An
-   order whose lock is lost cannot have its settlement reconciled. Any report -
-   buy or sell - that arrives without its lock blocks the account with
-   `MissingRequiredField`.
+2. **The lock of every non-finalized order.** Reload the persisted lock for each
+   open, partially filled, or pending-cancel order, and for each order whose
+   committed reservation from a reviewed run is still in place. Before a rerun
+   is committed, use the first run's lock for that order. After committing an
+   already-held rerun, keep the lock prepared as described in [Review With
+   Hold](Review-Mode#review-with-hold). Keep the lock until its final execution
+   report is processed. An order whose lock is lost cannot have its settlement
+   reconciled. Any report - buy or sell - that arrives without its lock blocks
+   the account with `MissingRequiredField`.
 
 In short: persist `(available, held, incoming)` per holding **and** the lock per
-working order, restore both on startup, and the engine resumes exactly where it
-left off. See [Balance Reconciliation](Balance-Reconciliation) for keeping those
-balances in step while the process runs.
+non-finalized order, restore both on startup, and the engine resumes exactly
+where it left off. See [Balance Reconciliation](Balance-Reconciliation) for
+keeping those balances in step while the process runs.
 
 ## Rejects
 

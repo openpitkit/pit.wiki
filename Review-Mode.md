@@ -80,15 +80,17 @@ always remains a reject and is reported with mode `Reject`.
 - Any effective reject takes precedence over every review mark. The run
   returns rejects alone, discards even earlier start-stage marks, and
   produces no reservation.
-- Marks alone return a reservation. If every mark is `ReviewWithHold`, it
-  keeps the run's holds and policy results, including its mutations, lock
-  prices, and account adjustments. Any `ReviewWithoutHold` mark makes the
-  engine roll back the run and return a reservation with none of those effects.
-  A rollback failure is reported as a `SystemUnavailable` reject.
-- A main-stage review instance that returns only marks has its own mutations
-  rolled back and its lock and outcomes discarded. A reject-mode instance
-  that returns only explicit marks keeps its contributions under the same
-  reservation rules as a successful instance.
+- Marks alone return a reservation. A policy instance registered in a review
+  mode that marks the order in its main-stage check has its own mutations rolled
+  back and its policy result discarded. A start-stage mark alone triggers no
+  per-instance rollback. A `Reject`-mode instance that returns only explicit
+  review marks keeps its contributions under the same reservation rules as a
+  successful instance.
+- If every mark is `ReviewWithHold`, the reservation keeps the remaining
+  holds and policy results, including their lock prices and account
+  adjustments. Any `ReviewWithoutHold` mark makes the engine roll back the
+  run and return a reservation with none of those effects. A rollback failure
+  is reported as a `SystemUnavailable` reject.
 - A start-stage `ReviewWithoutHold` mark skips the main stage after the
   execute-time account-block check. The reservation carries marks from the
   stages that ran.
@@ -120,13 +122,13 @@ JavaScript, `Passed()` in C++, `is_pass()` in Rust, and
 `openpit_pretrade_pre_trade_dry_run_report_is_pass` in C.
 
 If the live execute result contains any marks, commit its reservation
-immediately and leave the order unsent for a human decision. Use this one
-branch for both modes. The commit retains any holds still in the
-reservation. Committing a reservation with no holds or policy results is
-harmless. After approval, run the same order through pre-trade from the
-start with `confirmed` set. If the first run retained a hold for the order,
-also set `already_held`. Send only after a run passes and returns an empty
-review list.
+immediately and leave the order unsent for a human decision. Use this one branch
+for both modes. The commit retains any holds still in the reservation.
+Committing a reservation with no holds or policy results is harmless. After
+approval, run the same order through pre-trade from the start with `confirmed`
+set, adding `already_held` only if Spot Funds kept its own hold in the committed
+review. Send only after a run passes and returns an empty review list. See
+[Review With Hold](#review-with-hold) for the lock and release steps.
 
 ## Order Confirmation
 
@@ -134,12 +136,17 @@ The engine reads `confirmed` and `already_held` from the optional
 `OrderReview` group. Both flags are false when the group is absent. On a
 confirmed run, every registered instance still runs and the engine drops
 all review marks. Effective rejects, including evaluation failures, still
-apply. A start-stage mark therefore cannot skip the main stage on a
-confirmed order.
+apply. A review-mode instance that marks the order in its main-stage check
+still loses its own contributions. A start-stage mark cannot skip the main
+stage on a confirmed order.
 
-`already_held` carries the caller's assertion of an earlier committed hold
-into the policy context. A policy that reuses that hold uses this flag when
-preparing its contribution for the confirmed run.
+`already_held` carries the caller's assertion that Spot Funds already holds
+this order's funds from an earlier committed review. The engine passes the
+flag to policies through the pre-trade context without verifying the hold.
+Register a custom policy that holds funds and reads this flag in `Reject`
+mode. A review-mode instance that marks the order in its main-stage check
+keeps no hold of its own, and the shared flag cannot describe which policies
+kept theirs.
 
 - Go uses `order.EnsureReviewView()`, then `review.SetConfirmed(true)` and,
   if applicable, `review.SetAlreadyHeld(true)`.
@@ -165,11 +172,62 @@ marks alone returns an order-scoped `MissingRequiredField` reject from
 when a reject-mode instance sets a review mode on a reject record.
 Drop copy is exempt.
 
+## Review With Hold
+
+When the live result contains review marks, save the reservation's lock,
+commit the reservation immediately, and keep the order unsent. The commit
+keeps only the contributions left after the
+[pre-trade outcome rules](#pre-trade-outcomes). See
+[Pre-Trade Lock](Pre-Trade-Lock) for how to persist a lock.
+
+On approval, rerun the order from the start with `confirmed` set. Set
+`already_held` too only if Spot Funds kept its own hold in the committed
+review: every mark was with-hold and no Spot Funds instance registered in a
+review mode marked the order. If any mark was without-hold or a Spot Funds
+review-mode instance marked the order, rerun with `confirmed` alone. The
+engine trusts the flag. Setting it when Spot Funds kept no hold leaves the
+order without a Spot Funds hold.
+
+With `already_held` set, [Spot Funds](Spot-Funds#already-held-rerun) checks the
+current balance with this order's own hold temporarily given back. It adds no
+hold, account adjustment, rollback, or lock price to the rerun.
+
+Keep a passing rerun's reservation open until the venue accepts the order,
+then commit it. For every execution report after committing an already-held
+rerun, use the rerun's lock supplemented with each Spot Funds group's prices
+from the first lock. Merging the whole first lock duplicates prices for
+groups recorded in both runs. If Spot Funds is the only policy that locks
+prices, use the first lock directly. Using only the rerun's lock blocks the
+account with `MissingRequiredField`. See [Account Blocking](Account-Blocking).
+
+| Binding | Read the group's prices from the first lock | Append them to the rerun's lock |
+| --- | --- | --- |
+| Go | `Lock.PricesOf` | `Lock.PushMany` with grouped `Entry` values |
+| Python | `Lock.prices_of` | `Lock.push_many` |
+| JavaScript | `Lock.pricesOf` | `Lock.pushMany` |
+| C++ | `PreTradeLock::PricesOf` | `PreTradeLock::PushMany` with grouped `LockEntry` values |
+| Rust | `PreTradeLock::prices_of` | `PreTradeLock::push_many` |
+| C | `openpit_pretrade_pre_trade_lock_prices_of` | `openpit_pretrade_pre_trade_lock_push_many` with grouped `OpenPitPretradePreTradeLockEntry` values |
+
+If Spot Funds kept a hold and the order ends without a committed rerun, send
+a final cancel execution report carrying the remaining reserved quantity and
+the first run's lock. This releases the hold when the reviewer declines the
+order, the rerun rejects it, or you roll back the rerun because the order was
+never sent or the venue did not accept it. Rejecting or rolling back the rerun
+leaves the original hold in place.
+
+A without-hold review needs no cancel report because it holds nothing. A
+Spot Funds review-mode instance that marked the order also holds nothing. A
+final cancel report carrying the first run's lock and a remaining reserved
+quantity blocks the account with `MissingRequiredField` in that case because
+the lock has no price for that instance.
+
 ## Dry Run, Drop Copy, and Account Adjustment
 
 A [dry run](Non-Mutating-Dry-Run) reports marks with the same precedence and
-stage rules as a live run. Drop copy keeps policy bookkeeping in both
-review modes, suppresses marks, and aborts on evaluation failures.
+stage rules as a live run. Drop copy keeps policy mutations and results
+accompanying marks in either review mode, suppresses the marks themselves,
+and aborts on evaluation failures.
 [Account adjustment](Account-Adjustments) ignores both modes. Any entry
 rejects the batch, and every entry in the failed batch is reported with
 mode `Reject`.
