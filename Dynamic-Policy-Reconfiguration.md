@@ -291,7 +291,8 @@ for i := 0; i < 3; i++ {
 }
 
 // Tighten the broker limit to 2 at runtime, without rebuilding the engine.
-// Built-in policies register under their type name (policies.RateLimitPolicyName).
+// Built-in policies register under their type name
+// (policies.RateLimitPolicyName).
 err = engine.Configure().RateLimit(
 	policies.RateLimitPolicyName,
 	[]policies.RateLimitBrokerBarrier{{
@@ -608,7 +609,8 @@ if rejects != nil {
 reservation.CommitAndClose()
 
 // Force-set the account's accumulated P&L to -150 USD, below the bound.
-// Built-in policies register under their type name (policies.PnlBoundsKillSwitchPolicyName).
+// Built-in policies register under their type name
+// (policies.PnlBoundsKillSwitchPolicyName).
 forced, err := param.NewPnlFromString("-150")
 if err != nil {
 	return err
@@ -727,7 +729,8 @@ if (firstReservation === undefined) {
 firstReservation.commit();
 
 // Force-set the account's accumulated P&L to -150 USD, below the bound.
-// Built-in policies register under their type name (PnlBoundsKillswitchBuilder.NAME).
+// Built-in policies register under their type name
+// (PnlBoundsKillswitchBuilder.NAME).
 engine.configure().setAccountPnl(PnlBoundsKillswitchBuilder.NAME, {
   account: accountId,
   settlementAsset: "USD",
@@ -819,7 +822,8 @@ let engine = builder.pre_trade(policy).build()?;
 engine.execute_pre_trade(order())?.commit();
 
 // Force-set the account's accumulated P&L to -150 USD, below the bound.
-// Built-in policies register under their own name (PnlBoundsKillSwitchPolicy::NAME).
+// Built-in policies register under their own name
+// (PnlBoundsKillSwitchPolicy::NAME).
 let name = PnlBoundsKillSwitchPolicy::<NoLocking>::NAME;
 engine
     .configure()
@@ -971,7 +975,8 @@ result = engine.execute_pre_trade(order=order)
 assert not result.ok
 assert result.rejects[0].reason == "spot funds insufficient"
 
-# Switch to TrackOnly: the same order now passes and reserves against deficit.
+# Switch to TrackOnly: the same order now passes and reserves against
+# deficit.
 engine.configure().spot_funds(
     openpit.pretrade.policies.SpotFundsBuilder.NAME,
     global_limit_mode=openpit.pretrade.policies.SpotFundsLimitMode.TRACK_ONLY,
@@ -1032,7 +1037,8 @@ const order = (): OrderInit => ({
 let result = engine.executePreTrade(order());
 console.log(result.rejects[0]!.reason); // "spot funds insufficient"
 
-// Switch to TrackOnly: the same order now passes and reserves against deficit.
+// Switch to TrackOnly: the same order now passes and reserves against
+// deficit.
 engine.configure().spotFunds(SpotFundsBuilder.NAME, {
   globalLimitMode: SpotFundsLimitMode.TrackOnly,
 });
@@ -1188,7 +1194,8 @@ let rejects = engine
     .expect("enforce must reject insufficient funds");
 assert_eq!(rejects[0].reason, "spot funds insufficient");
 
-// Switch to TrackOnly: the same order now passes and reserves against deficit.
+// Switch to TrackOnly: the same order now passes and reserves against
+// deficit.
 let name = SpotFundsPolicy::<FullSync, FullSync>::NAME;
 engine
     .configure()
@@ -1278,7 +1285,8 @@ if err != nil {
 }
 fmt.Println(rejects[0].Reason) // "spot funds insufficient"
 
-// Pin this account to TrackOnly: per-account override wins over global Enforce.
+// Pin this account to TrackOnly: per-account override wins over global
+// Enforce.
 if err := engine.Configure().SpotFundsAccountLimitMode(
 	policies.SpotFundsPolicyName,
 	accountID,
@@ -1350,7 +1358,8 @@ result = engine.execute_pre_trade(order=order)
 assert not result.ok
 assert result.rejects[0].reason == "spot funds insufficient"
 
-# Pin this account to TrackOnly: per-account override wins over global Enforce.
+# Pin this account to TrackOnly: per-account override wins over global
+# Enforce.
 engine.configure().spot_funds(
     openpit.pretrade.policies.SpotFundsBuilder.NAME,
     account_limit_modes=[
@@ -1421,7 +1430,8 @@ const order = (): OrderInit => ({
 let result = engine.executePreTrade(order());
 console.log(result.rejects[0]!.reason); // "spot funds insufficient"
 
-// Pin this account to TrackOnly: per-account override wins over global Enforce.
+// Pin this account to TrackOnly: per-account override wins over global
+// Enforce.
 engine.configure().spotFunds(SpotFundsBuilder.NAME, {
   accountLimitModes: [
     { accountId, mode: SpotFundsLimitMode.TrackOnly },
@@ -1582,7 +1592,8 @@ let rejects = engine
     .expect("enforce must reject insufficient funds");
 assert_eq!(rejects[0].reason, "spot funds insufficient");
 
-// Pin this account to TrackOnly: per-account override wins over global Enforce.
+// Pin this account to TrackOnly: per-account override wins over global
+// Enforce.
 let name = SpotFundsPolicy::<FullSync, FullSync>::NAME;
 engine
     .configure()

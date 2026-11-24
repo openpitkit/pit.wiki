@@ -503,7 +503,8 @@ if (!startResult.Passed()) {
 // Start stage returns either a reject or a deferred request handle.
 match engine.start_pre_trade(order) {
     Ok(request) => {
-        // Keep the request object if later code wants to enter the main stage.
+        // Keep the request object if later code wants to enter the main
+        // stage.
         let _request = request;
     }
     Err(rejects) => {
@@ -570,11 +571,13 @@ reservation.Commit()
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
 start_result = engine.start_pre_trade(order=order)
-# Main stage consumes the deferred request and returns reservation or rejects.
+# Main stage consumes the deferred request and returns reservation or
+# rejects.
 execute_result = start_result.request.execute()
 
 if execute_result:
-    # Commit only after the caller knows the reservation should become durable.
+    # Commit only after the caller knows the reservation should become
+    # durable.
     execute_result.reservation.commit()
 else:
     for reject in execute_result.rejects:
@@ -619,7 +622,8 @@ if (request === undefined) {
 const execute = request.execute();
 
 if (execute.ok) {
-  // Commit only after the caller knows the reservation should become durable.
+  // Commit only after the caller knows the reservation should become
+  // durable.
   const reservation = execute.reservation;
   if (reservation === undefined) {
     throw new Error("accepted execute result is missing its reservation");
@@ -669,10 +673,12 @@ if (executeResult.Passed()) {
 ```rust
 let request = engine.start_pre_trade(order).expect("start stage must pass");
 
-// Main stage consumes the deferred request and returns reservation or rejects.
+// Main stage consumes the deferred request and returns reservation or
+// rejects.
 match request.execute() {
     Ok(mut reservation) => {
-        // Commit only after the caller knows the reservation should become durable.
+        // Commit only after the caller knows the reservation should become
+        // durable.
         reservation.commit()
     }
     Err(rejects) => {
@@ -819,7 +825,8 @@ if (executeResult.Passed()) {
 // The shortcut runs start stage and main stage as one convenience call.
 match engine.execute_pre_trade(order) {
     Ok(mut reservation) => {
-        // Finalization is still explicit even when the two stages are composed.
+        // Finalization is still explicit even when the two stages are
+        // composed.
         reservation.commit()
     }
     Err(rejects) => {
@@ -1064,7 +1071,8 @@ if len(result.AccountBlocks) > 0 {
 <!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_wiki.py -->
 ```python
-# Execution reports feed realized outcomes back into cumulative policy state.
+# Execution reports feed realized outcomes back into cumulative policy
+# state.
 result = engine.apply_execution_report(report=report)
 for outcome in result.account_pnls:
     print(f"account P&L outcome for {outcome.account_id}")
@@ -1097,7 +1105,8 @@ const report: ExecutionReportInit = {
   financialImpact: { pnl: "-50", fee: "3.4" },
 };
 
-// Execution reports feed realized outcomes back into cumulative policy state.
+// Execution reports feed realized outcomes back into cumulative policy
+// state.
 const result = engine.applyExecutionReport(report);
 for (const outcome of result.accountPnls) {
   console.log(`account P&L outcome for ${outcome.accountId.toString()}`);
@@ -1141,7 +1150,8 @@ if (!result.accountBlocks.empty()) {
 <!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
-// Execution reports feed realized outcomes back into cumulative policy state.
+// Execution reports feed realized outcomes back into cumulative policy
+// state.
 let result = engine.apply_execution_report(&report);
 for outcome in &result.account_pnls {
     eprintln!("account P&L outcome for {}", outcome.account_id);

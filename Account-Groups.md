@@ -245,8 +245,8 @@ const engine = Engine.builder()
   .builtin(buildOrderValidation())
   .build();
 
-// Group two accounts under one compact identifier. Account and group ids cross
-// the boundary as plain numbers.
+// Group two accounts under one compact identifier. Account and group ids
+// cross the boundary as plain numbers.
 const accounts = engine.accounts();
 const hedgeBook = 7;
 accounts.registerGroup([10, 11], hedgeBook);

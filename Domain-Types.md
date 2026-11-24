@@ -343,8 +343,8 @@ assert isinstance(price.decimal, Decimal)
 ```ts
 import { Pnl, Price, Quantity } from "@openpit/engine/param";
 
-// Build validated value objects at the integration boundary. Assets cross the
-// boundary as plain strings, so there is no asset wrapper to construct.
+// Build validated value objects at the integration boundary. Assets cross
+// the boundary as plain strings, so there is no asset wrapper to construct.
 const asset = "AAPL";
 const quantity = Quantity.fromString("10.5");
 const price = Price.fromString("185");
@@ -437,7 +437,8 @@ if positionSide != param.PositionSideLong {
 ```python
 import openpit
 
-# Directional helpers keep side logic explicit instead of comparing raw strings.
+# Directional helpers keep side logic explicit instead of comparing raw
+# strings.
 side = openpit.param.Side.BUY
 position_side = openpit.param.PositionSide.LONG
 
@@ -455,7 +456,8 @@ assert position_side.opposite().value == "SHORT"
 ```ts
 import { PositionSide, Side } from "@openpit/engine/param";
 
-// Directional helpers keep side logic explicit instead of comparing raw strings.
+// Directional helpers keep side logic explicit instead of comparing raw
+// strings.
 const side = Side.buy();
 const positionSide = PositionSide.long();
 
@@ -493,7 +495,8 @@ assert(positionSide == model::PositionSide::Long);
 ```rust
 use openpit::param::{PositionSide, Side};
 
-// Directional helpers keep side logic explicit instead of comparing raw strings.
+// Directional helpers keep side logic explicit instead of comparing raw
+// strings.
 assert_eq!(Side::Buy.opposite(), Side::Sell);
 assert_eq!(Side::Sell.sign(), -1);
 assert_eq!(PositionSide::Long.opposite(), PositionSide::Short);
@@ -546,7 +549,8 @@ assert from_float.value == 100.5
 ```ts
 import { Leverage } from "@openpit/engine/param";
 
-// Pick the constructor that matches the upstream representation you receive.
+// Pick the constructor that matches the upstream representation you
+// receive.
 const fromMultiplier = Leverage.fromInt(100);
 const fromFloat = Leverage.fromFloat(100.5);
 
@@ -585,7 +589,8 @@ assert(fromFloat.Value() == 100.5F);
 ```rust
 use openpit::param::Leverage;
 
-// Pick the constructor that matches the upstream representation you receive.
+// Pick the constructor that matches the upstream representation you
+// receive.
 let from_multiplier = Leverage::from_u16(100).expect("valid leverage");
 let from_float = Leverage::from_f64(100.5).expect("valid leverage");
 

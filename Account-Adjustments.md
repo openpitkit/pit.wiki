@@ -214,9 +214,9 @@ import { type AccountAdjustmentInit } from "@openpit/engine/model";
 import { AdjustmentAmount } from "@openpit/engine/param";
 import { buildOrderValidation } from "@openpit/engine/pretrade/policies";
 
-// Build one batch that mixes balance and position adjustments. Each adjustment
-// is a plain object literal; position sizes cross the boundary as decimal
-// strings.
+// Build one batch that mixes balance and position adjustments. Each
+// adjustment is a plain object literal; position sizes cross the boundary
+// as decimal strings.
 const accountId = 99224416;
 
 const adjustments: AccountAdjustmentInit[] = [
@@ -734,8 +734,9 @@ class CumulativeLimitPolicy implements Policy {
 
   constructor(private readonly maxCumulative: PositionSize) {}
 
-  // The pre-trade hooks are required by the Policy interface; this policy only
-  // acts on the account-adjustment path, so they accept with no contribution.
+  // The pre-trade hooks are required by the Policy interface; this policy
+  // only acts on the account-adjustment path, so they accept with no
+  // contribution.
   checkPreTradeStart(): Iterable<PolicyReject> {
     return [];
   }
@@ -788,13 +789,13 @@ class CumulativeLimitPolicy implements Policy {
       };
     }
 
-    // Apply immediately so later adjustments in the same batch see the updated
-    // total.
+    // Apply immediately so later adjustments in the same batch see the
+    // updated total.
     this.totals.set(assetId, newTotal);
 
     // Rollback by absolute value - safe in the account-adjustment pipeline
-    // because no external system sees intermediate batch state. Commit is empty:
-    // the state was applied eagerly.
+    // because no external system sees intermediate batch state. Commit is
+    // empty: the state was applied eagerly.
     return {
       mutations: [{
         commit: () => {},
@@ -1055,11 +1056,11 @@ trait HasAssetDelta {
     fn delta(&self) -> Volume;
 }
 
-impl<Order, ExecutionReport, A, Sync, StorageLockingPolicyFactory>
-    PreTradePolicy<Order, ExecutionReport, A, Sync>
+impl<Order, ExecutionReport, AccountAdjustment, Sync, StorageLockingPolicyFactory>
+    PreTradePolicy<Order, ExecutionReport, AccountAdjustment, Sync>
     for BalanceLimitPolicy<StorageLockingPolicyFactory>
 where
-    A: HasAssetDelta,
+    AccountAdjustment: HasAssetDelta,
     Sync: openpit::SyncMode,
     StorageLockingPolicyFactory: LockingPolicyFactory
         + CreateStorageFor<String>,
@@ -1075,7 +1076,7 @@ where
             <Sync as openpit::SyncMode>::StorageLockingPolicyFactory,
         >,
         _account_id: AccountId,
-        adjustment: &A,
+        adjustment: &AccountAdjustment,
         mutations: &mut Mutations,
     ) -> Result<openpit::pretrade::PolicyAccountAdjustmentResult, Rejects> {
         let asset_id = adjustment.asset_id().to_owned();
@@ -1106,7 +1107,8 @@ where
             )));
         }
 
-        // Apply immediately so later adjustments in the same batch see the updated total.
+        // Apply immediately so later adjustments in the same batch see the
+        // updated total.
         self.totals.with_mut(
             asset_id.clone(),
             || Volume::ZERO,
@@ -1125,7 +1127,8 @@ where
                 // Commit is empty: state was applied eagerly.
             },
             move || {
-                // Rollback: restore absolute value captured before modification.
+                // Rollback: restore absolute value captured before
+                // modification.
                 rollback_totals.with_mut(
                     rollback_asset,
                     || Volume::ZERO,

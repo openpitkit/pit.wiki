@@ -571,7 +571,8 @@ const engine = Engine.builder().builtin(buildSpotFunds()).build();
 
 const accountId = 99224416;
 
-// Seed 10000 USD of available funds through the account-adjustment pipeline.
+// Seed 10000 USD of available funds through the account-adjustment
+// pipeline.
 const seed: AccountAdjustmentInit = {
   operation: { asset: "USD" },
   amount: { balance: AdjustmentAmount.absolute("10000") },
@@ -692,7 +693,8 @@ let engine = builder.pre_trade(policy).build()?;
 
 let account = AccountId::from_u64(99224416);
 
-// Seed 10000 USD of available funds through the account-adjustment pipeline.
+// Seed 10000 USD of available funds through the account-adjustment
+// pipeline.
 let seed = WithAccountAdjustmentAmount {
     inner: WithAccountAdjustmentBounds {
         inner: WithAccountAdjustmentBalanceOperation {
@@ -948,7 +950,8 @@ const seed: AccountAdjustmentInit = {
 };
 engine.applyAccountAdjustment(accountId, [seed]);
 
-// Market buy (no price): priced at mark 200 + 15% = 230 per unit worst case.
+// Market buy (no price): priced at mark 200 + 15% = 230 per unit worst
+// case.
 const order: OrderInit = {
   operation: {
     underlyingAsset: "AAPL",
@@ -1111,7 +1114,8 @@ let seed = WithAccountAdjustmentAmount {
 };
 engine.apply_account_adjustment(account, &[seed])?;
 
-// Market buy (no price): priced at mark 200 + 15% = 230 per unit worst case.
+// Market buy (no price): priced at mark 200 + 15% = 230 per unit worst
+// case.
 let order = OrderOperation {
     instrument: aapl,
     account_id: account,
@@ -1943,7 +1947,8 @@ if (seed.accountBlocks.length !== 0) {
   );
 }
 
-// Tightening the barrier checks the known account and records the block now.
+// Tightening the barrier checks the known account and records the block
+// now.
 const retune = engine.configure().spotFundsPnlBoundsKillswitch(
   SpotFundsPnlBoundsKillswitchBuilder.NAME,
   {
@@ -2036,7 +2041,8 @@ let seed = engine.configure().set_spot_funds_account_pnl(
 )?;
 assert!(seed.account_blocks.is_empty());
 
-// Tightening the barrier checks the known account and records the block now.
+// Tightening the barrier checks the known account and records the block
+// now.
 let retune = engine
     .configure()
     .spot_funds::<SpotFundsConfigError>(name, |settings| {

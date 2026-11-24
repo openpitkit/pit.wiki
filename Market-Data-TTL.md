@@ -182,7 +182,8 @@ const aaplId = service.register({
 }).value;
 
 const accountId = 1;
-// A reading account with no group: any object exposing an `accountGroup` getter.
+// A reading account with no group: any object exposing an `accountGroup`
+// getter.
 const accountInfo = { accountGroup: null };
 const read = () =>
   service.getOrErr(

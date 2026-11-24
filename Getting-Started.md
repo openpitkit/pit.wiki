@@ -554,11 +554,12 @@ if not start_result:
 
 request = start_result.request
 
-# 3. Quick, lightweight checks, such as fat-finger scope or enabled kill
-# switch, were performed during pre-trade request creation. The system state
-# has not yet changed, except in cases where each request, even rejected ones,
-# must be considered. Before the heavy-duty checks, other work on the request
-# can be performed simply by holding the request object.
+# 3. Quick, lightweight checks, such as fat-finger scope or enabled
+#    kill switch, were performed during pre-trade request creation. The
+#    system state has not yet changed, except in cases where each
+#    request, even rejected ones, must be considered. Before the
+#    heavy-duty checks, other work on the request can be performed
+#    simply by holding the request object.
 
 # 4. Real pre-trade and risk control.
 execute_result = request.execute()
@@ -641,9 +642,9 @@ import {
 } from "@openpit/engine/pretrade/policies";
 
 // 1. Build the engine (one time at the platform initialization). The WASM
-// engine is single-threaded and has no user-selectable sync mode. The first
-// builtin() advances the staged builder to the ready builder; the rest register
-// in place.
+//    engine is single-threaded and has no user-selectable sync mode. The
+//    first builtin() advances the staged builder to the ready builder;
+//    the rest register in place.
 const ready = Engine.builder().builtin(buildOrderValidation());
 
 ready.builtin(
@@ -676,8 +677,9 @@ ready.builtin(
 
 const engine = ready.build();
 
-// 2. Check an order. Scalars accept plain values (the account id as a number,
-// the price as a decimal string); the order is an object literal.
+// 2. Check an order. Scalars accept plain values (the account id as a
+//    number, the price as a decimal string); the order is an object
+//    literal.
 const order: OrderInit = {
   operation: {
     underlyingAsset: "AAPL",
@@ -698,8 +700,8 @@ if (!start.ok) {
 }
 
 // 3. Quick, lightweight checks were performed during the start stage. The
-// system state has not yet changed. Before the heavy-duty checks, other work on
-// the request can be performed by holding the request object.
+//    system state has not yet changed. Before the heavy-duty checks, other
+//    work on the request can be performed by holding the request object.
 
 // 4. Real pre-trade and risk control.
 const request = start.request;
@@ -1032,12 +1034,12 @@ let request = engine.start_pre_trade(order).map_err(|rejects| {
     std::io::Error::other(message)
 })?;
 
-// 5. Quick, lightweight checks, such as fat-finger scope or enabled killswitch,
-// were performed during pre-trade request creation. The system state has not
-// yet changed, except in cases where each request, even rejected ones, must be
-// considered (for example, to prevent frequent transfers). Before the
-// heavy-duty checks, other work on the request can be performed simply by
-// holding the request object.
+// 5. Quick, lightweight checks, such as fat-finger scope or enabled
+//    killswitch, were performed during pre-trade request creation. The
+//    system state has not yet changed, except in cases where each request,
+//    even rejected ones, must be considered (for example, to prevent
+//    frequent transfers). Before the heavy-duty checks, other work on the
+//    request can be performed simply by holding the request object.
 
 // 6. Real pre-trade and risk control.
 let mut reservation = request.execute().map_err(|rejects| {
@@ -1064,8 +1066,9 @@ if !reservation.reviews().is_empty() {
     return Ok(());
 }
 
-// 7. If the request is successfully sent to the venue, it must be committed.
-// The rollback must be called otherwise to revert all performed reservations.
+// 7. If the request is successfully sent to the venue, it must be
+//    committed. The rollback must be called otherwise to revert all
+//    performed reservations.
 reservation.commit();
 
 // 8. The order goes to the venue and returns with an execution report.
@@ -1098,9 +1101,9 @@ for outcome in &result.account_adjustments {
     );
 }
 
-// 9. After each execution report is applied, the system may report that it has
-// been determined in advance that all subsequent requests will be rejected if
-// the account status does not change.
+// 9. After each execution report is applied, the system may report that it
+//    has been determined in advance that all subsequent requests will be
+//    rejected if the account status does not change.
 assert!(result.account_blocks.is_empty());
 # Ok(())
 # }
@@ -1233,7 +1236,8 @@ if (executed.Passed()) {
 // The shortcut runs start stage and main stage as one convenience call.
 match engine.execute_pre_trade(order) {
     Ok(mut reservation) => {
-        // Finalization is still explicit even when the two stages are composed.
+        // Finalization is still explicit even when the two stages are
+        // composed.
         reservation.commit()
     }
     Err(rejects) => {
@@ -1517,7 +1521,8 @@ const report: ExecutionReportInit = {
   financialImpact: { pnl: "-50", fee: "3.4" },
 };
 
-// Execution reports feed realized outcomes back into cumulative policy state.
+// Execution reports feed realized outcomes back into cumulative policy
+// state.
 const result = engine.applyExecutionReport(report);
 for (const outcome of result.accountPnls) {
   console.log(`account P&L outcome for ${outcome.accountId.toString()}`);

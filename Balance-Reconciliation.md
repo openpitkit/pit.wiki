@@ -203,7 +203,8 @@ assert usd.absolute == openpit.param.PositionSize(10000)
 second = engine.apply_account_adjustment(account_id=account_id, adjustments=[seed(15000)])
 assert second.ok
 usd = second.outcomes[0].entry.balance
-# delta is the change to add to your own ledger; absolute is just a snapshot.
+# delta is the change to add to your own ledger; absolute is just a
+# snapshot.
 assert usd.delta == openpit.param.PositionSize(5000)
 assert usd.absolute == openpit.param.PositionSize(15000)
 ```
@@ -223,8 +224,8 @@ import { buildSpotFunds } from "@openpit/engine/pretrade/policies";
 const engine = Engine.builder().builtin(buildSpotFunds()).build();
 const accountId = 99224416;
 
-// An absolute adjustment sets the available USD to a target level. The amount
-// crosses the boundary as a decimal string.
+// An absolute adjustment sets the available USD to a target level. The
+// amount crosses the boundary as a decimal string.
 const seed = (amount: string): AccountAdjustmentInit => ({
   operation: { asset: "USD" },
   amount: { balance: AdjustmentAmount.absolute(amount) },
@@ -238,7 +239,8 @@ console.log(usd.delta.toString(), usd.absolute.toString()); // => "10000" "10000
 // Second seed: available USD goes from 10000 to 15000.
 const second = engine.applyAccountAdjustment(accountId, [seed("15000")]);
 usd = second.outcomes[0]!.entry.balance!;
-// delta is the change to add to your own ledger; absolute is just a snapshot.
+// delta is the change to add to your own ledger; absolute is just a
+// snapshot.
 console.log(usd.delta.toString(), usd.absolute.toString()); // => "5000" "15000"
 ```
 
@@ -369,7 +371,8 @@ assert_eq!(usd.absolute, PositionSize::from_str("10000")?);
 // Second seed: available USD goes from 10000 to 15000.
 let second = engine.apply_account_adjustment(account, &[seed("15000")?])?;
 let usd = second.outcomes[0].entry.balance.expect("balance changed");
-// delta is the change to add to your own ledger; absolute is just a snapshot.
+// delta is the change to add to your own ledger; absolute is just a
+// snapshot.
 assert_eq!(usd.delta, PositionSize::from_str("5000")?);
 assert_eq!(usd.absolute, PositionSize::from_str("15000")?);
 ```

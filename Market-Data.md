@@ -255,8 +255,8 @@ import { Instrument, Price } from "@openpit/engine/param";
 // See Threading-Contract for the full model.
 const service = Engine.builder().marketData(QuoteTtl.infinite()).build();
 
-// register returns an InstrumentId; read its numeric value so the same id can
-// be reused across calls (the id reads on every push and get below).
+// register returns an InstrumentId; read its numeric value so the same id
+// can be reused across calls (the id reads on every push and get below).
 const aaplId = service.register(new Instrument("AAPL", "USD")).value;
 
 // Publish a full snapshot into the default ("everyone-else") bucket.
@@ -268,10 +268,10 @@ service.push(
   quoteSourceAgeMs,
 );
 
-// Read for an account with no group: the lookup falls through to the default
-// bucket. accountInfo is any object exposing an `accountGroup` getter; in
-// policy code this is usually the pre-trade context. Here we use a plain
-// stand-in. The resolution accepts a wire string.
+// Read for an account with no group: the lookup falls through to the
+// default bucket. accountInfo is any object exposing an `accountGroup`
+// getter; in policy code this is usually the pre-trade context. Here we use
+// a plain stand-in. The resolution accepts a wire string.
 const accountId = 1;
 const accountInfo = { accountGroup: null };
 const quote = service.get(
@@ -542,7 +542,8 @@ const groupId = 7;
 // Fan out to two accounts and one group simultaneously.
 service.pushFor(aaplId, new Quote({ mark: "150" }), 0, [10, 11], [groupId]);
 
-// Read back for account 10 under ACCOUNT_ONLY - hits the per-account bucket.
+// Read back for account 10 under ACCOUNT_ONLY - hits the per-account
+// bucket.
 const accountInfo = { accountGroup: null };
 const quote = service.get(aaplId, 10, accountInfo, "ACCOUNT_ONLY");
 if (quote === undefined) {

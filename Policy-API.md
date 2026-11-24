@@ -831,9 +831,10 @@ struct NotionalCapPolicy {
     max_abs_notional: Volume,
 }
 
-impl<O, R, A, Sync> PreTradePolicy<O, R, A, Sync> for NotionalCapPolicy
+impl<Order, ExecutionReport, AccountAdjustment, Sync>
+    PreTradePolicy<Order, ExecutionReport, AccountAdjustment, Sync> for NotionalCapPolicy
 where
-    O: HasTradeAmount + HasOrderPrice,
+    Order: HasTradeAmount + HasOrderPrice,
     Sync: openpit::SyncMode,
 {
     fn name(&self) -> &str {
@@ -843,7 +844,7 @@ where
     fn perform_pre_trade_check(
         &self,
         _ctx: &PreTradeContext<<Sync as openpit::SyncMode>::StorageLockingPolicyFactory>,
-        order: &O,
+        order: &Order,
         _mutations: &mut Mutations,
     ) -> Result<Option<PolicyPreTradeResult>, Rejects> {
         // Translate the public order surface into one number that this policy
@@ -852,7 +853,9 @@ where
             Ok(trade_amount) => trade_amount,
             Err(error) => {
                 return Err(Rejects::from(Reject::new(
-                    <Self as PreTradePolicy<O, R, A, Sync>>::name(self),
+                    <Self as PreTradePolicy<Order, ExecutionReport, AccountAdjustment, Sync>>::name(
+                        self,
+                    ),
                     RejectScope::Order,
                     RejectCode::MissingRequiredField,
                     "required order field missing",
@@ -864,7 +867,9 @@ where
             Ok(price) => price,
             Err(error) => {
                 return Err(Rejects::from(Reject::new(
-                    <Self as PreTradePolicy<O, R, A, Sync>>::name(self),
+                    <Self as PreTradePolicy<Order, ExecutionReport, AccountAdjustment, Sync>>::name(
+                        self,
+                    ),
                     RejectScope::Order,
                     RejectCode::MissingRequiredField,
                     "required order field missing",
@@ -879,7 +884,12 @@ where
                     Ok(v) => v,
                     Err(_) => {
                         return Err(Rejects::from(Reject::new(
-                            <Self as PreTradePolicy<O, R, A, Sync>>::name(self),
+                            <Self as PreTradePolicy<
+                                Order,
+                                ExecutionReport,
+                                AccountAdjustment,
+                                Sync,
+                            >>::name(self),
                             RejectScope::Order,
                             RejectCode::OrderValueCalculationFailed,
                             "order value calculation failed",
@@ -890,7 +900,9 @@ where
             }
             (TradeAmount::Quantity(_), None) => {
                 return Err(Rejects::from(Reject::new(
-                    <Self as PreTradePolicy<O, R, A, Sync>>::name(self),
+                    <Self as PreTradePolicy<Order, ExecutionReport, AccountAdjustment, Sync>>::name(
+                        self,
+                    ),
                     RejectScope::Order,
                     RejectCode::OrderValueCalculationFailed,
                     "order value calculation failed",
@@ -899,7 +911,9 @@ where
             }
             _ => {
                 return Err(Rejects::from(Reject::new(
-                    <Self as PreTradePolicy<O, R, A, Sync>>::name(self),
+                    <Self as PreTradePolicy<Order, ExecutionReport, AccountAdjustment, Sync>>::name(
+                        self,
+                    ),
                     RejectScope::Order,
                     RejectCode::UnsupportedOrderType,
                     "unsupported order type",
@@ -911,7 +925,9 @@ where
         if requested_notional > self.max_abs_notional {
             // Business validation failures should become explicit rejects.
             return Err(Rejects::from(Reject::new(
-                <Self as PreTradePolicy<O, R, A, Sync>>::name(self),
+                <Self as PreTradePolicy<Order, ExecutionReport, AccountAdjustment, Sync>>::name(
+                    self,
+                ),
                 RejectScope::Order,
                 RejectCode::RiskLimitExceeded,
                 "strategy cap exceeded",
@@ -927,7 +943,7 @@ where
     fn apply_execution_report(
         &self,
         _ctx: &PostTradeContext<<Sync as openpit::SyncMode>::StorageLockingPolicyFactory>,
-        _report: &R,
+        _report: &ExecutionReport,
     ) -> Option<openpit::PostTradeResult> {
         None
     }
@@ -1131,7 +1147,8 @@ import {
   type PolicyPreTradeResult,
 } from "@openpit/engine/pretrade";
 
-// Updates intermediate in-memory state and may then reject the same request.
+// Updates intermediate in-memory state and may then reject the same
+// request.
 function reserveThenValidatePolicy(): Policy {
   // Policy-local state, captured by the hook closure.
   let reserved = Volume.fromString("0");
@@ -1286,7 +1303,8 @@ struct ReserveThenValidatePolicy {
     limit: Volume,
 }
 
-impl<O, R, A, Sync> PreTradePolicy<O, R, A, Sync> for ReserveThenValidatePolicy
+impl<Order, ExecutionReport, AccountAdjustment, Sync>
+    PreTradePolicy<Order, ExecutionReport, AccountAdjustment, Sync> for ReserveThenValidatePolicy
 where
     Sync: openpit::SyncMode,
 {
@@ -1297,7 +1315,7 @@ where
     fn perform_pre_trade_check(
         &self,
         _ctx: &PreTradeContext<<Sync as openpit::SyncMode>::StorageLockingPolicyFactory>,
-        _order: &O,
+        _order: &Order,
         mutations: &mut Mutations,
     ) -> Result<Option<PolicyPreTradeResult>, Rejects> {
         let prev = *self.reserved.borrow();
@@ -1316,7 +1334,9 @@ where
 
         if next > self.limit {
             return Err(Rejects::from(Reject::new(
-                <Self as PreTradePolicy<O, R, A, Sync>>::name(self),
+                <Self as PreTradePolicy<Order, ExecutionReport, AccountAdjustment, Sync>>::name(
+                    self,
+                ),
                 RejectScope::Order,
                 RejectCode::RiskLimitExceeded,
                 "temporary reservation exceeds limit",
@@ -1329,7 +1349,7 @@ where
     fn apply_execution_report(
         &self,
         _ctx: &PostTradeContext<<Sync as openpit::SyncMode>::StorageLockingPolicyFactory>,
-        _report: &R,
+        _report: &ExecutionReport,
     ) -> Option<openpit::PostTradeResult> {
         None
     }
@@ -2019,7 +2039,8 @@ engine = (
     openpit.Engine.builder().no_sync().pre_trade(policy=BlockOnAdjustmentPolicy()).build()
 )
 
-# The accepted adjustment reports a block that the engine has already recorded.
+# The accepted adjustment reports a block that the engine has already
+# recorded.
 result = engine.apply_account_adjustment(
     account_id=openpit.param.AccountId.from_int(99224416),
     adjustments=[
@@ -2031,8 +2052,8 @@ result = engine.apply_account_adjustment(
 assert result.ok
 assert len(result.account_blocks) == 1
 
-# A later order on the same account is rejected with ACCOUNT_BLOCKED, without
-# any start-check involvement.
+# A later order on the same account is rejected with ACCOUNT_BLOCKED,
+# without any start-check involvement.
 blocked = engine.start_pre_trade(
     order=openpit.Order(
         operation=openpit.OrderOperation(
@@ -2096,7 +2117,8 @@ const engine = Engine.builder()
   .preTrade(blockOnAdjustmentPolicy)
   .build();
 
-// The accepted adjustment reports a block that the engine has already recorded.
+// The accepted adjustment reports a block that the engine has already
+// recorded.
 const adjustmentResult = engine.applyAccountAdjustment(99224416, [
   { operation: { asset: "USD" } },
 ]);
@@ -2104,8 +2126,8 @@ if (!adjustmentResult.ok || adjustmentResult.accountBlocks.length !== 1) {
   throw new Error("accepted adjustment must report one account block");
 }
 
-// A later order on the same account is rejected with AccountBlocked, without
-// any start-check involvement.
+// A later order on the same account is rejected with AccountBlocked,
+// without any start-check involvement.
 const blocked = engine.startPreTrade({
   operation: {
     underlyingAsset: "AAPL",
