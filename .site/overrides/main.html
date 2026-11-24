@@ -27,3 +27,13 @@ Please see https://openpit.dev and the OWNERS file for details.
     <link rel="describedby" href="{{ config.site_url }}markdown/{{ page.file.src_uri }}" type="text/markdown" />
   {% endif %}
 {% endblock %}
+
+{#
+The analytics loader every OpenPit site shares. data-hosts names the hosts it
+may report from, so local builds and previews report nothing. extra_javascript
+cannot carry data-* attributes, hence the tag here.
+#}
+{% block scripts %}
+  {{ super() }}
+  <script src="https://openpit.dev/assets/pulse.js" data-hosts="wiki.openpit.dev"></script>
+{% endblock %}

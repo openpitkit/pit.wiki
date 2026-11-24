@@ -82,9 +82,4 @@ markdown_extensions:
 extra:
   generator: false
 
-# The analytics loader every OpenPit site shares; it stays silent off the
-# deployed hosts, so local builds and previews report nothing.
-extra_javascript:
-  - https://openpit.dev/assets/pulse.js
-
 copyright: Copyright The Pit Project Owners. All rights reserved.
