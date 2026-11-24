@@ -1790,7 +1790,8 @@ The global list is expressed as follows:
   `global_barriers=[...]`. Omitted or `None` leaves it unchanged; `[]` clears it.
 - **JavaScript**: builder `globalBarriers(iterable)`; runtime option
   `globalBarriers`. Omitted, `undefined`, or `null` leaves it unchanged;
-  `[]` clears it.
+  `[]` clears it. An unknown key, such as `globalBarrier`, throws `TypeError`
+  and applies nothing.
 - **C++**: builder `GlobalBarrier(b)` appends to the global list. Runtime takes
   `std::optional<std::vector<SpotFundsPnlBoundsBarrier>>`; `std::nullopt`
   leaves it unchanged and an engaged empty vector clears it.

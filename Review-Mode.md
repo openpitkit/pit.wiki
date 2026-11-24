@@ -59,7 +59,7 @@ Python and JavaScript use the case-sensitive string values `Reject`,
 | --- | --- |
 | Go | `PreTrade(policy, openpit.InstanceName(name), openpit.InstanceMode(mode))`, one policy per call. An empty name uses the policy name. An invalid mode is reported by `Build()`. |
 | Python | `pre_trade(policy, name=None, mode=None)` or `builtin(policy, name=None, mode=None)` with keyword arguments. An invalid mode string raises `ValueError`. |
-| JavaScript | `preTrade(policy, { name, mode })` or `builtin(policy, { name, mode })` with optional final options. An invalid mode raises `EngineBuildError` with kind `InvalidConfiguration` during registration. |
+| JavaScript | `preTrade(policy, { name, mode })` or `builtin(policy, { name, mode })` with optional final options. An invalid mode or an unknown key raises `EngineBuildError` with kind `InvalidConfiguration` during registration. |
 | C++ | `builder.Add(policy, openpit::PolicyInstance{name, mode})` with an optional final argument. An empty name uses the policy name. A mode cast to 0 selects `Reject`. A mode above 3 raises `openpit::Error` during registration. |
 | Rust | `pre_trade_instance(policy, PolicyInstance { name, mode })`. Use `pre_trade(policy)` for the default name and mode. |
 | C ABI | Pass `const OpenPitPolicyInstance *instance` to any of the seven `openpit_engine_builder_add_*` functions. A null instance or mode 0 selects `Reject`. A null or empty name uses the policy name. A mode above 3 reports an error through `out_error`. |

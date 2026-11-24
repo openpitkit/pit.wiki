@@ -93,7 +93,7 @@ A failed update changes nothing, and a level keeps unique keys.
 | --- | --- | --- |
 | Go | `policies.BuildReviewRule()` with `GlobalRule`, `AccountGroupRules` or `AccountRules`, passed to `Builtin` | `engine.Configure().ReviewRule(name, global, groups, accounts)`. `global` is an `optional.Option[*policies.ReviewRuleGlobalRule]`: `optional.Some(&rule)` sets it, `optional.Some[*policies.ReviewRuleGlobalRule](nil)` clears it, and `optional.None` keeps it. A `nil` slice keeps its level and an empty non-nil slice clears it. |
 | Python | `build_review_rule()` with `global_rule`, `account_group_rules` or `account_rules`, passed to `builtin` | `engine.configure().review_rule(name, global_rule=..., clear_global_rule=..., account_group_rules=..., account_rules=...)`. `None` keeps a level; `clear_global_rule=True` removes the global rule. |
-| JavaScript | `buildReviewRule()` with `globalRule`, `accountGroupRules` or `accountRules`, passed to `builtin` | `engine.configure().reviewRule(name, { globalRule, clearGlobalRule, accountGroupRules, accountRules })`. An omitted or `null` option keeps a level; `clearGlobalRule: true` removes the global rule. |
+| JavaScript | `buildReviewRule()` with `globalRule`, `accountGroupRules` or `accountRules`, passed to `builtin` | `engine.configure().reviewRule(name, { globalRule, clearGlobalRule, accountGroupRules, accountRules })`. An omitted or `null` option keeps a level; `clearGlobalRule: true` removes the global rule. An unknown option key throws `TypeError` and changes nothing. |
 | C++ | `ReviewRulePolicy{}` with `GlobalRule`, `AccountGroupRule` or `AccountRule`, passed to `builder.Add` | `engine.Configure().ReviewRule(name, global, groups, accounts)`. `global` is `ReviewRuleGlobalRuleUpdate::Unchanged()`, `Clear()` or `Set(instruments)`; `std::nullopt` keeps a level. |
 | Rust | `ReviewRulePolicy::new(ReviewRuleSettings::new(global, group_rules, account_rules)?)` with `pre_trade_instance` | `engine.configure().review_rule(name, \|settings\| ...)` with `set_global`, `set_account_group_rules` and `set_account_rules`. |
 | C | `openpit_engine_builder_add_builtin_review_rule_policy` | `openpit_engine_configure_review_rule`, with a `has_*` flag per level. |
@@ -112,7 +112,7 @@ key, an empty exact list, and an instrument repeated inside a list.
 | --- | --- | --- |
 | Go | The error returned by `Build()` | `*configure.Error` |
 | Python | `ValueError` | `PolicyConfigureError`; `ValueError` for a rule at the wrong level or for `global_rule` together with `clear_global_rule` |
-| JavaScript | `EngineBuildError` with kind `InvalidConfiguration` | `PolicyConfigureError`; `ParamError` for a rule at the wrong level or for `globalRule` together with `clearGlobalRule` |
+| JavaScript | `EngineBuildError` with kind `InvalidConfiguration` | `PolicyConfigureError`; `ParamError` for a rule at the wrong level or for `globalRule` together with `clearGlobalRule`; `TypeError` for an unknown option key |
 | C++ | `openpit::Error` | `openpit::ConfigureError` |
 | Rust | `ReviewRulePolicyError` from `ReviewRuleSettings::new` | `ConfigureError::Validation` carrying the rendered `ReviewRulePolicyError` message |
 | C | `out_error` of the builder function | `OpenPitConfigureError` |
