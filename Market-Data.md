@@ -7,16 +7,14 @@ they need a price. It is the data source the [spot funds](Spot-Funds) policy use
 to price market orders, and it can be passed to any policy that needs live
 quotes.
 
-The service is pull-based: it never calls back into producer or policy code. A
-producer writes the newest snapshot whenever it has one, and a reader gets
-the first selected result for each pair, account and resolution within an engine
-call, including
-unavailable or expired results. Applicable policies share that quote, so a fill
-and its fee use the same FX quote. Execute starts a fresh cache after pre-trade
-start. Reads outside engine calls observe current storage. Existing stale-FX
-acceptance and pre-trade expiration rules still apply.
-There are no callbacks, queues, or background
-threads.
+Producers publish snapshots. Readers pull them on demand. The service runs
+no background threads and sends no notifications. A read may call the
+[account group resolver](#resolving-the-account-group).
+
+Within one engine call, each service keeps the first lookup for each
+instrument, account and resolution, including unavailable and expired results.
+A fill and its fee share the same FX quote. Execute starts a fresh cache after
+pre-trade start. Reads outside engine calls observe current storage.
 
 Policy callbacks use the context's snapshotted operation account and group
 instead of resolving them again through public registries.
@@ -93,7 +91,7 @@ A zero source age explicitly means the quote was observed at the moment of
 publication.
 
 A read supplies the **reading account**, an **`account info`** object (which
-provides the account group lazily on demand), and a **resolution mode** that
+provides the account group), and a **resolution mode** that
 controls which buckets are consulted, in order:
 
 <!-- markdownlint-disable MD013 MD060 -->
@@ -123,7 +121,14 @@ type noGroupInfo struct{}
 func (noGroupInfo) AccountGroup() optional.Option[param.AccountGroupID] {
     return optional.None[param.AccountGroupID]()
 }
+```
 
+Define the type above at package scope. Run the following code inside a
+function.
+
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_market_data_test.go -->
+```go
 service, err := openpit.NewEngineBuilder().
     FullSync().
     MarketData(marketdata.InfiniteTTL()).
@@ -160,12 +165,16 @@ if err := service.Push(
 // default bucket. Pass any marketdata.AccountInfo; in policy code this is
 // usually the pretrade.Context. The test mirror uses a no-group stub.
 accountID := param.NewAccountIDFromUint64(1)
-quote, ok := service.GetOptional(
+result, err := service.GetOptional(
     aaplID,
     accountID,
     noGroupInfo{},
     marketdata.QuoteResolutionAccountThenGroupThenDefault,
-).Get()
+)
+if err != nil {
+    panic(err)
+}
+quote, ok := result.Get()
 if !ok {
     panic("quote must be present")
 }
@@ -304,8 +313,12 @@ if (service.resolve(new Instrument("AAPL", "USD"))!.value !== aaplId) {
 <!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/market_data_test.cpp -->
 ```cpp
+#include <openpit/openpit.hpp>
+
 #include <cassert>
 #include <chrono>
+#include <optional>
+#include <stdexcept>
 
 namespace md = openpit::marketdata;
 using openpit::param::AccountGroupId;
@@ -316,10 +329,10 @@ using openpit::param::Price;
 // default bucket. Service::Get accepts any object exposing
 // `std::optional<AccountGroupId> AccountGroup() const`; in policy code this is
 // usually the pre-trade context. Here we use a no-group stub.
-#include <optional>
-
 struct NoGroupInfo {
-  std::optional<AccountGroupId> AccountGroup() const { return std::nullopt; }
+  [[nodiscard]] std::optional<AccountGroupId> AccountGroup() const {
+    return std::nullopt;
+  }
 };
 
 // The engine builder fixes the sync mode; the market-data service derives it
@@ -343,10 +356,10 @@ const Price bid = Price::FromString("149.5");
 const Price ask = Price::FromString("150.5");
 // Caller computes feed-observation-to-call age; the SDK cannot know it.
 const std::chrono::milliseconds quoteSourceAge(20);
-assert(service.Push(aaplId,
-                    md::Quote().WithMark(mark).WithBid(bid).WithAsk(ask),
-                    quoteSourceAge) ==
-       md::RegisterStatus::Ok);
+if (service.Push(aaplId, md::Quote().WithMark(mark).WithBid(bid).WithAsk(ask),
+                 quoteSourceAge) != md::RegisterStatus::Ok) {
+  throw std::runtime_error("quote publication failed");
+}
 
 // Read for an account with no group: the lookup falls through to the default
 // bucket. Pass any AccountInfo; in policy code this is usually the pre-trade
@@ -372,7 +385,7 @@ assert(service.Resolve(aapl) == aaplId);
 ```rust
 use std::time::Duration;
 
-use openpit::param::{AccountId, AccountGroupId, Asset, Price};
+use openpit::param::{AccountGroupId, AccountId, Asset, Price};
 use openpit::{Engine, Instrument, Quote, QuoteResolution, QuoteTtl};
 
 let service = Engine::builder::<(), (), ()>().no_sync().market_data(QuoteTtl::Infinite).build();
@@ -414,35 +427,43 @@ assert_eq!(service.resolve(&aapl), Some(aapl_id));
 
 ### Resolving the Account Group
 
-`account info` is consulted lazily: the group is read only when the per-account
-bucket misses and the selected mode still has a group tier to try. The answer is
-three-valued, not two-valued:
+A group can be needed to select the quote or to determine its TTL.
+Even an account-only read that finds an account quote needs the group when
+the instrument has no TTL for that account.
+
+In C, C++, Go, Python and JavaScript, an engine call resolves the supplied
+group once before each lookup, even on a cache hit or an account-only read.
+Outside an engine call the resolver runs only when the lookup needs it.
+Do not re-enter the service through any handle from the resolver. Standalone
+reads in Rust, C, C++, Go and Python can hold service read locks during the
+callback. Re-entry can deadlock or violate exclusive access.
+
+The resolver can give three answers.
 
 - **a group** - the group bucket (and the group TTL tier) is consulted;
-- **no group** - the account genuinely has none, so the lookup falls through to
-  the default bucket;
+- **no group** - skip the group tier. The default quote is eligible only
+  when the selected resolution allows it;
 - **could not be determined** - the accessor failed.
 
-The third case fails the whole read. It is never folded into "no group",
-because that would silently move the read onto the default bucket and skip
-every group-scoped rule and TTL override that should have applied.
+A failed resolver stops the read before it can use or populate the shared
+quote cache. Another policy reading the same key in the same engine call
+can still resolve its group. A successful lookup remains shared for that call.
 
-How the failure is reported follows each language:
-
-- Go: `Service.Get` returns `ErrAccountGroupResolution`, an
-  `*AccountGroupResolutionError` carrying the recovered panic value, or, when
-  `AccountGroup` answers with an uninitialized `param.AccountGroupID`, an `Err`
-  of `param.ErrUninitializedAccountGroupID`; `Service.GetOptional` yields
-  nothing.
-- Python: the exception raised by the `account_group` attribute is re-raised by
-  the lookup that asked for it.
-- JavaScript: a throwing `accountGroup` getter propagates out of the read, and
-  an `accountGroup` that is neither an `AccountGroupId` nor `null` is a
-  `TypeError`.
-- C++: an exception thrown by `AccountGroup()` is rethrown from `Service::Get`
-  with its original type once the native frame has unwound.
-- Rust: the `AccountInfo` trait answers with `Option<AccountGroupId>` and has no
-  failure channel, so this case does not arise in the pure-Rust SDK.
+- C returns `AccountGroupResolutionFailed` and leaves the output untouched.
+- Go's `Service.Get` and `Service.GetOptional` return an error matching
+  `ErrAccountGroupResolution`. The `*AccountGroupResolutionError` carries
+  the panic value or wraps `param.ErrUninitializedAccountGroupID`. The Go
+  handle holds a read lock during the callback. Do not call back into the
+  service or close it from `AccountGroup`.
+- Python propagates `account_group` exceptions from both `get` and `get_optional`.
+- JavaScript propagates getter exceptions. An absent `accountGroup`,
+  `undefined` or `null` means no group. Any other value must be an
+  `AccountGroupId` or the read throws `TypeError`.
+- C++ rethrows an `AccountGroup()` exception from `Service::Get` or
+  `Service::Find` with its original type once the native frame has unwound.
+- Rust's `AccountInfo::group` returns `Option<AccountGroupId>`. Resolve
+  fallible inputs with `get_with_group_resolver`. Its outer result reports
+  resolver errors and its inner result reports the quote lookup.
 
 ## Targeted Fan-Out: `push for`
 
@@ -474,12 +495,16 @@ if err := service.PushFor(
 }
 
 // Read back for account 10 under AccountOnly - hits the per-account bucket.
-quote, ok := service.GetOptional(
+result, err := service.GetOptional(
     aaplID,
     param.NewAccountIDFromUint64(10),
     noGroupInfo{},
     marketdata.QuoteResolutionAccountOnly,
-).Get()
+)
+if err != nil {
+    panic(err)
+}
+quote, ok := result.Get()
 if !ok {
     panic("quote must be present for account 10")
 }
@@ -562,8 +587,12 @@ if (!quote.mark!.equals(Price.fromString("150"))) {
 <!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/market_data_test.cpp -->
 ```cpp
+#include <openpit/openpit.hpp>
+
 #include <cassert>
 #include <chrono>
+#include <optional>
+#include <stdexcept>
 
 namespace md = openpit::marketdata;
 using openpit::param::AccountGroupId;
@@ -584,18 +613,19 @@ const md::InstrumentId aaplId = registration.instrumentId.value();
 const Price mark = Price::FromString("150");
 const AccountGroupId groupId = AccountGroupId::FromUint32(7);
 
-#include <optional>
-
 struct NoGroupInfo {
-  std::optional<AccountGroupId> AccountGroup() const { return std::nullopt; }
+  [[nodiscard]] std::optional<AccountGroupId> AccountGroup() const {
+    return std::nullopt;
+  }
 };
 
 // Fan out to two accounts and one group simultaneously.
-assert(service.PushFor(
-           aaplId, md::Quote().WithMark(mark),
-           std::chrono::nanoseconds::zero(),
-           {AccountId::FromUint64(10), AccountId::FromUint64(11)},
-           {groupId}) == md::RegisterStatus::Ok);
+if (service.PushFor(aaplId, md::Quote().WithMark(mark),
+                    std::chrono::nanoseconds::zero(),
+                    {AccountId::FromUint64(10), AccountId::FromUint64(11)},
+                    {groupId}) != md::RegisterStatus::Ok) {
+  throw std::runtime_error("quote publication failed");
+}
 
 // Read back for account 10 under AccountOnly - hits the per-account bucket.
 const std::optional<md::Quote> quote =
@@ -659,7 +689,7 @@ observation's source age.
 <!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_market_data_test.go -->
 ```go
-service, err := NewEngineBuilder().
+service, err := openpit.NewEngineBuilder().
     FullSync().
     MarketData(marketdata.InfiniteTTL()).
     Build()
@@ -697,12 +727,16 @@ if err := service.Push(
 }
 
 accountID := param.NewAccountIDFromUint64(1)
-quote, ok := service.GetOptional(
+result, err := service.GetOptional(
     aaplID,
     accountID,
     noGroupInfo{},
     marketdata.QuoteResolutionAccountThenGroupThenDefault,
-).Get()
+)
+if err != nil {
+    panic(err)
+}
+quote, ok := result.Get()
 if !ok {
     panic("quote must be present")
 }
@@ -808,10 +842,15 @@ if (quote.ask !== undefined) {
 <!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/market_data_test.cpp -->
 ```cpp
+#include <openpit/openpit.hpp>
+
 #include <cassert>
 #include <chrono>
+#include <optional>
+#include <stdexcept>
 
 namespace md = openpit::marketdata;
+using openpit::param::AccountGroupId;
 using openpit::param::AccountId;
 using openpit::param::Price;
 
@@ -828,23 +867,24 @@ const md::InstrumentId aaplId = registration.instrumentId.value();
 
 const Price bid = Price::FromString("99");
 const Price ask = Price::FromString("101");
-assert(service.Push(aaplId, md::Quote()
-                                 .WithMark(Price::FromString("100"))
-                                 .WithBid(bid)
-                                 .WithAsk(ask),
-                    std::chrono::nanoseconds::zero()) ==
-       md::RegisterStatus::Ok);
+if (service.Push(aaplId,
+                 md::Quote()
+                     .WithMark(Price::FromString("100"))
+                     .WithBid(bid)
+                     .WithAsk(ask),
+                 std::chrono::nanoseconds::zero()) != md::RegisterStatus::Ok) {
+  throw std::runtime_error("quote publication failed");
+}
 
 // A mark-only observation clears bid and ask.
 const Price newMark = Price::FromString("105");
-assert(service.Push(aaplId, md::Quote().WithMark(newMark),
-                    std::chrono::nanoseconds::zero()) ==
-       md::RegisterStatus::Ok);
-
-#include <optional>
+if (service.Push(aaplId, md::Quote().WithMark(newMark),
+                 std::chrono::nanoseconds::zero()) != md::RegisterStatus::Ok) {
+  throw std::runtime_error("quote publication failed");
+}
 
 struct NoGroupInfo {
-  std::optional<openpit::param::AccountGroupId> AccountGroup() const {
+  [[nodiscard]] std::optional<AccountGroupId> AccountGroup() const {
     return std::nullopt;
   }
 };
@@ -869,7 +909,7 @@ assert(!quote->Ask().has_value());
 ```rust
 use std::time::Duration;
 
-use openpit::param::{AccountId, AccountGroupId, Asset, Price};
+use openpit::param::{AccountGroupId, AccountId, Asset, Price};
 use openpit::{Engine, Instrument, Quote, QuoteResolution, QuoteTtl};
 
 let service = Engine::builder::<(), (), ()>().no_sync().market_data(QuoteTtl::Infinite).build();
@@ -920,7 +960,7 @@ restores visibility. Clearing an unknown instrument is a no-op.
 <!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_market_data_test.go -->
 ```go
-service, err := NewEngineBuilder().
+service, err := openpit.NewEngineBuilder().
     FullSync().
     MarketData(marketdata.InfiniteTTL()).
     Build()
@@ -948,10 +988,14 @@ if err := service.Push(
 // Clear hides the quote but keeps the instrument registered.
 service.Clear(aaplID)
 accountID := param.NewAccountIDFromUint64(1)
-if _, ok := service.GetOptional(
+result, err := service.GetOptional(
     aaplID, accountID, noGroupInfo{},
     marketdata.QuoteResolutionAccountThenGroupThenDefault,
-).Get(); ok {
+)
+if err != nil {
+    panic(err)
+}
+if result.IsSet() {
     panic("quote must be absent after clear")
 }
 
@@ -964,10 +1008,14 @@ if err := service.Push(
 ); err != nil {
     panic(err)
 }
-quote, ok := service.GetOptional(
+result, err = service.GetOptional(
     aaplID, accountID, noGroupInfo{},
     marketdata.QuoteResolutionAccountThenGroupThenDefault,
-).Get()
+)
+if err != nil {
+    panic(err)
+}
+quote, ok := result.Get()
 if !ok {
     panic("quote must be present after recovery push")
 }
@@ -1069,10 +1117,15 @@ if (read() === undefined) {
 <!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/market_data_test.cpp -->
 ```cpp
+#include <openpit/openpit.hpp>
+
 #include <cassert>
 #include <chrono>
+#include <optional>
+#include <stdexcept>
 
 namespace md = openpit::marketdata;
+using openpit::param::AccountGroupId;
 using openpit::param::AccountId;
 using openpit::param::Price;
 
@@ -1087,18 +1140,17 @@ assert(registration.status == md::RegisterStatus::Ok);
 assert(registration.instrumentId.has_value());
 const md::InstrumentId aaplId = registration.instrumentId.value();
 
-#include <optional>
-
 struct NoGroupInfo {
-  std::optional<openpit::param::AccountGroupId> AccountGroup() const {
+  [[nodiscard]] std::optional<AccountGroupId> AccountGroup() const {
     return std::nullopt;
   }
 };
 
 const AccountId accountId = AccountId::FromUint64(1);
-assert(service.Push(aaplId, md::Quote().WithMark(Price::FromString("200")),
-                    std::chrono::nanoseconds::zero()) ==
-       md::RegisterStatus::Ok);
+if (service.Push(aaplId, md::Quote().WithMark(Price::FromString("200")),
+                 std::chrono::nanoseconds::zero()) != md::RegisterStatus::Ok) {
+  throw std::runtime_error("quote publication failed");
+}
 
 // Clear hides the quote but keeps the instrument registered.
 service.Clear(aaplId);
@@ -1108,9 +1160,10 @@ assert(!service
             .has_value());
 
 // Pushing again restores a quote for the same id.
-assert(service.Push(aaplId, md::Quote().WithMark(Price::FromString("210")),
-                    std::chrono::nanoseconds::zero()) ==
-       md::RegisterStatus::Ok);
+if (service.Push(aaplId, md::Quote().WithMark(Price::FromString("210")),
+                 std::chrono::nanoseconds::zero()) != md::RegisterStatus::Ok) {
+  throw std::runtime_error("quote publication failed");
+}
 assert(service
            .Find(aaplId, accountId, NoGroupInfo{},
                  md::QuoteResolution::AccountThenGroupThenDefault)
@@ -1127,7 +1180,7 @@ assert(service
 ```rust
 use std::time::Duration;
 
-use openpit::param::{AccountId, AccountGroupId, Asset, Price};
+use openpit::param::{AccountGroupId, AccountId, Asset, Price};
 use openpit::{Engine, Instrument, Quote, QuoteResolution, QuoteTtl};
 
 let service = Engine::builder::<(), (), ()>().no_sync().market_data(QuoteTtl::Infinite).build();

@@ -17,6 +17,8 @@ package.
   and run a first end-to-end engine flow.
 - [Runtime Delivery](https://wiki.openpit.dev/Runtime-Delivery/): native
   prerequisites, supported platforms, runtime selection, and overrides.
+- [API Compatibility](https://wiki.openpit.dev/API-Compatibility/): public
+  interfaces, versioning, and migration notes.
 - [Architecture](https://wiki.openpit.dev/Architecture/): public integration
   model and SDK surfaces.
 - [Pre-trade Pipeline](https://wiki.openpit.dev/Pre-trade-Pipeline/):

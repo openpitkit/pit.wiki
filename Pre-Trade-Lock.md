@@ -8,16 +8,16 @@ from the moment it passes pre-trade to the final execution report, and it is
 what lets the engine release or consume the reserved funds using the very same
 assumptions it accepted the order under.
 
-Without it, post-trade reconciliation is guesswork. With it, every fill,
-partial, and cancel reconciles to the cent against what was actually reserved -
-deterministically, across process restarts, across machines.
+The lock preserves the price used for admission. The host must also retain
+the reserved quantity and track cumulative fills. For monetary orders, see
+[rounding and fills above the reserved quantity](Spot-Funds#order-sizing).
 
 ## Why It Matters
 
-- **Reconciliation that can't drift.** The amount released on a cancel or
-  consumed on a fill is computed from the price the order was *reserved* at, not
-  re-derived later from a live quote that has since moved. Held funds always net
-  back to zero.
+- **One price throughout the order.** A later quote cannot change the
+  price used to release or consume a hold. For a buy sized by volume,
+  rounding or a fill above the reserved quantity can leave a nonzero
+  settlement `held`.
 - **Crash-safe by design.** The lock is a small, self-contained value with a
   compact wire format. Persist it next to the order and a restart loses nothing:
   the engine reconciles the order exactly as the pre-restart process would have.
@@ -42,10 +42,10 @@ price under the default group.
 For [Spot Funds](Spot-Funds), the recorded price is the **effective settlement
 price** the order was reserved at:
 
-- A **buy** records its lock price. The policy held `price × quantity` of the
-  settlement asset, and it must release or consume that exact amount as the
-  order fills. It also reserves the base asset quantity as `incoming`, which
-  the fill reduces by the filled quantity.
+- A **buy** at a positive price holds `price × quantity` of the settlement
+  asset for a quantity order or the declared volume for a volume order.
+  Fills reduce settlement `held` by `lock_price × filled_quantity` and
+  reduce base `incoming` by the filled quantity.
 - A **sell** also records its lock price. Every accepted sell has a resolvable
   price (a sell with no order price and no market-data price is rejected at
   pre-trade). The policy reserves the underlying asset as `held` and records
@@ -153,7 +153,7 @@ aapl, _ := param.NewAsset("AAPL")
 
 // Seed 10000 USD so the buy can be reserved.
 total, _ := param.NewPositionSizeFromString("10000")
-seed, _ := model.NewAccountAdjustmentFromValues(model.AccountAdjustmentValues{
+seed, err := model.NewAccountAdjustmentFromValues(model.AccountAdjustmentValues{
     BalanceOperation: optional.Some(
         model.NewAccountAdjustmentBalanceOperationFromValues(
             model.AccountAdjustmentBalanceOperationValues{Asset: optional.Some(usd)},
@@ -165,10 +165,17 @@ seed, _ := model.NewAccountAdjustmentFromValues(model.AccountAdjustmentValues{
         }),
     ),
 })
-if _, err := engine.ApplyAccountAdjustment(
-    accountID, []model.AccountAdjustment{seed},
-); err != nil {
+if err != nil {
     panic(err)
+}
+seedResult, err := engine.ApplyAccountAdjustment(
+    accountID, []model.AccountAdjustment{seed},
+)
+if err != nil {
+    panic(err)
+}
+if seedResult.BatchError.IsSet() {
+    panic("unexpected adjustment reject")
 }
 
 // Buy 10 AAPL @ 200 holds 2000 USD and records the lock price (200).
@@ -187,7 +194,7 @@ if err != nil {
     panic(err)
 }
 if execRejects != nil {
-    panic("unexpected post-trade rejects")
+    panic("unexpected pre-trade rejects")
 }
 
 // Persist the lock with its built-in JSON serialization before committing.
@@ -610,37 +617,57 @@ Use a self-describing format such as JSON, MessagePack or CBOR. The encoder
 writes each price as exact decimal text. The decoder rejects floating-point
 price tokens because they may have lost significant digits.
 
+Persist the lock with its order and verify the source and integrity of the
+record before decoding it. A decoded lock does not prove that the price
+belongs to that order. Keep untrusted input out of the binary decoders.
+
 **Built-in codecs.** Each binding exposes ready-made encoders and decoders:
 
 - **Go** - `Lock` implements `json.Marshaler`/`Unmarshaler`,
   `msgpack.Marshaler`, and `cbor.Marshaler`, so `json.Marshal(lock)` and friends
   just work; or call `lock.MarshalJSON` / `pretrade.NewLockFromJSON`
   (`MarshalMsgpack` / `NewLockFromMsgPack`, `MarshalCBOR` / `NewLockFromCBOR`)
-  directly. `lock.Bytes()` / `pretrade.NewLockFromBytes` round-trip the
-  in-process representation used on execution reports.
+  directly. Use `lock.Bytes()` / `pretrade.NewLockFromBytes` only within
+  the same library build. Use a codec for durable storage.
 - **Python** - `lock.to_json()` / `Lock.from_json(text)`, `lock.to_msgpack()` /
   `Lock.from_msgpack(data)`, `lock.to_cbor()` / `Lock.from_cbor(data)`.
+- **JavaScript** - `lock.toJson()` / `Lock.fromJson(text)`,
+  `lock.toMsgpack()` / `Lock.fromMsgpack(data)`, and
+  `lock.toCbor()` / `Lock.fromCbor(data)`. Both binary codecs use `Uint8Array`.
 - **C++** - `lock.ToJson()` / `PreTradeLock::FromJson(text)`,
   `lock.ToMsgpack()` / `PreTradeLock::FromMsgpack(bytes)`,
   `lock.ToCbor()` / `PreTradeLock::FromCbor(bytes)`.
 - **Rust** - with the `serde` feature, the lock implements `Serialize` and
-  `Deserialize`. Decoding prices requires `deserialize_any` support.
+  `Deserialize`. Use a self-describing serializer such as `serde_json`:
+  decoding prices requires `deserialize_any` support.
+- **C** - use `openpit_pretrade_pre_trade_lock_to_json` and
+  `openpit_create_pretrade_pre_trade_lock_from_json`. The binary functions
+  use the same names ending in `_msgpack` or `_cbor`. Release each returned
+  string, byte buffer, or lock with the matching destroy function in
+  [the C reference](https://docs.openpit.dev/c-api/).
 
 **Bring your own format.** If you persist into a schema of your own, you do not
 need the built-in codecs at all. Iterate the lock's `(policy_group_id, price)`
 entries, store them in your columns/rows/protobuf, and rebuild the lock from
 those entries later:
 
-- **Go** - `lock.Entries()` returns `[]Entry{PolicyGroupID, Price}`;
-  `pretrade.NewLockFromEntries(entries)` rebuilds it.
+- **Go** - `lock.Entries()` returns `([]Entry, error)`. Rebuild with
+  `pretrade.NewLockFromEntries(entries)`. Check both errors.
 - **Python** - `lock.entries()` returns `(policy_group_id, price)` tuples;
   `openpit.pretrade.Lock(entries)` rebuilds it.
+- **JavaScript** - `lock.entries()` returns an array of
+  `[policyGroupId, price]` pairs. Rebuild with `new Lock(entries)`.
 - **C++** - `lock.Entries()` returns `std::vector<LockEntry>` where each entry
   carries `policyGroupId` and `price`; `PreTradeLock::PushMany(entries)`
   rebuilds a lock from those entries.
 - **Rust** - `lock.entries()` yields `(PolicyGroupId, Price)`;
   `PreTradeLock::from_entries(...)` (or `.collect()`) rebuilds it. This is the
   path shown in the Rust example above, and it needs no feature flag.
+- **C** - `openpit_pretrade_pre_trade_lock_entries` returns an owned
+  snapshot. Its `openpit_pretrade_pre_trade_lock_entries_view` is valid only
+  while that snapshot lives. Rebuild with
+  `openpit_create_pretrade_pre_trade_lock_from_entries` and release the
+  snapshot with `openpit_destroy_pretrade_pre_trade_lock_entries`.
 
 A lock rebuilt from entries is identical to one decoded from JSON - the engine
 treats them the same on the execution report.

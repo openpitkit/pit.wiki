@@ -16,22 +16,15 @@ effective lifetime. A source that observed a quote 20 ms ago publishes it with a
 20 ms source age; with a 50 ms lifetime, the quote is readable for only about
 30 ms after publication. Replaying an old quote therefore never makes it fresh.
 
-The service reads a quote and its effective TTL atomically, so one read cannot
-combine a quote from before publication with a lifetime set afterwards. TTL
-setters retain their existing meaning: they are the operator's instrument,
-account, group, and service-default controls, not a way to describe a quote's
-age. Once a quote reaches its effective time-to-live a read reports it as
-absent, even though the instrument stays registered. Publishing a new quote with
-its own source age restores visibility. An infinite time-to-live keeps the last
-quote visible until it is replaced or cleared.
+Selection and the instrument-specific TTL check use one snapshot. The
+[TTL cascade](#ttl-cascade) follows the reading account and its group.
+An expired quote stays in the selected bucket. The service reports expiration
+with the stale quote and stops there, even if a less specific bucket holds a
+fresh quote. Optional reads return no quote.
 
-The effective TTL for a read is resolved per `(instrument, account, group)` by a
-cascade of eight tiers - see [TTL Cascade](#ttl-cascade) for the full order.
-
-This matters for policy pricing: a policy that asks for a price gets nothing when
-the quote has gone stale, which is why the [spot funds](Spot-Funds) policy
-rejects a market order whose pricing quote is unavailable rather than trading on
-a stale price.
+[Spot Funds](Spot-Funds) rejects market orders that need an expired price.
+Accounting can still use the stale FX quote under its conversion rules.
+An infinite TTL keeps a quote current until it is replaced or cleared.
 
 <details>
 <summary>Go</summary>
@@ -45,7 +38,14 @@ type noGroupInfo struct{}
 func (noGroupInfo) AccountGroup() optional.Option[param.AccountGroupID] {
     return optional.None[param.AccountGroupID]()
 }
+```
 
+Define the type above at package scope. Run the following code inside a
+function.
+
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_market_data_test.go -->
+```go
 // A 50 ms service-wide lifetime: quotes older than that read as absent.
 service, err := openpit.NewEngineBuilder().
     FullSync().
@@ -73,19 +73,27 @@ if err := service.Push(
 }
 
 accountID := param.NewAccountIDFromUint64(1)
-if _, ok := service.GetOptional(
+result, err := service.GetOptional(
     aaplID, accountID, noGroupInfo{},
     marketdata.QuoteResolutionAccountThenGroupThenDefault,
-).Get(); !ok {
+)
+if err != nil {
+    panic(err)
+}
+if !result.IsSet() {
     panic("quote must be present right after push")
 }
 
 // After the lifetime elapses the quote reads as absent.
 time.Sleep(80 * time.Millisecond)
-if _, ok := service.GetOptional(
+result, err = service.GetOptional(
     aaplID, accountID, noGroupInfo{},
     marketdata.QuoteResolutionAccountThenGroupThenDefault,
-).Get(); ok {
+)
+if err != nil {
+    panic(err)
+}
+if result.IsSet() {
     panic("quote must be absent after TTL expires")
 }
 
@@ -98,10 +106,14 @@ if err := service.Push(
 ); err != nil {
     panic(err)
 }
-quote, ok := service.GetOptional(
+result, err = service.GetOptional(
     aaplID, accountID, noGroupInfo{},
     marketdata.QuoteResolutionAccountThenGroupThenDefault,
-).Get()
+)
+if err != nil {
+    panic(err)
+}
+quote, ok := result.Get()
 if !ok {
     panic("quote must be present after fresh push")
 }
@@ -239,6 +251,7 @@ if (
 #include <cassert>
 #include <chrono>
 #include <optional>
+#include <stdexcept>
 #include <thread>
 
 namespace md = openpit::marketdata;
@@ -273,9 +286,10 @@ auto read = [&]() -> std::optional<md::Quote> {
                       md::QuoteResolution::AccountThenGroupThenDefault);
 };
 
-assert(service.Push(aaplId, md::Quote().WithMark(Price::FromString("200")),
-                    std::chrono::nanoseconds::zero()) ==
-       md::RegisterStatus::Ok);
+if (service.Push(aaplId, md::Quote().WithMark(Price::FromString("200")),
+                 std::chrono::nanoseconds::zero()) != md::RegisterStatus::Ok) {
+  throw std::runtime_error("quote publication failed");
+}
 assert(read().has_value());
 
 // After the lifetime elapses the quote reads as absent.
@@ -283,9 +297,10 @@ std::this_thread::sleep_for(std::chrono::milliseconds(80));
 assert(!read().has_value());
 
 // A fresh push restores visibility.
-assert(service.Push(aaplId, md::Quote().WithMark(Price::FromString("205")),
-                    std::chrono::nanoseconds::zero()) ==
-       md::RegisterStatus::Ok);
+if (service.Push(aaplId, md::Quote().WithMark(Price::FromString("205")),
+                 std::chrono::nanoseconds::zero()) != md::RegisterStatus::Ok) {
+  throw std::runtime_error("quote publication failed");
+}
 const std::optional<md::Quote> quote = read();
 assert(quote.has_value());
 assert(quote->Mark()->ToString() == "205");
@@ -301,7 +316,7 @@ assert(quote->Mark()->ToString() == "205");
 ```rust
 use std::time::Duration;
 
-use openpit::param::{AccountId, AccountGroupId, Asset, Price};
+use openpit::param::{AccountGroupId, AccountId, Asset, Price};
 use openpit::{Engine, Instrument, Quote, QuoteResolution, QuoteTtl};
 
 // A 50 ms service-wide lifetime: quotes older than that read as absent.
@@ -369,8 +384,8 @@ A set `Infinite` TTL stops the cascade immediately and means "no expiry". The
 TTL is resolved for the **requested** `(account, group)`, independent of which
 bucket (account, group, or default) the quote was actually found in.
 
-Tiers 2 and 5 use the same lazy group resolution as quote selection, and it
-shares its three-valued answer: a group, no group, or an accessor that could not
+Tiers 2 and 5 share the group resolution used for quote selection. The
+resolver can report a group, no group, or an accessor that could not
 answer. The last case fails the read instead of skipping the group tiers - see
 [Resolving the Account Group](Market-Data#resolving-the-account-group).
 

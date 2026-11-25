@@ -836,7 +836,7 @@ int main() {
       std::cout << "rejected by " << r.policy << " [" << static_cast<int>(r.code)
                 << "]: " << r.reason << " (" << r.details << ")\n";
     }
-    return 0;
+    return 1;
   }
   openpit::pretrade::Request request = std::move(*start.request);
 
@@ -856,7 +856,7 @@ int main() {
       std::cout << "rejected by " << r.policy << " [" << static_cast<int>(r.code)
                 << "]: " << r.reason << " (" << r.details << ")\n";
     }
-    return 0;
+    return 1;
   }
   openpit::pretrade::Reservation reservation = std::move(*executed.reservation);
 
@@ -904,7 +904,7 @@ int main() {
   if (!result.accountBlocks.empty()) {
     std::cout << "halt new orders until the blocked state is cleared\n";
   }
-  return 0;
+  return result.accountBlocks.empty() ? 0 : 1;
 }
 ```
 
@@ -918,195 +918,192 @@ int main() {
 ```rust
 use std::time::Duration;
 
-use openpit::{
-    FinancialImpact, ExecutionReportOperation, OrderOperation,
-    WithFinancialImpact, WithExecutionReportOperation,
-};
 use openpit::param::{
     AccountId, Asset, Fee, Pnl, Price, Quantity, Side, TradeAmount, Volume,
 };
 use openpit::pretrade::policies::{
-    OrderSizeAssetBarrier, OrderSizeBrokerBarrier, OrderSizeLimit, OrderSizeLimitPolicy,
-    OrderSizeLimitSettings, OrderValidationPolicy,
-    PnlBoundsBrokerBarrier, PnlBoundsKillSwitchPolicy, PnlBoundsKillSwitchSettings,
-    RateLimit, RateLimitBrokerBarrier, RateLimitPolicy, RateLimitSettings,
+    OrderSizeAssetBarrier, OrderSizeBrokerBarrier, OrderSizeLimit,
+    OrderSizeLimitPolicy, OrderSizeLimitSettings, OrderValidationPolicy,
+    PnlBoundsBrokerBarrier, PnlBoundsKillSwitchPolicy,
+    PnlBoundsKillSwitchSettings, RateLimit, RateLimitBrokerBarrier,
+    RateLimitPolicy, RateLimitSettings,
 };
 use openpit::storage::NoLocking;
 use openpit::{Engine, Instrument};
+use openpit::{
+    ExecutionReportOperation, FinancialImpact, OrderOperation,
+    WithExecutionReportOperation, WithFinancialImpact,
+};
 
-# fn main() -> Result<(), Box<dyn std::error::Error>> {
-let aapl = Asset::new("AAPL")?;
-let usd = Asset::new("USD")?;
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let aapl = Asset::new("AAPL")?;
+    let usd = Asset::new("USD")?;
 
-// 1. Build the engine builder.
-type Report = WithExecutionReportOperation<WithFinancialImpact<()>>;
-let builder = Engine::builder::<OrderOperation, Report, ()>().no_sync();
+    // 1. Build the engine builder.
+    type Report = WithExecutionReportOperation<WithFinancialImpact<()>>;
+    let builder = Engine::builder::<OrderOperation, Report, ()>().no_sync();
 
-// 2. Configure policies.
-let pnl_policy = PnlBoundsKillSwitchPolicy::new(
-    PnlBoundsKillSwitchSettings::new(
-        [PnlBoundsBrokerBarrier {
-            mode: openpit::pretrade::RuleMode::Reject,
-            settlement_asset: usd.clone(),
-            lower_bound: Some(Pnl::from_str("-1000")?),
-            upper_bound: None,
-        }],
-        [],
-    )?,
-    builder.storage_builder(),
-);
-
-let rate_limit_policy = RateLimitPolicy::new(
-    RateLimitSettings::new(
-        [RateLimitBrokerBarrier {
-            mode: openpit::pretrade::RuleMode::Reject,
-            limit: RateLimit {
-                max_orders: 100,
-                window: Duration::from_secs(1),
-            },
-        }],
-        [],
-        [],
-        [],
-    )?,
-    builder.storage_builder(),
-);
-
-// 3. Build the engine (one time at the platform initialization).
-let engine = builder
-    .pre_trade(OrderValidationPolicy::new())
-    .pre_trade(pnl_policy)
-    .pre_trade(rate_limit_policy)
-    // Quantity is keyed by the underlying asset, notional by the
-    // settlement asset; broker caps apply on top.
-    .pre_trade(OrderSizeLimitPolicy::<NoLocking>::new(
-        OrderSizeLimitSettings::new(
-            Some(OrderSizeBrokerBarrier {
-                limit: OrderSizeLimit {
-                    max_quantity: Some(Quantity::from_str("500")?),
-                    max_notional: Some(Volume::from_str("100000")?),
-                },
-            }),
-            [
-                OrderSizeAssetBarrier {
-                    limit: OrderSizeLimit {
-                        max_quantity: Some(Quantity::from_str("200")?),
-                        max_notional: None,
-                    },
-                    asset: aapl.clone(),
-                },
-                OrderSizeAssetBarrier {
-                    limit: OrderSizeLimit {
-                        max_quantity: None,
-                        max_notional: Some(Volume::from_str("50000")?),
-                    },
-                    asset: usd.clone(),
-                },
-            ],
+    // 2. Configure policies.
+    let pnl_policy = PnlBoundsKillSwitchPolicy::new(
+        PnlBoundsKillSwitchSettings::new(
+            [PnlBoundsBrokerBarrier {
+                mode: openpit::pretrade::RuleMode::Reject,
+                settlement_asset: usd.clone(),
+                lower_bound: Some(Pnl::from_str("-1000")?),
+                upper_bound: None,
+            }],
             [],
         )?,
-    ))
-    .build()?;
+        builder.storage_builder(),
+    );
 
-// 4. Check an order.
-let order = OrderOperation {
-    instrument: Instrument::new(
-        aapl.clone(),
-        usd.clone(),
-    ),
-    account_id: AccountId::from_u64(99224416),
-    side: Side::Buy,
-    trade_amount: TradeAmount::Quantity(
-        Quantity::from_str("100")?,
-    ),
-    price: Some(Price::from_str("185")?),
-};
+    let rate_limit_policy = RateLimitPolicy::new(
+        RateLimitSettings::new(
+            [RateLimitBrokerBarrier {
+                mode: openpit::pretrade::RuleMode::Reject,
+                limit: RateLimit {
+                    max_orders: 100,
+                    window: Duration::from_secs(1),
+                },
+            }],
+            [],
+            [],
+            [],
+        )?,
+        builder.storage_builder(),
+    );
 
-let request = engine.start_pre_trade(order).map_err(|rejects| {
-    let message = rejects
-        .iter()
-        .map(|r| format!(
-            "rejected by {} [{}]: {} ({})",
-            r.policy, r.code, r.reason, r.details,
+    // 3. Build the engine (one time at the platform initialization).
+    let engine = builder
+        .pre_trade(OrderValidationPolicy::new())
+        .pre_trade(pnl_policy)
+        .pre_trade(rate_limit_policy)
+        // Quantity is keyed by the underlying asset, notional by the
+        // settlement asset; broker caps apply on top.
+        .pre_trade(OrderSizeLimitPolicy::<NoLocking>::new(
+            OrderSizeLimitSettings::new(
+                Some(OrderSizeBrokerBarrier {
+                    limit: OrderSizeLimit {
+                        max_quantity: Some(Quantity::from_str("500")?),
+                        max_notional: Some(Volume::from_str("100000")?),
+                    },
+                }),
+                [
+                    OrderSizeAssetBarrier {
+                        limit: OrderSizeLimit {
+                            max_quantity: Some(Quantity::from_str("200")?),
+                            max_notional: None,
+                        },
+                        asset: aapl.clone(),
+                    },
+                    OrderSizeAssetBarrier {
+                        limit: OrderSizeLimit {
+                            max_quantity: None,
+                            max_notional: Some(Volume::from_str("50000")?),
+                        },
+                        asset: usd.clone(),
+                    },
+                ],
+                [],
+            )?,
         ))
-        .collect::<Vec<_>>()
-        .join(", ");
-    std::io::Error::other(message)
-})?;
+        .build()?;
 
-// 5. Quick, lightweight checks, such as fat-finger scope or enabled
-//    killswitch, were performed during pre-trade request creation. The
-//    system state has not yet changed, except in cases where each request,
-//    even rejected ones, must be considered (for example, to prevent
-//    frequent transfers). Before the heavy-duty checks, other work on the
-//    request can be performed simply by holding the request object.
-
-// 6. Real pre-trade and risk control.
-let mut reservation = request.execute().map_err(|rejects| {
-    let message = rejects
-        .iter()
-        .map(|r| format!(
-            "rejected by {} [{}]: {} ({})",
-            r.policy, r.code, r.reason, r.details,
-        ))
-        .collect::<Vec<_>>()
-        .join(", ");
-    std::io::Error::other(message)
-})?;
-
-// Optional shortcut for the same two-stage flow:
-// let reservation = engine.execute_pre_trade(order)?;
-
-if !reservation.reviews().is_empty() {
-    // Leave unsent. On approval, rerun with the order-review reader enabled
-    // and `confirmed` set.
-    // Add `already_held` only if Spot Funds kept its own hold in the
-    // committed review.
-    reservation.commit();
-    return Ok(());
-}
-
-// 7. If the request is successfully sent to the venue, it must be
-//    committed. The rollback must be called otherwise to revert all
-//    performed reservations.
-reservation.commit();
-
-// 8. The order goes to the venue and returns with an execution report.
-let report = WithExecutionReportOperation {
-    inner: WithFinancialImpact {
-        inner: (),
-        financial_impact: FinancialImpact {
-            pnl: Pnl::from_str("-50")?,
-            fee: Fee::from_str("3.4")?,
-        },
-    },
-    operation: ExecutionReportOperation {
-        instrument: Instrument::new(
-            aapl,
-            usd,
-        ),
+    // 4. Check an order.
+    let order = OrderOperation {
+        instrument: Instrument::new(aapl.clone(), usd.clone()),
         account_id: AccountId::from_u64(99224416),
         side: Side::Buy,
-    },
-};
+        trade_amount: TradeAmount::Quantity(Quantity::from_str("100")?),
+        price: Some(Price::from_str("185")?),
+    };
 
-let result = engine.apply_execution_report(&report);
-for outcome in &result.account_pnls {
-    eprintln!("account P&L outcome for {}", outcome.account_id);
-}
-for outcome in &result.account_adjustments {
-    eprintln!(
-        "account adjustment from group {}",
-        outcome.policy_group_id.value()
-    );
-}
+    let request = engine.start_pre_trade(order).map_err(|rejects| {
+        let message = rejects
+            .iter()
+            .map(|r| {
+                format!(
+                    "rejected by {} [{}]: {} ({})",
+                    r.policy, r.code, r.reason, r.details,
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        std::io::Error::other(message)
+    })?;
 
-// 9. After each execution report is applied, the system may report that it
-//    has been determined in advance that all subsequent requests will be
-//    rejected if the account status does not change.
-assert!(result.account_blocks.is_empty());
-# Ok(())
-# }
+    // 5. Quick, lightweight checks, such as fat-finger scope or enabled
+    //    killswitch, were performed during pre-trade request creation. The
+    //    system state has not yet changed, except in cases where each request,
+    //    even rejected ones, must be considered (for example, to prevent
+    //    frequent transfers). Before the heavy-duty checks, other work on the
+    //    request can be performed simply by holding the request object.
+
+    // 6. Real pre-trade and risk control.
+    let mut reservation = request.execute().map_err(|rejects| {
+        let message = rejects
+            .iter()
+            .map(|r| {
+                format!(
+                    "rejected by {} [{}]: {} ({})",
+                    r.policy, r.code, r.reason, r.details,
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        std::io::Error::other(message)
+    })?;
+
+    // Optional shortcut for the same two-stage flow:
+    // let reservation = engine.execute_pre_trade(order)?;
+
+    if !reservation.reviews().is_empty() {
+        // Leave unsent. On approval, rerun with the order-review reader enabled
+        // and `confirmed` set.
+        // Add `already_held` only if Spot Funds kept its own hold in the
+        // committed review.
+        reservation.commit();
+        return Ok(());
+    }
+
+    // 7. If the request is successfully sent to the venue, it must be
+    //    committed. The rollback must be called otherwise to revert all
+    //    performed reservations.
+    reservation.commit();
+
+    // 8. The order goes to the venue and returns with an execution report.
+    let report = WithExecutionReportOperation {
+        inner: WithFinancialImpact {
+            inner: (),
+            financial_impact: FinancialImpact {
+                pnl: Pnl::from_str("-50")?,
+                fee: Fee::from_str("3.4")?,
+            },
+        },
+        operation: ExecutionReportOperation {
+            instrument: Instrument::new(aapl, usd),
+            account_id: AccountId::from_u64(99224416),
+            side: Side::Buy,
+        },
+    };
+
+    let result = engine.apply_execution_report(&report);
+    for outcome in &result.account_pnls {
+        eprintln!("account P&L outcome for {}", outcome.account_id);
+    }
+    for outcome in &result.account_adjustments {
+        eprintln!(
+            "account adjustment from group {}",
+            outcome.policy_group_id.value()
+        );
+    }
+
+    // 9. After each execution report is applied, the system may report that it
+    //    has been determined in advance that all subsequent requests will be
+    //    rejected if the account status does not change.
+    assert!(result.account_blocks.is_empty());
+    Ok(())
+}
 ```
 
 </details>

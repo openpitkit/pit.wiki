@@ -186,8 +186,14 @@ if err := accounts.RegisterGroup(members, hedgeBook); err != nil {
 
 // Membership is readable by id, without enumerating the accounts.
 group, ok := accounts.GroupOf(param.NewAccountIDFromUint64(10)).Get()
+if !ok || group.String() != hedgeBook.String() {
+ log.Fatal("unexpected account group")
+}
 fmt.Println(ok, group)         // true 7
 _, ok = accounts.GroupOf(param.NewAccountIDFromUint64(99)).Get()
+if ok {
+ log.Fatal("unexpected membership")
+}
 fmt.Println(ok)                // false
 
 // Removing the group is atomic too: every listed account must be a member.
@@ -273,6 +279,9 @@ console.log(accounts.groupOf(10)); // => undefined
 #include <openpit/param/account_id.hpp>
 #include <openpit/pretrade/policies.hpp>
 
+#include <cassert>
+#include <optional>
+#include <stdexcept>
 #include <vector>
 
 openpit::EngineBuilder builder(openpit::SyncPolicy::Full);
@@ -288,7 +297,7 @@ const std::vector<openpit::param::AccountId> members = {
     openpit::param::AccountId::FromUint64(11),
 };
 if (auto err = accounts.RegisterGroup(members, hedgeBook)) {
-  // handle err->message on conflict
+  throw std::runtime_error(err->message);
 }
 
 // Membership is readable by id, without enumerating the accounts.
@@ -300,7 +309,7 @@ assert(!group.has_value());                        // false
 
 // Removing the group is atomic too: every listed account must be a member.
 if (auto err = accounts.UnregisterGroup(members, hedgeBook)) {
-  // handle err->message on conflict
+  throw std::runtime_error(err->message);
 }
 ```
 

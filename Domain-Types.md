@@ -459,8 +459,8 @@ assert_eq!(pnl.to_string(), "-12.5");
 
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
-var side param.Side = param.SideBuy
-var positionSide param.PositionSide = param.PositionSideLong
+side := param.SideBuy
+positionSide := param.PositionSideLong
 
 if side != param.SideBuy {
     panic("unexpected side")

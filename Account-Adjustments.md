@@ -62,9 +62,11 @@ Operational guidance:
 
 ## Outcomes
 
-A successful balance or position batch returns one outcome per asset each
-adjustment touched. Amount outcomes carry a signed `delta` and an `absolute`
-snapshot. A balance PnL correction publishes its numeric result or halt reason
+The batch returns the outcomes produced by the registered policies. A
+policy can accept an adjustment without changing any state. For example,
+order validation alone produces no balance or position outcomes. Spot Funds
+reports the assets it updates. Amount outcomes carry a signed `delta` and
+an `absolute` snapshot. A balance PnL correction publishes its numeric result or halt reason
 as an asset-scoped adjustment outcome. An account-PnL operation only replaces
 the account-wide state and produces no per-asset adjustment outcome. Use amount
 `delta` values to keep your own ledger aligned with the engine; treat `absolute`
@@ -77,6 +79,11 @@ blocks before it returns the result, so a reported block means later pre-trade
 starts for that account are already rejected.
 
 ## Examples
+
+These snippets show how to submit a mixed batch. To change balances or
+positions, register a policy that handles those operations. See
+[Balance Reconciliation](Balance-Reconciliation) for a Spot Funds balance
+update and its outcome.
 
 <details>
 <summary>Go</summary>
@@ -719,7 +726,7 @@ import { Engine } from "@openpit/engine";
 import { type AccountAdjustmentContext } from "@openpit/engine/accountadjustment";
 import { type AccountAdjustment } from "@openpit/engine/model";
 import {
-  AccountId,
+  type AccountId,
   AdjustmentAmount,
   PositionSize,
 } from "@openpit/engine/param";
@@ -872,6 +879,7 @@ runs the preceding rollbacks in reverse order and rejects the whole batch.
 ```cpp
 #include <openpit/openpit.hpp>
 
+#include <cassert>
 #include <map>
 #include <memory>
 #include <optional>
@@ -1015,11 +1023,9 @@ assert(state->rollbacks == 1);
 use std::sync::Arc;
 
 use openpit::param::{AccountId, Volume};
-use openpit::pretrade::{Reject, RejectCode, RejectScope, Rejects};
-use openpit::storage::{
-    CreateStorageFor, LockingPolicyFactory, Storage, StorageBuilder,
-};
 use openpit::pretrade::PreTradePolicy;
+use openpit::pretrade::{Reject, RejectCode, RejectScope, Rejects};
+use openpit::storage::{CreateStorageFor, LockingPolicyFactory, Storage, StorageBuilder};
 use openpit::{AccountAdjustmentContext, Mutation, Mutations};
 
 struct BalanceLimitPolicy<StorageLockingPolicyFactory>

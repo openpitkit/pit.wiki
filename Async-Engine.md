@@ -456,7 +456,7 @@ const std::optional<openpit::asyncengine::Error> err = async.Exclusive(
     },
     std::chrono::seconds(5));
 if (err || groupErr) {
-  // handle the section error or the group conflict
+  throw std::runtime_error("could not move accounts");
 }
 ```
 
@@ -862,6 +862,9 @@ func main() {
   ) error {
    if outcome.Status != asyncengine.ChainOutcomeCompleted {
     return fmt.Errorf("chain finished with %v", outcome.Status)
+   }
+   if got == nil || !got.settled || !got.persisted {
+    return fmt.Errorf("chain did not settle and persist the report")
    }
    log.Printf("settled=%t persisted=%t", got.settled, got.persisted)
    return nil
