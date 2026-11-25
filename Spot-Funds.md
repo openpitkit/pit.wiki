@@ -285,6 +285,16 @@ copy is the sole exception: a historical volume order carrying its own zero
 price derives `Quantity::ZERO`, records empty reservation and incoming legs,
 and records a zero lock price.
 
+**Pricing a market order.** Spot Funds derives the lock price from market
+data. When the policy has a market-data bundle but cannot derive a price,
+it rejects the order before reserving funds. `MarkPriceUnavailable` covers
+an unregistered instrument, an absent or stale quote, or a quote missing
+the required field. `OrderValueCalculationFailed` covers a nonpositive
+price before or after slippage. In [limit-only mode](#limit-only-mode-default)
+the policy rejects market orders with `UnsupportedOrderType`. Drop copy
+requires a historical price. A missing price produces `MissingRequiredField`
+(see [Funds Limit Mode](#funds-limit-mode)).
+
 **Rounding on buys by volume.** At a positive price, Spot Funds holds the
 declared volume. A fill or final cancellation reduces that hold using the
 lock price times the filled or released quantity. If the division rounded
@@ -294,24 +304,14 @@ slippage. For example, cancelling a 1 USD buy at a lock price of 3 can
 leave `0.0000000000000000000000000001` USD held. Check the resulting
 balances when [reconciling](Balance-Reconciliation) the account.
 
-A market order is different, because its price is derived from market data
-rather than supplied. When no order price is present and the policy carries a
-market-data bundle, the order is rejected before any reservation is attempted if
-that derivation cannot produce a price. `MarkPriceUnavailable` covers the
-inputs that are absent: an unregistered instrument, no usable quote at all, a
-quote that is stale, or a quote missing the field the pricing source needs.
-`OrderValueCalculationFailed` covers the inputs that are present but
-unusable: a pricing field of zero or below, and a price left at zero or below
-once slippage is applied. In [limit-only mode](#limit-only-mode-default) there
-is no bundle at all, so the same priceless order is rejected earlier with
-`UnsupportedOrderType`. Drop copy never takes this path at all: a historical
-order replayed without its own price is rejected with `MissingRequiredField`
-rather than priced from the current market - see
-[Funds Limit Mode](#funds-limit-mode).
-
-Both forms compose with limit and market orders alike, and the sign of the price
-is honoured throughout (a negative price flips which leg actually carries the
-reservation).
+**A venue can fill more units than the reservation projected.** For a
+230 USD market buy at a mark of 200 with 1500 bps of slippage, the lock
+price is 230. Spot Funds holds 230 USD and projects one unit. If the venue
+spends the full 230 USD at 200, it fills 1.15 units. The final report
+has zero remaining reserved quantity. The engine deducts 264.50 USD from
+`held` and 1.15 units from `incoming`. Starting from empty buckets, this
+leaves −34.50 USD held and −0.15 units incoming, even with exact division.
+Report the actual fill and reconcile both buckets with the venue.
 
 ## Holdings Lifecycle
 

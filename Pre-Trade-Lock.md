@@ -10,13 +10,13 @@ assumptions it accepted the order under.
 
 The lock preserves the price used for admission. The host must also retain
 the reserved quantity and track cumulative fills. For monetary orders, see
-[rounding during reconciliation](Spot-Funds#order-sizing).
+[rounding and fills above the reserved quantity](Spot-Funds#order-sizing).
 
 ## Why It Matters
 
 - **One price throughout the order.** A later quote cannot change the
-  price used to release or consume a hold. Rounding the quantity of a buy
-  sized by volume can still leave a positive or negative residual in
+  price used to release or consume a hold. For a buy sized by volume,
+  rounding or a fill above the reserved quantity can leave a nonzero
   settlement `held`.
 - **Crash-safe by design.** The lock is a small, self-contained value with a
   compact wire format. Persist it next to the order and a restart loses nothing:
