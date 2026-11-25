@@ -118,8 +118,7 @@ Rounded constructors accept wider decimal strings, including scientific
 notation. They round once at the requested scale and remove trailing zeroes
 only as needed to fit the result. A result that still exceeds the limits
 raises an error. For example, rounding `0.0099999999999999999999999999999`
-down to two places gives `0.00`. For binary floating-point inputs, the
-rounded factories use the shortest decimal text that recovers the input.
+down to two places gives `0.00`.
 
 The C decimal payload can carry a signed 128-bit coefficient and a
 non-negative scale. Rounded constructors use both before applying the
@@ -143,14 +142,17 @@ Python behavior:
 
 - Decimal-based `param` types behave like `decimal.Decimal` with domain-type
   safety: arithmetic works only between operands of the same type.
-- Constructors accept `Decimal`, `str`, `int`, or `float`.
+- Constructors and money arguments accept an instance of the same money type,
+  `Decimal`, `str`, or an integer. `bool` and `float`, including subclasses,
+  raise `TypeError`.
 - The `.decimal` property returns the underlying `decimal.Decimal` for
   cross-type computations or standard-library interop.
 - `str(value)` produces the canonical decimal string.
 - Unsupported input types raise `TypeError`. Numeric validation errors raise
   `ParamError`. Compare its `code` with a `param.ParamErrorCode` member.
 - A constructor accepts integers through `__index__`. It never implicitly
-  calls a foreign object's `__float__`. Use `from_float` for that conversion.
+  calls a foreign object's `__float__`.
+- Arithmetic operands cannot be `float`: `price * 1.5` raises `TypeError`.
 - `from_decimal_rounded` accepts a finite `Decimal` directly, even when it
   has more than 28 fractional digits.
 
@@ -160,8 +162,7 @@ JS behavior:
   `TypeError` before the operation changes the target object.
 - `fromString` is the lossless constructor for decimal input, and `toString()`
   returns the canonical exact value.
-- `fromInt` accepts exact integer input, including `bigint`; `fromFloat` is an
-  explicit convenience for an IEEE-754 boundary value.
+- `fromInt` takes a `bigint`.
 - Checked construction and arithmetic raise typed `ParamError` / value-error
   subclasses with stable `code`, `param`, and optional `input` fields.
 - Rounded factories accept the `RoundingStrategy` string union or a value from
@@ -169,8 +170,9 @@ JS behavior:
 
 C++ behavior:
 
-- `FromString` is the exact constructor for monetary input; `FromDouble` is for
-  boundary adapters where floating-point input is unavoidable.
+- `FromString` is the exact constructor for monetary input. Integer factories
+  and integer arithmetic operands reject floating-point arguments at compile
+  time.
 - Construction and checked arithmetic throw `openpit::Error`; `Code()` carries
   the native parameter error code when one is available.
 - Rounded constructors accept an explicit `openpit::param::RoundingStrategy`.
@@ -209,8 +211,16 @@ type DecimalInput = string | number | bigint;
 
 - `string` is the recommended, lossless form (`"100.50"`, `"0.00847000"`).
 - `bigint` is safe for exact integer values.
-- `number` is an IEEE-754 double and is accepted only as a convenience for
-  small exact integers. **Never use `number` for fractional money.**
+- `number` is accepted only as a safe integer, with absolute value at most
+  `Number.MAX_SAFE_INTEGER`. A fractional or non-finite number throws
+  `TypeError`; an integer outside the safe range throws `RangeError`.
+
+These rules apply to money constructors and money fields. Use strings for
+fractional money.
+
+The scalar operands of `mul`, `div`, and `mod` accept only a safe-integer
+`number` or a signed 64-bit `bigint`; strings raise `TypeError` and fractional
+scaling is unsupported.
 
 Value types are constructed from `DecimalInput` and serialize back to a decimal
 string; they never return a raw `number` for money.
@@ -352,7 +362,7 @@ from decimal import Decimal
 asset = openpit.param.Asset("AAPL")
 quantity = openpit.param.Quantity("10.5")
 price = openpit.param.Price(185)
-pnl = openpit.param.Pnl(-12.5)
+pnl = openpit.param.Pnl("-12.5")
 
 # Domain types with exact decimal semantics.
 assert asset == "AAPL"

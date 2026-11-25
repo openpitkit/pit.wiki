@@ -538,8 +538,8 @@ order = openpit.Order(
         instrument=openpit.Instrument("AAPL", "USD"),
         account_id=openpit.param.AccountId.from_int(99224416),
         side=openpit.param.Side.BUY,
-        trade_amount=openpit.param.TradeAmount.quantity(100.0),
-        price=openpit.param.Price(185.0),
+        trade_amount=openpit.param.TradeAmount.quantity("100"),
+        price=openpit.param.Price("185"),
     ),
 )
 
@@ -1017,7 +1017,7 @@ let order = OrderOperation {
     account_id: AccountId::from_u64(99224416),
     side: Side::Buy,
     trade_amount: TradeAmount::Quantity(
-        Quantity::from_f64(100.0)?,
+        Quantity::from_str("100")?,
     ),
     price: Some(Price::from_str("185")?),
 };
