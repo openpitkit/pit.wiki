@@ -1089,8 +1089,8 @@ import openpit
 
 class ReserveThenValidatePolicy(openpit.pretrade.Policy):
     def __init__(self) -> None:
-        self._reserved = openpit.param.Volume(0.0)
-        self._limit = openpit.param.Volume(50.0)
+        self._reserved = openpit.param.Volume("0")
+        self._limit = openpit.param.Volume("50")
 
     @property
     def name(self) -> str:
@@ -1107,7 +1107,7 @@ class ReserveThenValidatePolicy(openpit.pretrade.Policy):
         # We apply it eagerly because downstream logic wants to observe the
         # tentative state immediately.
         prev_reserved = self._reserved
-        next_reserved = openpit.param.Volume(100.0)
+        next_reserved = openpit.param.Volume("100")
         self._reserved = next_reserved
 
         rollback = openpit.Mutation(

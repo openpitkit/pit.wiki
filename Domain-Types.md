@@ -98,6 +98,10 @@ integration exposes two equivalent fields, `quantity` and `volume`.)
 | Maximum | `3000x` |
 | Step | `0.1x` |
 
+Leverage accepts multiples of `0.1` in this range. For example, `1.2` is
+valid and `1.26` fails. In the native payload, zero denotes an absent
+optional multiplier.
+
 ## Numeric Behavior
 
 Decimal-based types store a sign, a 96-bit unsigned coefficient up to
@@ -107,8 +111,18 @@ capacity. Up to 29 significant decimal digits fit only when the coefficient
 stays within that maximum; increasing the scale reduces the maximum magnitude.
 Strict string constructors refuse inputs beyond these precision or range limits
 through each binding's validation errors instead of rounding. In Rust, this is
-`openpit::param::Error::InvalidFormat`, carrying the parameter kind and original
-input.
+`openpit::param::Error::InvalidFormat`, carrying the parameter kind and up to
+64 characters of input followed by `...` for a longer value.
+
+Rounded constructors accept wider decimal strings, including scientific
+notation. They round once at the requested scale and remove trailing zeroes
+only as needed to fit the result. A result that still exceeds the limits
+raises an error. For example, rounding `0.0099999999999999999999999999999`
+down to two places gives `0.00`.
+
+The C decimal payload can carry a signed 128-bit coefficient and a
+non-negative scale. Rounded constructors use both before applying the
+storage limits. Use a string for a larger coefficient.
 
 Go behavior:
 
@@ -116,24 +130,40 @@ Go behavior:
 - `errors.Is` classifies validation and arithmetic failures through the
   `param.Err*` sentinels.
 - Rounded constructors accept an explicit `param.RoundingStrategy`.
+- The zero value of `optional.Bool` is unset. Use `optional.False` to send
+  an explicit false flag. Getters and snapshots return an error for an
+  invalid native flag, direction, position mode or leverage.
+- Check the errors from `Side.Sign`, `Side.Opposite` and
+  `PositionSide.Opposite` before using a direction. The position size
+  projections `OpenQuantity` and `CloseQuantity` also return an error.
 - String constructors and `String()` preserve exact decimal values.
 
 Python behavior:
 
 - Decimal-based `param` types behave like `decimal.Decimal` with domain-type
-  safety: arithmetic works only between operands of the same type.
-- Constructors accept `Decimal`, `str`, `int`, or `float`.
+  safety: `+` and `-` take an operand of the same type, and `*`, `/` and `%`
+  take an `int` scalar other than `bool`.
+- Constructors and money arguments accept an instance of the same money type,
+  `Decimal`, `str`, or an integer. `bool` and `float`, including subclasses,
+  raise `TypeError`.
 - The `.decimal` property returns the underlying `decimal.Decimal` for
   cross-type computations or standard-library interop.
 - `str(value)` produces the canonical decimal string.
-- Invalid inputs raise `ValueError`.
+- Unsupported input types raise `TypeError`. Numeric validation errors raise
+  `ParamError`. Compare its `code` with a `param.ParamErrorCode` member.
+- A constructor accepts integers through `__index__`. It never implicitly
+  calls a foreign object's `__float__`.
+- Arithmetic operands cannot be `float`: `price * 1.5` raises `TypeError`.
+- `from_decimal_rounded` accepts a finite `Decimal` directly, even when it
+  has more than 28 fractional digits.
 
 JS behavior:
 
+- Pass primitive strings, numbers and booleans. A wrong type raises
+  `TypeError` before the operation changes the target object.
 - `fromString` is the lossless constructor for decimal input, and `toString()`
   returns the canonical exact value.
-- `fromInt` accepts exact integer input, including `bigint`; `fromFloat` is an
-  explicit convenience for an IEEE-754 boundary value.
+- `fromInt` takes a `bigint`.
 - Checked construction and arithmetic raise typed `ParamError` / value-error
   subclasses with stable `code`, `param`, and optional `input` fields.
 - Rounded factories accept the `RoundingStrategy` string union or a value from
@@ -141,8 +171,9 @@ JS behavior:
 
 C++ behavior:
 
-- `FromString` is the exact constructor for monetary input; `FromDouble` is for
-  boundary adapters where floating-point input is unavoidable.
+- `FromString` is the exact constructor for monetary input. Integer factories
+  and integer arithmetic operands reject floating-point arguments at compile
+  time.
 - Construction and checked arithmetic throw `openpit::Error`; `Code()` carries
   the native parameter error code when one is available.
 - Rounded constructors accept an explicit `openpit::param::RoundingStrategy`.
@@ -150,6 +181,9 @@ C++ behavior:
 Rust behavior:
 
 - Checked arithmetic returns `Result<_, openpit::param::Error>`.
+- With `serde`, use strings for fractional values and integers beyond the
+  64-bit range. Floating-point tokens are rejected because a decoder can
+  lose significant digits before validation.
 - Rounded constructors accept an explicit `RoundingStrategy`.
 - `Price::calculate_volume(quantity)` and `Quantity::calculate_volume(price)`
   compute absolute notional as `|price| × quantity`.
@@ -178,8 +212,16 @@ type DecimalInput = string | number | bigint;
 
 - `string` is the recommended, lossless form (`"100.50"`, `"0.00847000"`).
 - `bigint` is safe for exact integer values.
-- `number` is an IEEE-754 double and is accepted only as a convenience for
-  small exact integers. **Never use `number` for fractional money.**
+- `number` is accepted only as a safe integer, with absolute value at most
+  `Number.MAX_SAFE_INTEGER`. A fractional or non-finite number throws
+  `TypeError`; an integer outside the safe range throws `RangeError`.
+
+These rules apply to money constructors and money fields. Use strings for
+fractional money.
+
+The scalar operands of `mul`, `div`, and `mod` accept only a safe-integer
+`number` or a signed 64-bit `bigint`; strings raise `TypeError` and fractional
+scaling is unsupported.
 
 Value types are constructed from `DecimalInput` and serialize back to a decimal
 string; they never return a raw `number` for money.
@@ -321,7 +363,7 @@ from decimal import Decimal
 asset = openpit.param.Asset("AAPL")
 quantity = openpit.param.Quantity("10.5")
 price = openpit.param.Price(185)
-pnl = openpit.param.Pnl(-12.5)
+pnl = openpit.param.Pnl("-12.5")
 
 # Domain types with exact decimal semantics.
 assert asset == "AAPL"
@@ -511,8 +553,14 @@ assert_eq!(PositionSide::Long.opposite(), PositionSide::Short);
 
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
-fromMultiplier := param.NewLeverageFromUint16(100)
-fromFloat := param.NewLeverageFromFloat32(100.5)
+fromMultiplier, err := param.NewLeverageFromUint16(100)
+if err != nil {
+    panic(err)
+}
+fromFloat, err := param.NewLeverageFromFloat32(100.5)
+if err != nil {
+    panic(err)
+}
 
 if fromMultiplier.Value() != 100.0 {
     panic("unexpected fromMultiplier value")

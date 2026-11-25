@@ -71,7 +71,8 @@ building.
 - **Position limits** - optionally cap how far an order may push an account's
   worst-case position in an asset, long or short, working orders included;
   each limit carries a rule mode. See
-  [Position Limit](#position-limit).
+  [Position Limit](#position-limit). A separate [short limit](#short-limit)
+  can permit a sale beyond inventory without disabling the cash check.
 - **Negative and zero explicit prices** - negative prices are handled,
   including the rare cases where a sell *reserves* settlement instead of
   acquiring it. An ordinary Buy or Sell volume order at an explicit zero price
@@ -373,11 +374,21 @@ The policy moves funds between buckets across the order lifecycle:
    - settlement (USD): 4 × 100 = 400 released from `held` back to `available`.
    - base (AAPL): `incoming` reduced by 4 (the unfilled remainder).
 
+A fill or a release never takes `held` or `incoming` below zero: each drains
+at most what the field holds. A fill larger than what the slot reserved - a
+volume order filled for more units than it reserved, or a fill of an order the
+engine never reserved - takes the rest of the outflow from `available`, and a
+fill the slot never projected leaves `incoming` at zero. The position
+`available + held` still moves by exactly what was filled. A sell of 10 that
+the engine never reserved, filled from an empty slot, leaves `available` at -10
+and `held` at 0.
+
 Each step emits one outcome entry per asset it moved, in a fixed order: a buy
 emits settlement then underlying, a sell underlying then settlement. A leg that
-moves neither `held` nor `incoming` is a clean no-op - no holdings slot is
-created and no entry is emitted for it - so consume the entries a result
-actually carries rather than expecting one per instrument leg.
+moves none of `available`, `held` and `incoming` is a clean no-op - no
+holdings slot is created and no entry is emitted for it - so consume the entries
+a result actually carries rather than expecting one per instrument leg. A fill
+the engine never reserved moves only `available` and still emits its entries.
 
 For an order cleared to send, `commit` the reservation once the order is
 accepted downstream, or `rollback` if submission fails. For a reviewed order,
@@ -435,8 +446,9 @@ prices).
 
 The policy never invents funds. Initial balances are loaded exclusively through
 the [account adjustment](Account-Adjustments) pipeline. A missing holdings slot
-is treated as zero, so under Enforce an unseeded account cannot buy or sell
-anything; under TrackOnly its orders pass and `available` goes negative.
+starts at zero. In Enforce mode, buying for cash requires funding, and selling
+beyond inventory requires a [short limit](#short-limit). In TrackOnly mode
+the funds check allows a negative `available` balance.
 Under a [review funds limit mode](#funds-limit-mode), a shortfall produces a
 review mark instead.
 
@@ -445,7 +457,10 @@ adjustment to move it. Manager-initiated `held` adjustments are allowed to go
 negative to model a venue-side shortfall: a negative `held` is added to
 `available` to give net spendable, so a `held` of -2000 against an `available`
 of 2000 leaves nothing spendable. A positive `held` is ordinary reserved money
-and does not add to what a new order may commit.
+and does not add to what a new order may commit. An adjustment is the only way
+`held` or `incoming` becomes negative: execution reports stop at zero. A
+[position limit](#position-limit) on the asset treats a negative value as an
+undefined projection.
 
 An adjustment may carry its own `balance`, `held`, and `incoming` bounds. Each
 field is applied first and then checked against the bounds that arrived with it;
@@ -1170,7 +1185,9 @@ engine.execute_pre_trade(order)?.commit();
 
 By default the policy operates in **Enforce** mode: a reservation that would
 exceed spendable funds is rejected with `InsufficientFunds` before
-any state changes. Switching to **TrackOnly** disables that gate. Every order
+any state changes. A [short limit](#short-limit) replaces this check only on
+the underlying leg of a sale. Switching to **TrackOnly** disables the funds
+gate. Every order
 passes the solvency check - the reservation is recorded as normal, `held`
 grows, and `available` may go negative. The account is never blocked for
 insufficiency; arithmetic overflow is still an error.
@@ -1256,15 +1273,15 @@ for code examples.
 A position limit caps an account's worst-case position in one asset on the side
 each order moves it toward. Each `(account, asset, rule mode)` key has a
 non-negative quantity `L`. The projection starts from the slot's recorded
-`available + held`, a negative `held` included, and adds the order's own net
-effect on the asset. Working orders count through what they reserved:
+`available + held` and adds the order's own net effect on the asset. Working
+orders count through what they reserved:
 
 - An order that raises the position is checked on the long side, with the
-  slot's open positive `incoming` added, and breaches the limit when that
-  projection goes above `L`.
+  slot's open `incoming` added, and breaches the limit when that projection
+  goes above `L`.
 - An order that lowers the position is checked on the short side, with the
-  slot's open positive `held` subtracted, and breaches the limit when that
-  projection goes below `-L`.
+  slot's open `held` subtracted, and breaches the limit when that projection
+  goes below `-L`.
 
 The bound is inclusive and exact-decimal, and only the side the order moves
 toward is checked - the limit is not a symmetric bound on the position. A zero
@@ -1280,6 +1297,31 @@ equals its settlement asset, the order's net effect on that asset is judged
 once. A position the policy has never seen is zero. The projection reads the
 holdings slot as recorded, so an account adjustment that rewrites `held` or
 `incoming` is authoritative for the next check.
+
+Execution reports never make `held` or `incoming` negative, so a negative value
+was written by an account adjustment, and the policy cannot tell how much of it
+belongs to working orders. Until an adjustment brings it back to zero or above,
+the projection of that side is undefined: an order moving the position toward
+it breaches every configured limit, each in its own mode, with
+`PositionLimitExceeded` and the reason `position projection undefined`. Orders
+moving the other way are checked as usual. For example, `available` 1 and
+`held` -1 with a short limit of 10 reject a sell of 10. Taken at face value,
+sells of 10 and then 1 would both pass: the open sell of 10 absorbs the
+residual, and once both fill the position is -11. The same applies to a rerun
+with `already_held` when another order's larger fill already drained part of
+this order's reservation.
+
+The limit does not close these gaps:
+
+- An adjustment that lowers `held` or `incoming` below what working orders
+  reserved, but not below zero, loosens the limit without the policy noticing.
+  With a sell of 5 working, an adjustment of `held` to 2 lets a further sell of
+  4 through beyond the limit. Not making such an adjustment is the caller's
+  obligation.
+- A fill larger than its own order's reservation drains the excess from the
+  reservations of other working orders in the same slot, so until those orders
+  close the projection under-counts them by that excess. A volume buy is sized
+  at the reservation price, so a fill at a better price can also end above `L`.
 
 A `Reject` limit and a review limit can coexist on the same `(account, asset)`;
 each is evaluated independently. A `Reject` limit's breach rejects the order
@@ -1307,9 +1349,66 @@ the other modes untouched. A change applies from the next order and does not
 re-evaluate open reservations - see
 [Dynamic Policy Reconfiguration - Spot Funds: Position Limit](Dynamic-Policy-Reconfiguration#spot-funds-position-limit).
 
+## Short Limit
+
+Set a non-negative quantity `S` for one account, underlying asset, and rule
+mode to allow sales down to a projected position of `-S`. For example, with
+zero shares and a reject limit of 10, a sale of 10 shares can reserve all ten.
+Another sale of one share fails with `PositionLimitExceeded`. Filling four
+and cancelling the other six leaves a position of -4 and room to sell six.
+
+This limit replaces the inventory check on the sale. The settlement leg
+still follows the funds mode, including any cash due on a negative-price
+sale. A short limit on cash does not fund purchases. The engine does not
+check borrow availability, calculate margin or liquidate positions.
+
+### Short-Sale Proceeds
+
+The proceeds of the part of a sale that takes the position below zero are not
+free funds. The engine holds them apart, per asset and settlement currency,
+and only covering that short releases them. Selling 10 shares at 100 from a
+position of 4 credits 400 to available cash and holds 600 for the short of 6.
+
+A buy within the open short is never refused for funds. It releases the share
+of the held proceeds that matches the covered quantity: covering 3 of 6 shares
+releases half, and the last cover releases whatever is left. The difference
+between the cover's cost and the released share settles in available cash. A
+cheaper cover leaves the gain there; a dearer one takes the shortfall from it,
+even below zero. Only the part of a buy beyond the open short needs available
+cash. A cover settling in another currency is paid from that currency's cash,
+while the held proceeds are released in their own currency.
+
+While available cash in a settlement currency is negative, a new short sale
+settling in it fails with `ShortSaleRestriction` in the order's funds mode:
+rejected in Enforce, marked in the review modes and allowed in TrackOnly.
+Ordinary buys in that currency fail the funds check as usual. A working cover
+holds its whole cost, so available cash can stay negative until it fills. An
+instrument that settles in its own underlying asset holds no proceeds apart.
+
+Every change of the held proceeds is reported on the shorted asset's outcome
+entry as `short proceeds`: the currency, a signed `delta` and an `absolute`
+amount. When one operation changes the proceeds in several currencies, the
+first currency rides on the asset's entry and each further one on an extra
+entry for the same asset that carries only this field. A balance
+[account adjustment](Account-Adjustments) on the shorted asset corrects the
+held proceeds in one currency, as an absolute value or a delta. It is
+rejected when the result would be negative or would leave proceeds held for an
+asset that is not short. Account retirement refuses while proceeds are held.
+
+The [position projection](#position-limit) counts working sales. Where both
+limits apply, the smaller depth wins for that rule mode. The position limit
+still applies on the long side. Modes are independent. In TrackOnly a
+configured short limit still applies. Zero forbids a new short in reject
+mode. Clearing every short limit for the asset restores its ordinary funds
+check, so in Enforce a sale beyond inventory fails with `InsufficientFunds`.
+
+See [runtime configuration](Dynamic-Policy-Reconfiguration#spot-funds-short-limit)
+for the calls in each language.
+
 ## Rule Mode by Binding
 
-Position limits and P&L barriers accept `Reject`, `ReviewWithHold`, and
+Position limits, short limits and P&L barriers accept `Reject`,
+`ReviewWithHold`, and
 `ReviewWithoutHold`. See [Review Mode](Review-Mode#rule-modes) for each
 binding's constants and the case-sensitive Python and JavaScript strings.
 

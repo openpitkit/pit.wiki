@@ -74,6 +74,9 @@ against it:
   With a negative lock price, a sell also consumes settlement `held` instead of
   settlement `incoming`, while a buy consumes no settlement `held`.
 
+  A fill consumes `held` and `incoming` only down to zero and takes the rest
+  of an outflow from `available`.
+
 - On any report that is final and carries a non-zero
   `remaining_reserved_quantity`, a release runs in addition to any fill on the
   same report. For a non-negative lock price:
@@ -90,9 +93,9 @@ against it:
 
 Like the lock, `remaining_reserved_quantity` is required input on every
 execution report. The caller calculates and supplies
-`remaining_reserved_quantity`; the engine releases exactly that quantity from
-the reservation on finalization. It is not the venue-reported remaining order
-quantity (FIX `LeavesQty`).
+`remaining_reserved_quantity`; the engine releases that quantity from the
+reservation on finalization, up to what `held` and `incoming` still hold. It is
+not the venue-reported remaining order quantity (FIX `LeavesQty`).
 It is always a quantity of the instrument's underlying asset, never a
 settlement or money amount, including for volume orders sized at the lock
 price during reservation. Supply the greater of zero and the reserved quantity
@@ -610,6 +613,10 @@ MessagePack  91 91 a3 31 38 35         // 6 bytes (hex)
 CBOR         81 81 63 31 38 35         // 6 bytes (hex)
 ```
 
+Use a self-describing format such as JSON, MessagePack or CBOR. The encoder
+writes each price as exact decimal text. The decoder rejects floating-point
+price tokens because they may have lost significant digits.
+
 Persist the lock with its order and verify the source and integrity of the
 record before decoding it. A decoded lock does not prove that the price
 belongs to that order. Keep untrusted input out of the binary decoders.
@@ -631,7 +638,8 @@ belongs to that order. Keep untrusted input out of the binary decoders.
   `lock.ToMsgpack()` / `PreTradeLock::FromMsgpack(bytes)`,
   `lock.ToCbor()` / `PreTradeLock::FromCbor(bytes)`.
 - **Rust** - with the `serde` feature, the lock implements `Serialize` and
-  `Deserialize`. Use a compatible serializer such as `serde_json`.
+  `Deserialize`. Use a self-describing serializer such as `serde_json`:
+  decoding prices requires `deserialize_any` support.
 - **C** - use `openpit_pretrade_pre_trade_lock_to_json` and
   `openpit_create_pretrade_pre_trade_lock_from_json`. The binary functions
   use the same names ending in `_msgpack` or `_cbor`. Release each returned
