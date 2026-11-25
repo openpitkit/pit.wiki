@@ -27,8 +27,10 @@ Three engine surfaces return position outcomes, all carrying the same
   from `reservation`.
 
 Each outcome entry names one `asset` and exposes an optional `balance`, `held`,
-and `incoming` amount. A field is present only when it changed. Every present
-amount carries both `delta` and `absolute`.
+and `incoming` amount. A shorted asset's entry may also carry the
+[short-sale proceeds](Spot-Funds#short-sale-proceeds) held for it, with their
+currency. A field is present only when it changed. Every present amount carries
+both `delta` and `absolute`.
 
 ### The reservation outcome is provisional
 
@@ -56,13 +58,18 @@ that changes how you reconcile it:
   the acquired asset crediting `available`); it also reports `incoming` coming
   back down on the acquiring leg. A final report releases the reservation
   remainder the caller supplies on it, and reports that the same way. Those are
-  separate outcomes you reconcile normally.
+  separate outcomes you reconcile normally. The deltas are what the slot
+  actually moved: a fill or release drains `held` and `incoming` only down to
+  zero, so when a fill's outflow exceeds what the slot still holds, it reports
+  a `held` decrease of only what was there and takes the rest from
+  `available`. A fill with no reservation behind it moves `available` alone
+  and still reports that movement.
 - **`incoming` never gates funds.** It does not factor into spendable capacity
   (`available + min(held, 0)`), so it never affects a funds decision. It gates
   orders only through a configured
-  [position limit](Spot-Funds#position-limit), which counts open positive
-  `incoming` on the long side. Track it for position-awareness, but do not use
-  it to compute available-to-spend.
+  [position limit](Spot-Funds#position-limit), which counts open `incoming` on
+  the long side and treats a negative one as undefined. Track it for
+  position-awareness, but do not use it to compute available-to-spend.
 
 If your durable ledger tracks only *settled* balances and leaves the
 `held`/`available` split to the engine, you can ignore the reservation outcome
@@ -388,7 +395,8 @@ Keep the durable copy in your own database and reconcile it with deltas:
    persisted balance from your database and apply it through the
    [account adjustment](Account-Adjustments) pipeline. The engine and your store
    start aligned. Replay **all** of `available`, `held`, and `incoming`, not
-   just spendable funds - and for any order still working at shutdown, also
+   just spendable funds, plus the short-sale proceeds held for every open
+   short - and for any order still working at shutdown, also
    reload its persisted [pre-trade lock](Pre-Trade-Lock) so its fills still
    reconcile. See [Pre-Trade Lock → Surviving a Restart](Pre-Trade-Lock#surviving-a-restart).
 2. **On every settled outcome, apply the delta.** For each

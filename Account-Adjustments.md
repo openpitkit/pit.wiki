@@ -22,6 +22,9 @@ Typical examples:
   numeric PnL or an explicit `Halted` reason. It carries no asset.
 - A balance operation may also replace the realized-PnL state for its asset
   slot with a numeric PnL or an explicit `Halted` reason.
+- A balance operation may also correct the
+  [short-sale proceeds](Spot-Funds#short-sale-proceeds) held for its asset's
+  open short, in one currency, with an absolute value or a delta.
 
 Balance and position operations may include optional amount and bounds groups:
 
