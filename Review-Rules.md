@@ -471,11 +471,11 @@ int main() {
 
 ### Rust
 
-<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
-
 A review mode needs the order-review reader: call `with_order_review()` on the
 builder, as in
 [Review Mode](Review-Mode#enabling-the-order-review-reader-in-rust).
+
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 
 ```rust
 use openpit::param::{AccountGroupId, AccountId, Asset, Price, Quantity, Side, TradeAmount};

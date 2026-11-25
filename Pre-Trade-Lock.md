@@ -8,16 +8,16 @@ from the moment it passes pre-trade to the final execution report, and it is
 what lets the engine release or consume the reserved funds using the very same
 assumptions it accepted the order under.
 
-Without it, post-trade reconciliation is guesswork. With it, every fill,
-partial, and cancel reconciles to the cent against what was actually reserved -
-deterministically, across process restarts, across machines.
+The lock preserves the price used for admission. The host must also retain
+the reserved quantity and track cumulative fills. For monetary orders, see
+[rounding during reconciliation](Spot-Funds#order-sizing).
 
 ## Why It Matters
 
-- **Reconciliation that can't drift.** The amount released on a cancel or
-  consumed on a fill is computed from the price the order was *reserved* at, not
-  re-derived later from a live quote that has since moved. Held funds always net
-  back to zero.
+- **One price throughout the order.** A later quote cannot change the
+  price used to release or consume a hold. Rounding the quantity of a buy
+  sized by volume can still leave a positive or negative residual in
+  settlement `held`.
 - **Crash-safe by design.** The lock is a small, self-contained value with a
   compact wire format. Persist it next to the order and a restart loses nothing:
   the engine reconciles the order exactly as the pre-restart process would have.
@@ -42,10 +42,10 @@ price under the default group.
 For [Spot Funds](Spot-Funds), the recorded price is the **effective settlement
 price** the order was reserved at:
 
-- A **buy** records its lock price. The policy held `price × quantity` of the
-  settlement asset, and it must release or consume that exact amount as the
-  order fills. It also reserves the base asset quantity as `incoming`, which
-  the fill reduces by the filled quantity.
+- A **buy** at a positive price holds `price × quantity` of the settlement
+  asset for a quantity order or the declared volume for a volume order.
+  Fills reduce settlement `held` by `lock_price × filled_quantity` and
+  reduce base `incoming` by the filled quantity.
 - A **sell** also records its lock price. Every accepted sell has a resolvable
   price (a sell with no order price and no market-data price is rejected at
   pre-trade). The policy reserves the underlying asset as `held` and records

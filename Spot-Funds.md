@@ -258,8 +258,7 @@ average entry price of that slot is cleared.
 
 ## Order Sizing
 
-An order's size can be expressed two ways, and the policy reserves the correct
-funds for either:
+An order can specify a quantity or a volume.
 
 - **By quantity** (`TradeAmount::Quantity`) - a number of instrument units. This
   is the familiar "buy 10 AAPL" form.
@@ -285,6 +284,15 @@ settlement leg is an outflow. An explicit zero price is rejected with
 copy is the sole exception: a historical volume order carrying its own zero
 price derives `Quantity::ZERO`, records empty reservation and incoming legs,
 and records a zero lock price.
+
+**Rounding on buys by volume.** At a positive price, Spot Funds holds the
+declared volume. A fill or final cancellation reduces that hold using the
+lock price times the filled or released quantity. If the division rounded
+the quantity, settlement `held` can retain a small positive or negative
+balance. This also applies to a market buy at the effective price after
+slippage. For example, cancelling a 1 USD buy at a lock price of 3 can
+leave `0.0000000000000000000000000001` USD held. Check the resulting
+balances when [reconciling](Balance-Reconciliation) the account.
 
 A market order is different, because its price is derived from market data
 rather than supplied. When no order price is present and the policy carries a

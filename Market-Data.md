@@ -7,16 +7,14 @@ they need a price. It is the data source the [spot funds](Spot-Funds) policy use
 to price market orders, and it can be passed to any policy that needs live
 quotes.
 
-The service is pull-based: it never calls back into producer or policy code. A
-producer writes the newest snapshot whenever it has one, and a reader gets
-the first selected result for each pair, account and resolution within an engine
-call, including
-unavailable or expired results. Applicable policies share that quote, so a fill
-and its fee use the same FX quote. Execute starts a fresh cache after pre-trade
-start. Reads outside engine calls observe current storage. Existing stale-FX
-acceptance and pre-trade expiration rules still apply.
-There are no callbacks, queues, or background
-threads.
+Producers publish snapshots. Readers pull them on demand. The service runs
+no background threads and sends no notifications. A read may call the
+[account group resolver](#resolving-the-account-group).
+
+Within one engine call, each service keeps the first lookup for each
+instrument, account and resolution, including unavailable and expired results.
+A fill and its fee share the same FX quote. Execute starts a fresh cache after
+pre-trade start. Reads outside engine calls observe current storage.
 
 Policy callbacks use the context's snapshotted operation account and group
 instead of resolving them again through public registries.
@@ -414,18 +412,29 @@ assert_eq!(service.resolve(&aapl), Some(aapl_id));
 
 ### Resolving the Account Group
 
-`account info` is consulted lazily: the group is read only when the per-account
-bucket misses and the selected mode still has a group tier to try. The answer is
-three-valued, not two-valued:
+A group can be needed to select the quote or to determine its TTL.
+Even an account-only read that finds an account quote needs the group when
+the instrument has no TTL for that account. The resolver must never call back
+into the same service, including through another handle. In Rust, C++, Go
+and Python, the service holds read guards while calling the resolver.
+Re-entry can deadlock a synchronized service or violate exclusive access
+in single-threaded mode.
+
+The resolver can give three answers.
 
 - **a group** - the group bucket (and the group TTL tier) is consulted;
-- **no group** - the account genuinely has none, so the lookup falls through to
-  the default bucket;
+- **no group** - skip the group tier. The default quote is eligible only
+  when the selected resolution allows it;
 - **could not be determined** - the accessor failed.
 
-The third case fails the whole read. It is never folded into "no group",
-because that would silently move the read onto the default bucket and skip
-every group-scoped rule and TTL override that should have applied.
+If resolution fails, abort the operation. Do not retry with another
+resolver in the same engine call. Reads share a cache for the entire call.
+
+**JavaScript policy callbacks.** When a lookup needs the account group,
+the current binding can cache the result of a preliminary read without
+the group. A policy can then receive the default quote instead of the
+group quote, or apply the wrong TTL. Avoid relying on group-specific
+quotes or lifetimes in JavaScript policy callbacks until this is fixed.
 
 How the failure is reported follows each language:
 
@@ -433,16 +442,17 @@ How the failure is reported follows each language:
   `*AccountGroupResolutionError` carrying the recovered panic value, or, when
   `AccountGroup` answers with an uninitialized `param.AccountGroupID`, an `Err`
   of `param.ErrUninitializedAccountGroupID`; `Service.GetOptional` yields
-  nothing.
+  nothing. The Go handle holds a read lock during the callback. Do not call
+  back into the service or close it from `AccountGroup`.
 - Python: the exception raised by the `account_group` attribute is re-raised by
   the lookup that asked for it.
-- JavaScript: a throwing `accountGroup` getter propagates out of the read, and
-  an `accountGroup` that is neither an `AccountGroupId` nor `null` is a
-  `TypeError`.
+- JavaScript propagates getter exceptions. An absent `accountGroup`,
+  `undefined` or `null` means no group. Any other value must be an
+  `AccountGroupId` or the read throws `TypeError`.
 - C++: an exception thrown by `AccountGroup()` is rethrown from `Service::Get`
   with its original type once the native frame has unwound.
-- Rust: the `AccountInfo` trait answers with `Option<AccountGroupId>` and has no
-  failure channel, so this case does not arise in the pure-Rust SDK.
+- Rust's `AccountInfo::group` returns `Option<AccountGroupId>`. Resolve
+  fallible inputs before the read and propagate any error to the caller.
 
 ## Targeted Fan-Out: `push for`
 

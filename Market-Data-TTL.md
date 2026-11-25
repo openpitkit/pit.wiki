@@ -16,22 +16,15 @@ effective lifetime. A source that observed a quote 20 ms ago publishes it with a
 20 ms source age; with a 50 ms lifetime, the quote is readable for only about
 30 ms after publication. Replaying an old quote therefore never makes it fresh.
 
-The service reads a quote and its effective TTL atomically, so one read cannot
-combine a quote from before publication with a lifetime set afterwards. TTL
-setters retain their existing meaning: they are the operator's instrument,
-account, group, and service-default controls, not a way to describe a quote's
-age. Once a quote reaches its effective time-to-live a read reports it as
-absent, even though the instrument stays registered. Publishing a new quote with
-its own source age restores visibility. An infinite time-to-live keeps the last
-quote visible until it is replaced or cleared.
+Selection and the instrument-specific TTL check use one snapshot. The
+[TTL cascade](#ttl-cascade) follows the reading account and its group.
+An expired quote stays in the selected bucket. The service reports expiration
+with the stale quote and stops there, even if a less specific bucket holds a
+fresh quote. Optional reads return no quote.
 
-The effective TTL for a read is resolved per `(instrument, account, group)` by a
-cascade of eight tiers - see [TTL Cascade](#ttl-cascade) for the full order.
-
-This matters for policy pricing: a policy that asks for a price gets nothing when
-the quote has gone stale, which is why the [spot funds](Spot-Funds) policy
-rejects a market order whose pricing quote is unavailable rather than trading on
-a stale price.
+[Spot Funds](Spot-Funds) rejects market orders that need an expired price.
+Accounting can still use the stale FX quote under its conversion rules.
+An infinite TTL keeps a quote current until it is replaced or cleared.
 
 <details>
 <summary>Go</summary>
