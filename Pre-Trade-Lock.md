@@ -603,8 +603,9 @@ MessagePack  91 91 a3 31 38 35         // 6 bytes (hex)
 CBOR         81 81 63 31 38 35         // 6 bytes (hex)
 ```
 
-Because the encoding only uses sequences, every self-describing serde format
-works - JSON (the canonical FFI exchange format), MessagePack, CBOR, and others.
+Persist the lock with its order and verify the source and integrity of the
+record before decoding it. A decoded lock does not prove that the price
+belongs to that order. Keep untrusted input out of the binary decoders.
 
 **Built-in codecs.** Each binding exposes ready-made encoders and decoders:
 
@@ -612,31 +613,46 @@ works - JSON (the canonical FFI exchange format), MessagePack, CBOR, and others.
   `msgpack.Marshaler`, and `cbor.Marshaler`, so `json.Marshal(lock)` and friends
   just work; or call `lock.MarshalJSON` / `pretrade.NewLockFromJSON`
   (`MarshalMsgpack` / `NewLockFromMsgPack`, `MarshalCBOR` / `NewLockFromCBOR`)
-  directly. `lock.Bytes()` / `pretrade.NewLockFromBytes` round-trip the
-  in-process representation used on execution reports.
+  directly. Use `lock.Bytes()` / `pretrade.NewLockFromBytes` only within
+  the same library build. Use a codec for durable storage.
 - **Python** - `lock.to_json()` / `Lock.from_json(text)`, `lock.to_msgpack()` /
   `Lock.from_msgpack(data)`, `lock.to_cbor()` / `Lock.from_cbor(data)`.
+- **JavaScript** - `lock.toJson()` / `Lock.fromJson(text)`,
+  `lock.toMsgpack()` / `Lock.fromMsgpack(data)`, and
+  `lock.toCbor()` / `Lock.fromCbor(data)`. Both binary codecs use `Uint8Array`.
 - **C++** - `lock.ToJson()` / `PreTradeLock::FromJson(text)`,
   `lock.ToMsgpack()` / `PreTradeLock::FromMsgpack(bytes)`,
   `lock.ToCbor()` / `PreTradeLock::FromCbor(bytes)`.
 - **Rust** - with the `serde` feature, the lock implements `Serialize` and
-  `Deserialize`, so `serde_json::to_string(&lock)` (or any serde format) works.
+  `Deserialize`. Use a compatible serializer such as `serde_json`.
+- **C** - use `openpit_pretrade_pre_trade_lock_to_json` and
+  `openpit_create_pretrade_pre_trade_lock_from_json`. The binary functions
+  use the same names ending in `_msgpack` or `_cbor`. Release each returned
+  string, byte buffer, or lock with the matching destroy function in
+  [the C reference](https://docs.openpit.dev/c-api/).
 
 **Bring your own format.** If you persist into a schema of your own, you do not
 need the built-in codecs at all. Iterate the lock's `(policy_group_id, price)`
 entries, store them in your columns/rows/protobuf, and rebuild the lock from
 those entries later:
 
-- **Go** - `lock.Entries()` returns `[]Entry{PolicyGroupID, Price}`;
-  `pretrade.NewLockFromEntries(entries)` rebuilds it.
+- **Go** - `lock.Entries()` returns `([]Entry, error)`. Rebuild with
+  `pretrade.NewLockFromEntries(entries)`. Check both errors.
 - **Python** - `lock.entries()` returns `(policy_group_id, price)` tuples;
   `openpit.pretrade.Lock(entries)` rebuilds it.
+- **JavaScript** - `lock.entries()` returns an array of
+  `[policyGroupId, price]` pairs. Rebuild with `new Lock(entries)`.
 - **C++** - `lock.Entries()` returns `std::vector<LockEntry>` where each entry
   carries `policyGroupId` and `price`; `PreTradeLock::PushMany(entries)`
   rebuilds a lock from those entries.
 - **Rust** - `lock.entries()` yields `(PolicyGroupId, Price)`;
   `PreTradeLock::from_entries(...)` (or `.collect()`) rebuilds it. This is the
   path shown in the Rust example above, and it needs no feature flag.
+- **C** - `openpit_pretrade_pre_trade_lock_entries` returns an owned
+  snapshot. Its `openpit_pretrade_pre_trade_lock_entries_view` is valid only
+  while that snapshot lives. Rebuild with
+  `openpit_create_pretrade_pre_trade_lock_from_entries` and release the
+  snapshot with `openpit_destroy_pretrade_pre_trade_lock_entries`.
 
 A lock rebuilt from entries is identical to one decoded from JSON - the engine
 treats them the same on the execution report.
