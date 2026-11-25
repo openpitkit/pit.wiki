@@ -142,7 +142,7 @@ Python behavior:
 
 - Decimal-based `param` types behave like `decimal.Decimal` with domain-type
   safety: `+` and `-` take an operand of the same type, and `*`, `/` and `%`
-  take an `int` scalar.
+  take an `int` scalar other than `bool`.
 - Constructors and money arguments accept an instance of the same money type,
   `Decimal`, `str`, or an integer. `bool` and `float`, including subclasses,
   raise `TypeError`.
