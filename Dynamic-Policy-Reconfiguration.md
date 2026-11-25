@@ -1664,39 +1664,40 @@ next order and does not re-evaluate open reservations.
 
 ## Spot Funds: Short Limit
 
-A [short limit](Spot-Funds#short-limit) is independent of the position limit.
-Both use the same account, asset, mode, quantity and clearing conventions.
-For instance, to allow sales of up to ten shares beyond inventory on a
-running JavaScript engine, use the policy name and the account being traded.
+A [short limit](Spot-Funds#short-limit) is independent of the position limit
+and uses the same account, asset, mode, quantity and clearing conventions. No
+binding's builder takes one; the bindings pin, replace, or clear one at
+runtime per `(account, asset, mode)`:
 
-```typescript
-engine.configure().spotFunds(name, {
-  shortLimits: [{ accountId, asset: "AAPL", limit: "10" }],
-});
-```
+- **Go**: `engine.Configure().SpotFundsShortLimit(name, accountID, asset,
+  mode, limit)` with `mode reject.RuleMode`; `optional.None` clears only that
+  mode.
+- **Python**: `engine.configure().spot_funds(name, short_limits=[...])` with
+  `SpotFundsPositionLimitEntry` items; each entry carries `mode: RuleMode | None`
+  and requires `limit`. `limit=None` clears only that mode.
+- **JavaScript**: `engine.configure().spotFunds(name, {
+  shortLimits: [...] })` with `SpotFundsPositionLimitEntry` items; each entry
+  has `mode?: RuleMode | null` and requires `limit`. `limit: null` clears only
+  that mode.
+- **C++**: `engine.Configure().SpotFundsShortLimit(name, accountId, asset,
+  mode, limit)` with `reject::RuleMode mode`; `std::nullopt` clears only that
+  mode.
+- **C**: `openpit_engine_configure_spot_funds_short_limit` takes `mode` of
+  type `OpenPitPretradeRuleMode` immediately after `asset`;
+  `has_limit = false` clears only that mode.
+- **Rust**: `settings.set_short_limit(account_id, asset, mode, limit)` inside
+  `engine.configure().spot_funds(name, |settings| ...)`; `None` clears only
+  that mode. `settings.set_short_limits(...)` applies an iterable of
+  `(AccountId, Asset, RuleMode, Option<Quantity>)` atomically; a repeated key
+  returns `SpotFundsConfigError::DuplicateShortLimit` with nothing applied.
+  Both setters also work on `SpotFundsSettings` before `SpotFundsPolicy::new`.
 
-In Python, pass the account, parsed asset and a quantity of ten.
-
-```python
-engine.configure().spot_funds(
-    name,
-    short_limits=[
-        policies.SpotFundsPositionLimitEntry(account_id, asset, quantity)
-    ],
-)
-```
-
-In Python and JavaScript a list contains the same entry type as a position
-limit list. Duplicate keys within one list fail the entire call. Setting
-both limits for the same key in their respective lists is valid.
-
-- **Rust** uses `settings.set_short_limit(account_id, asset, mode, limit)`
-  or `settings.set_short_limits(entries)`.
-- **C** uses `openpit_engine_configure_spot_funds_short_limit`.
-- **Go** uses `engine.Configure().SpotFundsShortLimit(name, accountID,
-  asset, mode, limit)`.
-- **C++** uses `engine.Configure().SpotFundsShortLimit(name, accountId,
-  asset, mode, limit)`.
+Python's `short_limits` and JavaScript's `shortLimits` lists apply atomically:
+a repeated `(account, asset, mode)` raises or throws `PolicyConfigureError`,
+and the whole call fails with nothing applied. Setting both limits for the
+same key in their respective lists is valid. Clearing the last mode of an
+asset restores the ordinary funds check on its sales. A change applies from
+the next order and does not re-evaluate open reservations.
 
 ## Spot Funds: Unrealized and Total PnL Bounds
 
