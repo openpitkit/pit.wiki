@@ -141,7 +141,8 @@ Go behavior:
 Python behavior:
 
 - Decimal-based `param` types behave like `decimal.Decimal` with domain-type
-  safety: arithmetic works only between operands of the same type.
+  safety: `+` and `-` take an operand of the same type, and `*`, `/` and `%`
+  take an `int` scalar.
 - Constructors and money arguments accept an instance of the same money type,
   `Decimal`, `str`, or an integer. `bool` and `float`, including subclasses,
   raise `TypeError`.
