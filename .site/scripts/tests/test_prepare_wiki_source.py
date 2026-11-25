@@ -87,7 +87,11 @@ class DiscoveryTests(unittest.TestCase):
             (docs / "llms.txt").write_text(
                 "# OpenPit Wiki\n\nStart here.\n", encoding="utf-8"
             )
+            (source / "AGENTS.override.md").write_text(
+                "# Local workspace instructions\n", encoding="utf-8"
+            )
             prepare.copy_wiki_files(source, docs)
+            self.assertFalse((docs / "AGENTS.override.md").exists())
             prepare.write_discovery_files(docs, working)
             index = (docs / "llms.txt").read_text(encoding="utf-8")
             for path in ("index.md", "New-Policy.md", "Future-Page.md"):
@@ -96,6 +100,7 @@ class DiscoveryTests(unittest.TestCase):
             self.assertIn("working-tree", index)
             self.assertIn(committed["revision"], index)
             self.assertNotIn("Hidden", index)
+            self.assertNotIn("AGENTS.override", index)
             self.assertIn(
                 "Sitemap: https://wiki.openpit.dev/sitemap.xml",
                 (docs / "robots.txt").read_text(),

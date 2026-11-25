@@ -33,7 +33,7 @@ WIKI_ROOT = SITE_ROOT.parent
 DEFAULT_REPO = "https://github.com/openpitkit/pit.wiki.git"
 DEFAULT_REF = "master"
 SITE_URL = "https://wiki.openpit.dev/"
-SKIPPED_SERVICE_PARTS = {"site", "__pycache__"}
+SKIPPED_SERVICE_PARTS = {"site", "__pycache__", "AGENTS.override.md"}
 
 MARKDOWN_LINK_RE = re.compile(r"(?<!!)\[([^\]]+)\]\(([^)\s]+)(\s+\"[^\"]*\")?\)")
 WIKI_LINK_RE = re.compile(r"\[\[([^\[\]\n]+)\]\]")
