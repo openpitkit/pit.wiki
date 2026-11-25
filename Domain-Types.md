@@ -98,6 +98,10 @@ integration exposes two equivalent fields, `quantity` and `volume`.)
 | Maximum | `3000x` |
 | Step | `0.1x` |
 
+Leverage accepts multiples of `0.1` in this range. For example, `1.2` is
+valid and `1.26` fails. In the native payload, zero denotes an absent
+optional multiplier.
+
 ## Numeric Behavior
 
 Decimal-based types store a sign, a 96-bit unsigned coefficient up to
@@ -107,8 +111,19 @@ capacity. Up to 29 significant decimal digits fit only when the coefficient
 stays within that maximum; increasing the scale reduces the maximum magnitude.
 Strict string constructors refuse inputs beyond these precision or range limits
 through each binding's validation errors instead of rounding. In Rust, this is
-`openpit::param::Error::InvalidFormat`, carrying the parameter kind and original
-input.
+`openpit::param::Error::InvalidFormat`, carrying the parameter kind and up to
+64 characters of input followed by `...` for a longer value.
+
+Rounded constructors accept wider decimal strings, including scientific
+notation. They round once at the requested scale and remove trailing zeroes
+only as needed to fit the result. A result that still exceeds the limits
+raises an error. For example, rounding `0.0099999999999999999999999999999`
+down to two places gives `0.00`. For binary floating-point inputs, the
+rounded factories use the shortest decimal text that recovers the input.
+
+The C decimal payload can carry a signed 128-bit coefficient and a
+non-negative scale. Rounded constructors use both before applying the
+storage limits. Use a string for a larger coefficient.
 
 Go behavior:
 
@@ -116,6 +131,12 @@ Go behavior:
 - `errors.Is` classifies validation and arithmetic failures through the
   `param.Err*` sentinels.
 - Rounded constructors accept an explicit `param.RoundingStrategy`.
+- The zero value of `optional.Bool` is unset. Use `optional.False` to send
+  an explicit false flag. Getters and snapshots return an error for an
+  invalid native flag, direction, position mode or leverage.
+- Check the errors from `Side.Sign`, `Side.Opposite` and
+  `PositionSide.Opposite` before using a direction. The position size
+  projections `OpenQuantity` and `CloseQuantity` also return an error.
 - String constructors and `String()` preserve exact decimal values.
 
 Python behavior:
@@ -126,10 +147,17 @@ Python behavior:
 - The `.decimal` property returns the underlying `decimal.Decimal` for
   cross-type computations or standard-library interop.
 - `str(value)` produces the canonical decimal string.
-- Invalid inputs raise `ValueError`.
+- Unsupported input types raise `TypeError`. Numeric validation errors raise
+  `ParamError`. Compare its `code` with a `param.ParamErrorCode` member.
+- A constructor accepts integers through `__index__`. It never implicitly
+  calls a foreign object's `__float__`. Use `from_float` for that conversion.
+- `from_decimal_rounded` accepts a finite `Decimal` directly, even when it
+  has more than 28 fractional digits.
 
 JS behavior:
 
+- Pass primitive strings, numbers and booleans. A wrong type raises
+  `TypeError` before the operation changes the target object.
 - `fromString` is the lossless constructor for decimal input, and `toString()`
   returns the canonical exact value.
 - `fromInt` accepts exact integer input, including `bigint`; `fromFloat` is an
@@ -150,6 +178,9 @@ C++ behavior:
 Rust behavior:
 
 - Checked arithmetic returns `Result<_, openpit::param::Error>`.
+- With `serde`, use strings for fractional values and integers beyond the
+  64-bit range. Floating-point tokens are rejected because a decoder can
+  lose significant digits before validation.
 - Rounded constructors accept an explicit `RoundingStrategy`.
 - `Price::calculate_volume(quantity)` and `Quantity::calculate_volume(price)`
   compute absolute notional as `|price| × quantity`.
@@ -511,8 +542,14 @@ assert_eq!(PositionSide::Long.opposite(), PositionSide::Short);
 
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
-fromMultiplier := param.NewLeverageFromUint16(100)
-fromFloat := param.NewLeverageFromFloat32(100.5)
+fromMultiplier, err := param.NewLeverageFromUint16(100)
+if err != nil {
+    panic(err)
+}
+fromFloat, err := param.NewLeverageFromFloat32(100.5)
+if err != nil {
+    panic(err)
+}
 
 if fromMultiplier.Value() != 100.0 {
     panic("unexpected fromMultiplier value")

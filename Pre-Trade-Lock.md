@@ -603,8 +603,9 @@ MessagePack  91 91 a3 31 38 35         // 6 bytes (hex)
 CBOR         81 81 63 31 38 35         // 6 bytes (hex)
 ```
 
-Because the encoding only uses sequences, every self-describing serde format
-works - JSON (the canonical FFI exchange format), MessagePack, CBOR, and others.
+Use a self-describing format such as JSON, MessagePack or CBOR. The encoder
+writes each price as exact decimal text. The decoder rejects floating-point
+price tokens because they may have lost significant digits.
 
 **Built-in codecs.** Each binding exposes ready-made encoders and decoders:
 
@@ -620,7 +621,7 @@ works - JSON (the canonical FFI exchange format), MessagePack, CBOR, and others.
   `lock.ToMsgpack()` / `PreTradeLock::FromMsgpack(bytes)`,
   `lock.ToCbor()` / `PreTradeLock::FromCbor(bytes)`.
 - **Rust** - with the `serde` feature, the lock implements `Serialize` and
-  `Deserialize`, so `serde_json::to_string(&lock)` (or any serde format) works.
+  `Deserialize`. Decoding prices requires `deserialize_any` support.
 
 **Bring your own format.** If you persist into a schema of your own, you do not
 need the built-in codecs at all. Iterate the lock's `(policy_group_id, price)`
