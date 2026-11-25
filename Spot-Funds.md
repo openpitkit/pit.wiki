@@ -71,7 +71,8 @@ building.
 - **Position limits** - optionally cap how far an order may push an account's
   worst-case position in an asset, long or short, working orders included;
   each limit carries a rule mode. See
-  [Position Limit](#position-limit).
+  [Position Limit](#position-limit). A separate [short limit](#short-limit)
+  can permit a sale beyond inventory without disabling the cash check.
 - **Negative and zero explicit prices** - negative prices are handled,
   including the rare cases where a sell *reserves* settlement instead of
   acquiring it. An ordinary Buy or Sell volume order at an explicit zero price
@@ -420,8 +421,9 @@ prices).
 
 The policy never invents funds. Initial balances are loaded exclusively through
 the [account adjustment](Account-Adjustments) pipeline. A missing holdings slot
-is treated as zero, so under Enforce an unseeded account cannot buy or sell
-anything; under TrackOnly its orders pass and `available` goes negative.
+starts at zero. In Enforce mode, buying for cash requires funding, and selling
+beyond inventory requires a [short limit](#short-limit). In TrackOnly mode
+the funds check allows a negative `available` balance.
 Under a [review funds limit mode](#funds-limit-mode), a shortfall produces a
 review mark instead.
 
@@ -1141,7 +1143,9 @@ engine.execute_pre_trade(order)?.commit();
 
 By default the policy operates in **Enforce** mode: a reservation that would
 exceed spendable funds is rejected with `InsufficientFunds` before
-any state changes. Switching to **TrackOnly** disables that gate. Every order
+any state changes. A [short limit](#short-limit) replaces this check only on
+the underlying leg of a sale. Switching to **TrackOnly** disables the funds
+gate. Every order
 passes the solvency check - the reservation is recorded as normal, `held`
 grows, and `available` may go negative. The account is never blocked for
 insufficiency; arithmetic overflow is still an error.
@@ -1278,9 +1282,33 @@ the other modes untouched. A change applies from the next order and does not
 re-evaluate open reservations - see
 [Dynamic Policy Reconfiguration - Spot Funds: Position Limit](Dynamic-Policy-Reconfiguration#spot-funds-position-limit).
 
+## Short Limit
+
+Set a non-negative quantity `S` for one account, underlying asset, and rule
+mode to allow sales down to a projected position of `-S`. For example, with
+zero shares and a reject limit of 10, a sale of 10 shares can reserve all ten.
+Another sale of one share fails with `PositionLimitExceeded`. Filling four
+and cancelling the other six leaves a position of -4 and room to sell six.
+
+This limit replaces the inventory check on the sale. The settlement leg
+still follows the funds mode, including any cash due on a negative-price
+sale. A short limit on cash does not fund purchases. The engine does not
+check borrow availability, calculate margin or liquidate positions.
+
+The [position projection](#position-limit) counts working sales. Where both
+limits apply, the smaller depth wins for that rule mode. The position limit
+still applies on the long side. Modes are independent. In TrackOnly a
+configured short limit still applies. Zero forbids a new short in reject
+mode. Clearing every short limit for the asset restores its ordinary funds
+check, so in Enforce a sale beyond inventory fails with `InsufficientFunds`.
+
+See [runtime configuration](Dynamic-Policy-Reconfiguration#spot-funds-short-limit)
+for the calls in each language.
+
 ## Rule Mode by Binding
 
-Position limits and P&L barriers accept `Reject`, `ReviewWithHold`, and
+Position limits, short limits and P&L barriers accept `Reject`,
+`ReviewWithHold`, and
 `ReviewWithoutHold`. See [Review Mode](Review-Mode#rule-modes) for each
 binding's constants and the case-sensitive Python and JavaScript strings.
 

@@ -1662,6 +1662,42 @@ atomically: a repeated `(account, asset, mode)` raises or throws
 Clearing one mode leaves other modes untouched. A change applies from the
 next order and does not re-evaluate open reservations.
 
+## Spot Funds: Short Limit
+
+A [short limit](Spot-Funds#short-limit) is independent of the position limit.
+Both use the same account, asset, mode, quantity and clearing conventions.
+For instance, to allow sales of up to ten shares beyond inventory on a
+running JavaScript engine, use the policy name and the account being traded.
+
+```typescript
+engine.configure().spotFunds(name, {
+  shortLimits: [{ accountId, asset: "AAPL", limit: "10" }],
+});
+```
+
+In Python, pass the account, parsed asset and a quantity of ten.
+
+```python
+engine.configure().spot_funds(
+    name,
+    short_limits=[
+        policies.SpotFundsPositionLimitEntry(account_id, asset, quantity)
+    ],
+)
+```
+
+In Python and JavaScript a list contains the same entry type as a position
+limit list. Duplicate keys within one list fail the entire call. Setting
+both limits for the same key in their respective lists is valid.
+
+- **Rust** uses `settings.set_short_limit(account_id, asset, mode, limit)`
+  or `settings.set_short_limits(entries)`.
+- **C** uses `openpit_engine_configure_spot_funds_short_limit`.
+- **Go** uses `engine.Configure().SpotFundsShortLimit(name, accountID,
+  asset, mode, limit)`.
+- **C++** uses `engine.Configure().SpotFundsShortLimit(name, accountId,
+  asset, mode, limit)`.
+
 ## Spot Funds: Unrealized and Total PnL Bounds
 
 The four [additional PnL axes](Spot-Funds#unrealized-and-total-pnl-bounds) are
