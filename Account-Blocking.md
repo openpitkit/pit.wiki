@@ -223,19 +223,26 @@ registration time has no failure mode to report.
 ### Language-Level Surfacing
 
 Except for the review-instance rollback below, arming the kill switch does not
-replace a binding's own callback-error channel. Both effects happen for the same
-failure:
+replace a binding's own callback-error channel. Where a binding has such a
+channel, both effects happen for the same failure:
 
-- Go recovers a panicking callback at the SDK boundary and reports it to the
-  core as exactly such a failure. `Commit`, `Rollback`, and `Close` stay void, so
-  the kill switch is the whole of what the caller can observe.
+- Go has no such channel for a finalizer: the SDK recovers a panicking commit
+  or rollback callback at its boundary and reports it to the core as a finalizer
+  failure. `Commit`, `Rollback`, `CommitAndClose`, `RollbackAndClose`, and
+  `Close` return normally, and an async engine future never carries the
+  finalizer's failure, so for these calls the kill switch is the only effect.
 - Python re-raises the original exception, with its original type and message,
   from `commit()` or `rollback()` once every remaining callback of the batch has
   run.
 - JavaScript throws `PolicyCallbackError` with the original value as `cause`.
 - C++ rethrows the original exception from `Commit()` or `Rollback()`, likewise
-  after the batch finishes. A destructor cannot rethrow, so on implicit rollback
-  the kill switch is the only channel.
+  after the batch finishes. On the typed async engine, the future of `Commit`,
+  `Rollback`, `CommitAndClose`, or `RollbackAndClose` fails with
+  `ErrorCode::TaskFailed` instead. A destructor cannot rethrow, so on implicit
+  rollback the kill switch is the only channel.
+- C has no such channel either: a commit or rollback callback reports failure
+  by returning `false`, the void commit and rollback functions return as usual,
+  and the kill switch is the only effect.
 - Rust adds no containment around policy or mutation callbacks, so a native
   Rust finalizer must not panic.
 

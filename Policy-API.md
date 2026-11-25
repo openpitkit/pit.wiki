@@ -183,15 +183,16 @@ class. An operation that an engine defect abandoned reports that
 `InternalError` instead of wrapping it.
 
 A mutation finalizer is the one callback that has no right to fail. When one
-fails during a caller-driven `commit` or `rollback` it still reaches the same
-binding-native channel as the equivalent reservation callback, and the void call
-still returns normally - but the failure is not dropped: the engine arms a kill
-switch, and for a mutation registered by a custom policy that block covers every
-account, not only the pipeline's. Every mutation registered through a binding is
-a custom-policy mutation. Implicit rollback on release performs the same cleanup
-without intentionally throwing, because no caller is left to receive an error;
-the kill switch is then the only channel. The full contract, including the cause
-the engine records and how a policy author should avoid it, is in
+fails during a caller-driven `commit` or `rollback`, the caller sees what
+[Language-Level Surfacing](Account-Blocking#language-level-surfacing) lists for
+its binding. Either way, the failure is not dropped: the engine arms a kill
+switch, and for a mutation registered by
+a custom policy that block covers every account, not only the pipeline's. Every
+mutation registered through a binding is a custom-policy mutation. Implicit
+rollback on release performs the same cleanup without intentionally throwing,
+because no caller is left to receive an error; the kill switch is then the only
+channel. The full contract, including the cause the engine records and how a
+policy author should avoid it, is in
 [Account Blocking - Mutation Finalizer Contract](Account-Blocking#mutation-finalizer-contract).
 
 Go does not let a panic cross the cgo boundary. A panic from either pre-trade
