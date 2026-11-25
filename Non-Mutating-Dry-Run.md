@@ -380,9 +380,8 @@ The `DryRunPolicy` interface carries the two dry-run hooks. When a policy
 satisfies `DryRunPolicy`, the engine uses the dry-run methods instead of the
 normal ones for the dry-run path.
 
-<!-- markdownlint-disable-next-line MD013 -->
-<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 <!-- markdownlint-disable MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 type MyCountingPolicy struct {
   count int

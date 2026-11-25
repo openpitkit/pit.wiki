@@ -876,6 +876,7 @@ runs the preceding rollbacks in reverse order and rejects the whole batch.
 ```cpp
 #include <openpit/openpit.hpp>
 
+#include <cassert>
 #include <map>
 #include <memory>
 #include <optional>

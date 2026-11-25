@@ -111,8 +111,11 @@ accountID := param.NewAccountIDFromUint64(99224416)
 usd, _ := param.NewAsset("USD")
 
 seed := func(amount string) model.AccountAdjustment {
-    total, _ := param.NewPositionSizeFromString(amount)
-    adj, _ := model.NewAccountAdjustmentFromValues(model.AccountAdjustmentValues{
+    total, err := param.NewPositionSizeFromString(amount)
+    if err != nil {
+        panic(err)
+    }
+    adj, err := model.NewAccountAdjustmentFromValues(model.AccountAdjustmentValues{
         BalanceOperation: optional.Some(
             model.NewAccountAdjustmentBalanceOperationFromValues(
                 model.AccountAdjustmentBalanceOperationValues{Asset: optional.Some(usd)},
@@ -124,6 +127,9 @@ seed := func(amount string) model.AccountAdjustment {
             }),
         ),
     })
+    if err != nil {
+        panic(err)
+    }
     return adj
 }
 
@@ -134,7 +140,13 @@ firstResult, err := engine.ApplyAccountAdjustment(
 if err != nil {
     panic(err)
 }
-firstUSD, _ := firstResult.Outcomes[0].Entry.Balance.Get()
+if firstResult.BatchError.IsSet() || len(firstResult.Outcomes) != 1 {
+    panic("expected one successful adjustment")
+}
+firstUSD, ok := firstResult.Outcomes[0].Entry.Balance.Get()
+if !ok {
+    panic("expected a balance outcome")
+}
 want10000, _ := param.NewPositionSizeFromString("10000")
 if !firstUSD.Delta.Equal(want10000) {
     panic("unexpected delta")
@@ -150,7 +162,13 @@ secondResult, err := engine.ApplyAccountAdjustment(
 if err != nil {
     panic(err)
 }
-secondUSD, _ := secondResult.Outcomes[0].Entry.Balance.Get()
+if secondResult.BatchError.IsSet() || len(secondResult.Outcomes) != 1 {
+    panic("expected one successful adjustment")
+}
+secondUSD, ok := secondResult.Outcomes[0].Entry.Balance.Get()
+if !ok {
+    panic("expected a balance outcome")
+}
 // delta is the change to add to your own ledger; absolute is just a snapshot.
 want5000, _ := param.NewPositionSizeFromString("5000")
 want15000, _ := param.NewPositionSizeFromString("15000")

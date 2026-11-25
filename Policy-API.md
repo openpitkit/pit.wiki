@@ -428,18 +428,15 @@ type NotionalCapPolicy struct {
  MaxAbsNotional param.Volume
 }
 
-func (p *NotionalCapPolicy) Close() {}
+func (*NotionalCapPolicy) Close() {}
 
-func (p *NotionalCapPolicy) Name() string { return "NotionalCapPolicy" }
+func (*NotionalCapPolicy) Name() string { return "NotionalCapPolicy" }
 
-func (p *NotionalCapPolicy) PolicyGroupID() model.PolicyGroupID {
+func (*NotionalCapPolicy) PolicyGroupID() model.PolicyGroupID {
     return model.DefaultPolicyGroupID
 }
 
-func (p *NotionalCapPolicy) CheckPreTradeStart(
- pretrade.Context,
- model.Order,
-) []reject.Reject {
+func (*NotionalCapPolicy) CheckPreTradeStart(pretrade.Context, model.Order) []reject.Reject {
  return nil
 }
 
@@ -518,7 +515,7 @@ func (p *NotionalCapPolicy) PerformPreTradeCheck(
  return nil
 }
 
-func (p *NotionalCapPolicy) ApplyExecutionReport(
+func (*NotionalCapPolicy) ApplyExecutionReport(
  pretrade.PostTradeContext,
  model.ExecutionReport,
  pretrade.PostTradeAdjustments,
@@ -527,7 +524,7 @@ func (p *NotionalCapPolicy) ApplyExecutionReport(
  return nil
 }
 
-func (p *NotionalCapPolicy) ApplyAccountAdjustment(
+func (*NotionalCapPolicy) ApplyAccountAdjustment(
  accountadjustment.Context,
  param.AccountID,
  model.AccountAdjustment,
@@ -1007,20 +1004,17 @@ type ReserveThenValidatePolicy struct {
  limit    param.Volume
 }
 
-func (p *ReserveThenValidatePolicy) Close() {}
+func (*ReserveThenValidatePolicy) Close() {}
 
-func (p *ReserveThenValidatePolicy) Name() string {
+func (*ReserveThenValidatePolicy) Name() string {
  return "ReserveThenValidatePolicy"
 }
 
-func (p *ReserveThenValidatePolicy) PolicyGroupID() model.PolicyGroupID {
+func (*ReserveThenValidatePolicy) PolicyGroupID() model.PolicyGroupID {
  return model.DefaultPolicyGroupID
 }
 
-func (p *ReserveThenValidatePolicy) CheckPreTradeStart(
- pretrade.Context,
- model.Order,
-) []reject.Reject {
+func (*ReserveThenValidatePolicy) CheckPreTradeStart(pretrade.Context, model.Order) []reject.Reject {
  return nil
 }
 
@@ -1061,7 +1055,7 @@ func (p *ReserveThenValidatePolicy) PerformPreTradeCheck(
  return nil
 }
 
-func (p *ReserveThenValidatePolicy) ApplyExecutionReport(
+func (*ReserveThenValidatePolicy) ApplyExecutionReport(
  pretrade.PostTradeContext,
  model.ExecutionReport,
  pretrade.PostTradeAdjustments,
@@ -1070,7 +1064,7 @@ func (p *ReserveThenValidatePolicy) ApplyExecutionReport(
  return nil
 }
 
-func (p *ReserveThenValidatePolicy) ApplyAccountAdjustment(
+func (*ReserveThenValidatePolicy) ApplyAccountAdjustment(
  accountadjustment.Context,
  param.AccountID,
  model.AccountAdjustment,
@@ -1777,6 +1771,9 @@ engine builder through `openpit::pretrade::CustomPolicy`.
 ```cpp
 #include <openpit/openpit.hpp>
 
+#include <cassert>
+#include <memory>
+#include <stdexcept>
 #include <string>
 
 // StrategyOrder carries project-specific metadata alongside the standard order.
@@ -1857,10 +1854,14 @@ order.operation = std::move(op);
 order.strategyTag = "alpha";
 
 openpit::pretrade::StartResult start = engine.StartPreTrade(order);
-assert(start.Passed());
+if (!start.Passed()) {
+  throw std::runtime_error("order rejected during start");
+}
 
 openpit::pretrade::ExecuteResult execute = start.request->Execute();
-assert(execute.Passed());
+if (!execute.Passed()) {
+  throw std::runtime_error("order rejected during execute");
+}
 execute.reservation->Commit();
 
 StrategyReport report;
@@ -2174,6 +2175,7 @@ start-check.
 ```cpp
 #include <openpit/openpit.hpp>
 
+#include <cassert>
 #include <string>
 #include <string_view>
 

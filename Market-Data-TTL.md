@@ -38,7 +38,14 @@ type noGroupInfo struct{}
 func (noGroupInfo) AccountGroup() optional.Option[param.AccountGroupID] {
     return optional.None[param.AccountGroupID]()
 }
+```
 
+Define the type above at package scope. Run the following code inside a
+function.
+
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_market_data_test.go -->
+```go
 // A 50 ms service-wide lifetime: quotes older than that read as absent.
 service, err := openpit.NewEngineBuilder().
     FullSync().
@@ -232,6 +239,7 @@ if (
 #include <cassert>
 #include <chrono>
 #include <optional>
+#include <stdexcept>
 #include <thread>
 
 namespace md = openpit::marketdata;
@@ -266,9 +274,10 @@ auto read = [&]() -> std::optional<md::Quote> {
                       md::QuoteResolution::AccountThenGroupThenDefault);
 };
 
-assert(service.Push(aaplId, md::Quote().WithMark(Price::FromString("200")),
-                    std::chrono::nanoseconds::zero()) ==
-       md::RegisterStatus::Ok);
+if (service.Push(aaplId, md::Quote().WithMark(Price::FromString("200")),
+                 std::chrono::nanoseconds::zero()) != md::RegisterStatus::Ok) {
+  throw std::runtime_error("quote publication failed");
+}
 assert(read().has_value());
 
 // After the lifetime elapses the quote reads as absent.
@@ -276,9 +285,10 @@ std::this_thread::sleep_for(std::chrono::milliseconds(80));
 assert(!read().has_value());
 
 // A fresh push restores visibility.
-assert(service.Push(aaplId, md::Quote().WithMark(Price::FromString("205")),
-                    std::chrono::nanoseconds::zero()) ==
-       md::RegisterStatus::Ok);
+if (service.Push(aaplId, md::Quote().WithMark(Price::FromString("205")),
+                 std::chrono::nanoseconds::zero()) != md::RegisterStatus::Ok) {
+  throw std::runtime_error("quote publication failed");
+}
 const std::optional<md::Quote> quote = read();
 assert(quote.has_value());
 assert(quote->Mark()->ToString() == "205");

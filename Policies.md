@@ -61,10 +61,9 @@ Method names per language:
 - `openpit.NewEngineBuilder().NoSync()`
 - `openpit.NewEngineBuilder().AccountSync()`
 
-If you are unsure, start with `FullSync()`: goroutines migrate between OS
-threads at any await point, so even a single goroutine calling the engine
-sequentially can wake up on a different OS thread than the one it suspended on.
-`FullSync()` is the safe default.
+Use `FullSync()` by default. A goroutine can resume on a different OS
+thread between calls. Use `NoSync()` only if the engine stays on the OS
+thread that created it for its entire lifetime.
 
 `AccountSync()` only requires that calls for the same account are never
 concurrent and that the
@@ -85,16 +84,26 @@ type task struct {
 
 // One channel per shard, one goroutine draining each channel: the same
 // account always lands on the same worker, so AccountSync holds.
+var workersWG sync.WaitGroup
 workers := make([]chan task, shards)
 for i := range workers {
     ch := make(chan task, 1024)
     workers[i] = ch
+    workersWG.Add(1)
     go func(ch <-chan task) {
+        defer workersWG.Done()
         for t := range ch {
-            req, _, _ := engine.ExecutePreTrade(t.order)
-            if req != nil {
-                req.Close()
+            reservation, rejects, err := engine.ExecutePreTrade(t.order)
+            if err != nil {
+                log.Printf("pre-trade failed: %v", err)
+                continue
             }
+            if len(rejects) != 0 {
+                log.Printf("order rejected: %v", rejects)
+                continue
+            }
+            // This routing example never sends an order to a venue.
+            reservation.Close()
         }
     }(ch)
 }
@@ -106,7 +115,9 @@ dispatch := func(t task) {
 ```
 
 Different shards run in parallel; all orders for the same account always go to
-the same shard and are processed sequentially.
+the same shard and are processed sequentially. Use the same canonical ID for
+dispatch and for the order. To shut down, stop dispatching, close each channel
+and call `workersWG.Wait()` before stopping the engine.
 
 </details>
 
@@ -341,9 +352,13 @@ Rejects:
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 engine, err := openpit.NewEngineBuilder().
-	NoSync().
+	FullSync().
 	Builtin(policies.BuildSpotFunds()).
 	Build()
+if err != nil {
+	panic(err)
+}
+defer engine.Stop()
 ```
 
 </details>
@@ -465,11 +480,15 @@ Rejects:
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 engine, err := openpit.NewEngineBuilder().
-	NoSync().
+	FullSync().
 	Builtin(
 		policies.BuildOrderValidation(),
 	).
 	Build()
+if err != nil {
+	panic(err)
+}
+defer engine.Stop()
 ```
 
 </details>
@@ -636,7 +655,7 @@ uses a [patch list](Dynamic-Policy-Reconfiguration#the-retune-api).
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 engine, err := openpit.NewEngineBuilder().
-	NoSync().
+	FullSync().
 	Builtin(
 		policies.BuildRateLimit().
 			BrokerBarriers(
@@ -650,6 +669,10 @@ engine, err := openpit.NewEngineBuilder().
 			),
 	).
 	Build()
+if err != nil {
+	panic(err)
+}
+defer engine.Stop()
 ```
 
 </details>
@@ -774,7 +797,7 @@ third unit. Order 3 is rejected.
 <!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
-engine, err := openpit.NewEngineBuilder().NoSync().Builtin(
+engine, err := openpit.NewEngineBuilder().FullSync().Builtin(
 	policies.BuildRateLimit().BrokerBarriers(
 		policies.RateLimitBrokerBarrier{
 			Mode:  reject.RuleModeReject,
@@ -805,6 +828,9 @@ request.Close()
 if err != nil {
 	return err
 }
+if len(reviews) != 0 {
+	return fmt.Errorf("unexpected review marks: %v", reviews)
+}
 fmt.Println(len(reviews)) // 0
 
 // Second order: accepted, one review mark.
@@ -824,6 +850,10 @@ if len(reviews) != 1 {
 	return fmt.Errorf("second order reviews: %v, want one mark", reviews)
 }
 // Both comparisons print true.
+if reviews[0].Code != reject.CodeRateLimitExceeded ||
+	reviews[0].Mode != reject.RuleModeReviewWithoutHold {
+	return fmt.Errorf("unexpected review mark: %v", reviews[0])
+}
 fmt.Println(reviews[0].Code == reject.CodeRateLimitExceeded)
 fmt.Println(reviews[0].Mode == reject.RuleModeReviewWithoutHold)
 
@@ -842,6 +872,9 @@ request.Close()
 if err != nil {
 	return err
 }
+if len(reviews) != 0 {
+	return fmt.Errorf("unexpected review marks: %v", reviews)
+}
 fmt.Println(len(reviews)) // 0
 
 // Third order: rejected after the confirmed attempt spent the third unit.
@@ -855,6 +888,10 @@ if request != nil {
 }
 if request != nil || len(rejects) != 1 {
 	return fmt.Errorf("third order rejects: %v, want one reject", rejects)
+}
+if rejects[0].Code != reject.CodeRateLimitExceeded ||
+	rejects[0].Mode != reject.RuleModeReject {
+	return fmt.Errorf("unexpected rejection: %v", rejects[0])
 }
 // Both comparisons print true.
 fmt.Println(rejects[0].Code == reject.CodeRateLimitExceeded)
@@ -1258,16 +1295,34 @@ Rejects:
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 aapl, err := param.NewAsset("AAPL")
+if err != nil {
+	panic(err)
+}
 usd, err := param.NewAsset("USD")
+if err != nil {
+	panic(err)
+}
 assetMaxQty, err := param.NewQuantityFromString("100")
+if err != nil {
+	panic(err)
+}
 assetMaxNotional, err := param.NewVolumeFromString("50000")
+if err != nil {
+	panic(err)
+}
 brokerMaxQty, err := param.NewQuantityFromString("500")
+if err != nil {
+	panic(err)
+}
 brokerMaxNotional, err := param.NewVolumeFromString("100000")
+if err != nil {
+	panic(err)
+}
 
 // Quantity is keyed by the underlying asset, notional by the
 // settlement asset; broker caps apply on top.
 engine, err := openpit.NewEngineBuilder().
-	NoSync().
+	FullSync().
 	Builtin(
 		policies.BuildOrderSizeLimit().
 			AssetBarriers(
@@ -1296,6 +1351,10 @@ engine, err := openpit.NewEngineBuilder().
 			),
 	).
 	Build()
+if err != nil {
+	panic(err)
+}
+defer engine.Stop()
 ```
 
 </details>
@@ -1588,11 +1647,20 @@ Rejects and review marks:
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 usd, err := param.NewAsset("USD")
+if err != nil {
+	panic(err)
+}
 lowerBound, err := param.NewPnlFromString("-1000")
+if err != nil {
+	panic(err)
+}
 upperBound, err := param.NewPnlFromString("500")
+if err != nil {
+	panic(err)
+}
 
 engine, err := openpit.NewEngineBuilder().
-	NoSync().
+	FullSync().
 	Builtin(
 		policies.BuildPnlBoundsKillSwitch().
 			BrokerBarriers(
@@ -1604,6 +1672,10 @@ engine, err := openpit.NewEngineBuilder().
 			),
 	).
 	Build()
+if err != nil {
+	panic(err)
+}
+defer engine.Stop()
 ```
 
 </details>

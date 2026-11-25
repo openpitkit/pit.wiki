@@ -480,7 +480,7 @@ accountID := param.NewAccountIDFromUint64(99224416)
 // Seed 10000 USD of available funds through the account-adjustment pipeline.
 usd, _ := param.NewAsset("USD")
 total, _ := param.NewPositionSizeFromString("10000")
-seed, _ := model.NewAccountAdjustmentFromValues(model.AccountAdjustmentValues{
+seed, err := model.NewAccountAdjustmentFromValues(model.AccountAdjustmentValues{
     BalanceOperation: optional.Some(
         model.NewAccountAdjustmentBalanceOperationFromValues(
             model.AccountAdjustmentBalanceOperationValues{Asset: optional.Some(usd)},
@@ -492,6 +492,9 @@ seed, _ := model.NewAccountAdjustmentFromValues(model.AccountAdjustmentValues{
         }),
     ),
 })
+if err != nil {
+    panic(err)
+}
 seedResult, err := engine.ApplyAccountAdjustment(accountID, []model.AccountAdjustment{seed})
 if err != nil {
     panic(err)
@@ -517,7 +520,7 @@ if err != nil {
     panic(err)
 }
 if execRejects != nil {
-    panic("unexpected post-trade rejects")
+    panic("unexpected pre-trade rejects")
 }
 reservation.CommitAndClose()
 ```
@@ -830,7 +833,7 @@ defer engine.Stop()
 
 accountID := param.NewAccountIDFromUint64(99224416)
 total, _ := param.NewPositionSizeFromString("10000")
-seed, _ := model.NewAccountAdjustmentFromValues(model.AccountAdjustmentValues{
+seed, err := model.NewAccountAdjustmentFromValues(model.AccountAdjustmentValues{
     BalanceOperation: optional.Some(
         model.NewAccountAdjustmentBalanceOperationFromValues(
             model.AccountAdjustmentBalanceOperationValues{Asset: optional.Some(usd)},
@@ -842,10 +845,17 @@ seed, _ := model.NewAccountAdjustmentFromValues(model.AccountAdjustmentValues{
         }),
     ),
 })
-if _, err := engine.ApplyAccountAdjustment(
-    accountID, []model.AccountAdjustment{seed},
-); err != nil {
+if err != nil {
     panic(err)
+}
+seedResult, err := engine.ApplyAccountAdjustment(
+    accountID, []model.AccountAdjustment{seed},
+)
+if err != nil {
+    panic(err)
+}
+if seedResult.BatchError.IsSet() {
+    panic("unexpected adjustment reject")
 }
 
 // Market buy (no price): priced at mark 200 + 15% = 230 per unit worst case.
@@ -862,7 +872,7 @@ if err != nil {
     panic(err)
 }
 if execRejects != nil {
-    panic("unexpected post-trade rejects")
+    panic("unexpected pre-trade rejects")
 }
 reservation.CommitAndClose()
 ```
@@ -998,6 +1008,7 @@ reservation.commit();
 ```cpp
 #include <cassert>
 #include <chrono>
+#include <stdexcept>
 
 namespace md = openpit::marketdata;
 namespace policies = openpit::pretrade::policies;
@@ -1024,9 +1035,11 @@ const md::RegisterResult registration = marketData.Register(aapl);
 assert(registration.status == md::RegisterStatus::Ok);
 assert(registration.instrumentId.has_value());
 const md::InstrumentId aaplId = registration.instrumentId.value();
-assert(marketData.Push(aaplId, md::Quote().WithMark(Price::FromString("200")),
-                       std::chrono::nanoseconds::zero()) ==
-       md::RegisterStatus::Ok);
+if (marketData.Push(aaplId, md::Quote().WithMark(Price::FromString("200")),
+                    std::chrono::nanoseconds::zero()) !=
+    md::RegisterStatus::Ok) {
+  throw std::runtime_error("quote publication failed");
+}
 
 // Spot funds with market orders enabled at 1500 bps worst-case slippage,
 // priced from the quote mark.
@@ -1046,10 +1059,11 @@ seedAmount.balance =
     AdjustmentAmount::Absolute(PositionSize::FromString("10000"));
 seed.amount = std::move(seedAmount);
 
-assert(engine
-           .ApplyAccountAdjustment(accountId,
-                                   std::vector<aa::AccountAdjustment>{seed})
-           .Passed());
+const auto seedResult = engine.ApplyAccountAdjustment(
+    accountId, std::vector<aa::AccountAdjustment>{seed});
+if (!seedResult.Passed()) {
+  throw std::runtime_error("balance adjustment rejected");
+}
 
 // Market buy (no price): priced at mark 200 + 15% = 230 per unit worst case.
 openpit::model::Order order = openpit::model::Order::Market(
@@ -1452,7 +1466,7 @@ accountLower, _ := param.NewPnlFromString("-250")
 // The PnL kill switch is a distinct spot-funds builder entry point; it
 // produces the same SpotFundsPolicy, registered under the same name.
 engine, err := openpit.NewEngineBuilder().
-    NoSync().
+    FullSync().
     Builtin(
         policies.BuildSpotFundsPnlBoundsKillSwitch().
             GlobalBarriers(policies.SpotFundsPnlBoundsBarrier{

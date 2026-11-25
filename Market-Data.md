@@ -121,7 +121,14 @@ type noGroupInfo struct{}
 func (noGroupInfo) AccountGroup() optional.Option[param.AccountGroupID] {
     return optional.None[param.AccountGroupID]()
 }
+```
 
+Define the type above at package scope. Run the following code inside a
+function.
+
+<!-- markdownlint-disable-next-line MD013 -->
+<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_market_data_test.go -->
+```go
 service, err := openpit.NewEngineBuilder().
     FullSync().
     MarketData(marketdata.InfiniteTTL()).
@@ -302,8 +309,12 @@ if (service.resolve(new Instrument("AAPL", "USD"))!.value !== aaplId) {
 <!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/market_data_test.cpp -->
 ```cpp
+#include <openpit/openpit.hpp>
+
 #include <cassert>
 #include <chrono>
+#include <optional>
+#include <stdexcept>
 
 namespace md = openpit::marketdata;
 using openpit::param::AccountGroupId;
@@ -314,10 +325,10 @@ using openpit::param::Price;
 // default bucket. Service::Get accepts any object exposing
 // `std::optional<AccountGroupId> AccountGroup() const`; in policy code this is
 // usually the pre-trade context. Here we use a no-group stub.
-#include <optional>
-
 struct NoGroupInfo {
-  std::optional<AccountGroupId> AccountGroup() const { return std::nullopt; }
+  [[nodiscard]] std::optional<AccountGroupId> AccountGroup() const {
+    return std::nullopt;
+  }
 };
 
 // The engine builder fixes the sync mode; the market-data service derives it
@@ -341,10 +352,10 @@ const Price bid = Price::FromString("149.5");
 const Price ask = Price::FromString("150.5");
 // Caller computes feed-observation-to-call age; the SDK cannot know it.
 const std::chrono::milliseconds quoteSourceAge(20);
-assert(service.Push(aaplId,
-                    md::Quote().WithMark(mark).WithBid(bid).WithAsk(ask),
-                    quoteSourceAge) ==
-       md::RegisterStatus::Ok);
+if (service.Push(aaplId, md::Quote().WithMark(mark).WithBid(bid).WithAsk(ask),
+                 quoteSourceAge) != md::RegisterStatus::Ok) {
+  throw std::runtime_error("quote publication failed");
+}
 
 // Read for an account with no group: the lookup falls through to the default
 // bucket. Pass any AccountInfo; in policy code this is usually the pre-trade
@@ -572,8 +583,12 @@ if (!quote.mark!.equals(Price.fromString("150"))) {
 <!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/market_data_test.cpp -->
 ```cpp
+#include <openpit/openpit.hpp>
+
 #include <cassert>
 #include <chrono>
+#include <optional>
+#include <stdexcept>
 
 namespace md = openpit::marketdata;
 using openpit::param::AccountGroupId;
@@ -594,18 +609,19 @@ const md::InstrumentId aaplId = registration.instrumentId.value();
 const Price mark = Price::FromString("150");
 const AccountGroupId groupId = AccountGroupId::FromUint32(7);
 
-#include <optional>
-
 struct NoGroupInfo {
-  std::optional<AccountGroupId> AccountGroup() const { return std::nullopt; }
+  [[nodiscard]] std::optional<AccountGroupId> AccountGroup() const {
+    return std::nullopt;
+  }
 };
 
 // Fan out to two accounts and one group simultaneously.
-assert(service.PushFor(
-           aaplId, md::Quote().WithMark(mark),
-           std::chrono::nanoseconds::zero(),
-           {AccountId::FromUint64(10), AccountId::FromUint64(11)},
-           {groupId}) == md::RegisterStatus::Ok);
+if (service.PushFor(aaplId, md::Quote().WithMark(mark),
+                    std::chrono::nanoseconds::zero(),
+                    {AccountId::FromUint64(10), AccountId::FromUint64(11)},
+                    {groupId}) != md::RegisterStatus::Ok) {
+  throw std::runtime_error("quote publication failed");
+}
 
 // Read back for account 10 under AccountOnly - hits the per-account bucket.
 const std::optional<md::Quote> quote =
@@ -669,7 +685,7 @@ observation's source age.
 <!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_market_data_test.go -->
 ```go
-service, err := NewEngineBuilder().
+service, err := openpit.NewEngineBuilder().
     FullSync().
     MarketData(marketdata.InfiniteTTL()).
     Build()
@@ -818,10 +834,15 @@ if (quote.ask !== undefined) {
 <!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/market_data_test.cpp -->
 ```cpp
+#include <openpit/openpit.hpp>
+
 #include <cassert>
 #include <chrono>
+#include <optional>
+#include <stdexcept>
 
 namespace md = openpit::marketdata;
+using openpit::param::AccountGroupId;
 using openpit::param::AccountId;
 using openpit::param::Price;
 
@@ -838,23 +859,24 @@ const md::InstrumentId aaplId = registration.instrumentId.value();
 
 const Price bid = Price::FromString("99");
 const Price ask = Price::FromString("101");
-assert(service.Push(aaplId, md::Quote()
-                                 .WithMark(Price::FromString("100"))
-                                 .WithBid(bid)
-                                 .WithAsk(ask),
-                    std::chrono::nanoseconds::zero()) ==
-       md::RegisterStatus::Ok);
+if (service.Push(aaplId,
+                 md::Quote()
+                     .WithMark(Price::FromString("100"))
+                     .WithBid(bid)
+                     .WithAsk(ask),
+                 std::chrono::nanoseconds::zero()) != md::RegisterStatus::Ok) {
+  throw std::runtime_error("quote publication failed");
+}
 
 // A mark-only observation clears bid and ask.
 const Price newMark = Price::FromString("105");
-assert(service.Push(aaplId, md::Quote().WithMark(newMark),
-                    std::chrono::nanoseconds::zero()) ==
-       md::RegisterStatus::Ok);
-
-#include <optional>
+if (service.Push(aaplId, md::Quote().WithMark(newMark),
+                 std::chrono::nanoseconds::zero()) != md::RegisterStatus::Ok) {
+  throw std::runtime_error("quote publication failed");
+}
 
 struct NoGroupInfo {
-  std::optional<openpit::param::AccountGroupId> AccountGroup() const {
+  [[nodiscard]] std::optional<AccountGroupId> AccountGroup() const {
     return std::nullopt;
   }
 };
@@ -930,7 +952,7 @@ restores visibility. Clearing an unknown instrument is a no-op.
 <!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_market_data_test.go -->
 ```go
-service, err := NewEngineBuilder().
+service, err := openpit.NewEngineBuilder().
     FullSync().
     MarketData(marketdata.InfiniteTTL()).
     Build()
@@ -1079,10 +1101,15 @@ if (read() === undefined) {
 <!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/market_data_test.cpp -->
 ```cpp
+#include <openpit/openpit.hpp>
+
 #include <cassert>
 #include <chrono>
+#include <optional>
+#include <stdexcept>
 
 namespace md = openpit::marketdata;
+using openpit::param::AccountGroupId;
 using openpit::param::AccountId;
 using openpit::param::Price;
 
@@ -1097,18 +1124,17 @@ assert(registration.status == md::RegisterStatus::Ok);
 assert(registration.instrumentId.has_value());
 const md::InstrumentId aaplId = registration.instrumentId.value();
 
-#include <optional>
-
 struct NoGroupInfo {
-  std::optional<openpit::param::AccountGroupId> AccountGroup() const {
+  [[nodiscard]] std::optional<AccountGroupId> AccountGroup() const {
     return std::nullopt;
   }
 };
 
 const AccountId accountId = AccountId::FromUint64(1);
-assert(service.Push(aaplId, md::Quote().WithMark(Price::FromString("200")),
-                    std::chrono::nanoseconds::zero()) ==
-       md::RegisterStatus::Ok);
+if (service.Push(aaplId, md::Quote().WithMark(Price::FromString("200")),
+                 std::chrono::nanoseconds::zero()) != md::RegisterStatus::Ok) {
+  throw std::runtime_error("quote publication failed");
+}
 
 // Clear hides the quote but keeps the instrument registered.
 service.Clear(aaplId);
@@ -1118,9 +1144,10 @@ assert(!service
             .has_value());
 
 // Pushing again restores a quote for the same id.
-assert(service.Push(aaplId, md::Quote().WithMark(Price::FromString("210")),
-                    std::chrono::nanoseconds::zero()) ==
-       md::RegisterStatus::Ok);
+if (service.Push(aaplId, md::Quote().WithMark(Price::FromString("210")),
+                 std::chrono::nanoseconds::zero()) != md::RegisterStatus::Ok) {
+  throw std::runtime_error("quote publication failed");
+}
 assert(service
            .Find(aaplId, accountId, NoGroupInfo{},
                  md::QuoteResolution::AccountThenGroupThenDefault)

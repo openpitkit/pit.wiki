@@ -836,7 +836,7 @@ int main() {
       std::cout << "rejected by " << r.policy << " [" << static_cast<int>(r.code)
                 << "]: " << r.reason << " (" << r.details << ")\n";
     }
-    return 0;
+    return 1;
   }
   openpit::pretrade::Request request = std::move(*start.request);
 
@@ -856,7 +856,7 @@ int main() {
       std::cout << "rejected by " << r.policy << " [" << static_cast<int>(r.code)
                 << "]: " << r.reason << " (" << r.details << ")\n";
     }
-    return 0;
+    return 1;
   }
   openpit::pretrade::Reservation reservation = std::move(*executed.reservation);
 
@@ -904,7 +904,7 @@ int main() {
   if (!result.accountBlocks.empty()) {
     std::cout << "halt new orders until the blocked state is cleared\n";
   }
-  return 0;
+  return result.accountBlocks.empty() ? 0 : 1;
 }
 ```
 

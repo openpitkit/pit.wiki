@@ -266,7 +266,7 @@ rejected against the new limit, proving the live policy reads the retuned value.
 // Register the rate-limit policy through Builtin so the engine keeps a
 // handle to its settings; built-in policies are configurable by name.
 engine, err := openpit.NewEngineBuilder().
-	NoSync().
+	FullSync().
 	Builtin(
 		policies.BuildRateLimit().BrokerBarriers(
 			policies.RateLimitBrokerBarrier{
@@ -315,9 +315,15 @@ if err != nil {
 
 // The next order would have passed under the old limit of 5; the new limit
 // of 2 rejects it, proving the live policy reads the retuned value.
-_, rejects, err := engine.ExecutePreTrade(order)
+unexpected, rejects, err := engine.ExecutePreTrade(order)
 if err != nil {
 	return err
+}
+if unexpected != nil {
+	unexpected.Close()
+}
+if len(rejects) != 1 || rejects[0].Reason != "rate limit exceeded: broker barrier" {
+	return fmt.Errorf("unexpected rejects: %v", rejects)
 }
 fmt.Println(rejects[0].Reason) // "rate limit exceeded: broker barrier"
 ```
@@ -444,6 +450,8 @@ console.log(rejected.rejects[0]!.reason); // "rate limit exceeded: broker barrie
 
 <details><summary>C++</summary>
 
+Include `<stdexcept>` for the error checks.
+
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/dynamic_policy_reconfiguration_test.cpp -->
 ```cpp
 namespace policies = openpit::pretrade::policies;
@@ -460,9 +468,10 @@ openpit::Engine engine = builder.Build();
 // The generous limit of 5 admits the first three orders.
 for (int i = 0; i < 3; ++i) {
   openpit::pretrade::ExecuteResult result = engine.ExecutePreTrade(order);
-  if (result.Passed()) {
-    result.reservation->Commit();
+  if (!result.Passed()) {
+    throw std::runtime_error("unexpected order rejection");
   }
+  result.reservation->Commit();
 }
 
 // Tighten the broker limit to 2 at runtime, without rebuilding the engine.
@@ -478,7 +487,10 @@ engine.Configure().RateLimit(
 // of 2 rejects it, proving the live policy reads the retuned value.
 const openpit::pretrade::ExecuteResult rejected =
     engine.ExecutePreTrade(order);
-std::cout << rejected.rejects[0].reason << "\n";
+if (rejected.Passed() || rejected.rejects.size() != 1) {
+  throw std::logic_error("expected a single rejection");
+}
+std::cout << rejected.rejects.front().reason << "\n";
 ```
 
 </details>
@@ -524,7 +536,7 @@ let engine = builder.pre_trade(policy).build()?;
 // The generous limit of 5 admits the first three orders. `order` is the
 // AAPL/USD order built in Getting Started.
 for _ in 0..3 {
-    engine.execute_pre_trade(order())?.commit();
+    engine.execute_pre_trade(order.clone())?.commit();
 }
 
 // Tighten the broker limit to 2 at runtime, without rebuilding the engine.
@@ -544,7 +556,7 @@ engine
 
 // The next order would have passed under the old limit of 5; the new limit
 // of 2 rejects it, proving the live policy reads the retuned value.
-let rejects = engine.execute_pre_trade(order())
+let rejects = engine.execute_pre_trade(order)
     .err()
     .expect("order beyond the tightened limit must be rejected");
 assert_eq!(rejects[0].reason, "rate limit exceeded: broker barrier");
@@ -584,12 +596,18 @@ account is rejected against the breached lower bound.
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 usd, err := param.NewAsset("USD")
+if err != nil {
+	return err
+}
 lowerBound, err := param.NewPnlFromString("-100")
+if err != nil {
+	return err
+}
 
 // Register the kill-switch policy through Builtin so the engine keeps a
 // handle to its accumulator; built-in policies are configurable by name.
 engine, err := openpit.NewEngineBuilder().
-	NoSync().
+	FullSync().
 	Builtin(
 		policies.BuildPnlBoundsKillSwitch().BrokerBarriers(
 			policies.PnlBoundsBrokerBarrier{
@@ -633,9 +651,15 @@ if err != nil {
 
 // The next order for that account breaches the lower bound and is rejected;
 // the breach also latches an engine-level block on the account.
-_, rejects, err = engine.ExecutePreTrade(order)
+unexpected, rejects, err := engine.ExecutePreTrade(order)
 if err != nil {
 	return err
+}
+if unexpected != nil {
+	unexpected.Close()
+}
+if len(rejects) != 1 || rejects[0].Reason != "pnl kill switch triggered: broker barrier" {
+	return fmt.Errorf("unexpected rejects: %v", rejects)
 }
 fmt.Println(rejects[0].Reason) // "pnl kill switch triggered: broker barrier"
 ```
@@ -753,6 +777,8 @@ console.log(rejected.rejects[0]!.reason); // "pnl kill switch triggered: broker 
 
 <details><summary>C++</summary>
 
+Include `<stdexcept>` for the error checks.
+
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/dynamic_policy_reconfiguration_test.cpp -->
 ```cpp
 namespace policies = openpit::pretrade::policies;
@@ -770,9 +796,10 @@ openpit::Engine engine = builder.Build();
 
 // With no P&L history the order passes against the lower bound of -100.
 openpit::pretrade::ExecuteResult first = engine.ExecutePreTrade(order);
-if (first.Passed()) {
-  first.reservation->Commit();
+if (!first.Passed()) {
+  throw std::runtime_error("unexpected order rejection");
 }
+first.reservation->Commit();
 
 // Force-set the account's accumulated P&L to -150 USD, below the bound.
 // Built-in policies register under their type name
@@ -786,7 +813,10 @@ engine.Configure().SetAccountPnl(
 // the breach also latches an engine-level block on the account.
 const openpit::pretrade::ExecuteResult rejected =
     engine.ExecutePreTrade(order);
-std::cout << rejected.rejects[0].reason << "\n";
+if (rejected.Passed() || rejected.rejects.size() != 1) {
+  throw std::logic_error("expected a single rejection");
+}
+std::cout << rejected.rejects.front().reason << "\n";
 ```
 
 </details>
@@ -825,7 +855,8 @@ let engine = builder.pre_trade(policy).build()?;
 
 // With no P&L history the order passes against the lower bound of -100.
 // `order` is the AAPL/USD order built in Getting Started.
-engine.execute_pre_trade(order())?.commit();
+let account = order.account_id;
+engine.execute_pre_trade(order.clone())?.commit();
 
 // Force-set the account's accumulated P&L to -150 USD, below the bound.
 // Built-in policies register under their own name
@@ -837,7 +868,7 @@ engine
 
 // The next order for that account breaches the lower bound and is rejected;
 // the breach also latches an engine-level block on the account.
-let rejects = engine.execute_pre_trade(order())
+let rejects = engine.execute_pre_trade(order)
     .err()
     .expect("order beyond the breached bound must be rejected");
 assert_eq!(rejects[0].reason, "pnl kill switch triggered: broker barrier");
@@ -863,7 +894,7 @@ the deficit. Switching back to Enforce rejects again.
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 engine, err := openpit.NewEngineBuilder().
-	NoSync().
+	FullSync().
 	Builtin(policies.BuildSpotFunds()).
 	Build()
 if err != nil {
@@ -875,7 +906,7 @@ accountID := param.NewAccountIDFromUint64(99224416)
 // Seed 1 000 USD - not enough for 10 AAPL @ 200 (= 2 000 notional).
 usd, _ := param.NewAsset("USD")
 total, _ := param.NewPositionSizeFromString("1000")
-seed, _ := model.NewAccountAdjustmentFromValues(model.AccountAdjustmentValues{
+seed, err := model.NewAccountAdjustmentFromValues(model.AccountAdjustmentValues{
 	BalanceOperation: optional.Some(
 		model.NewAccountAdjustmentBalanceOperationFromValues(
 			model.AccountAdjustmentBalanceOperationValues{Asset: optional.Some(usd)},
@@ -887,10 +918,17 @@ seed, _ := model.NewAccountAdjustmentFromValues(model.AccountAdjustmentValues{
 		}),
 	),
 })
-if _, err := engine.ApplyAccountAdjustment(
-	accountID, []model.AccountAdjustment{seed},
-); err != nil {
+if err != nil {
 	return err
+}
+seedResult, err := engine.ApplyAccountAdjustment(
+	accountID, []model.AccountAdjustment{seed},
+)
+if err != nil {
+	return err
+}
+if seedResult.BatchError.IsSet() {
+	return fmt.Errorf("adjustment rejected: %v", seedResult.BatchError)
 }
 
 aapl, _ := param.NewAsset("AAPL")
@@ -905,9 +943,15 @@ op.SetTradeAmount(param.NewQuantityTradeAmount(qty))
 op.SetPrice(price)
 
 // Default Enforce: 2 000 notional exceeds 1 000 available - rejected.
-_, rejects, err := engine.ExecutePreTrade(order)
+unexpected, rejects, err := engine.ExecutePreTrade(order)
 if err != nil {
 	return err
+}
+if unexpected != nil {
+	unexpected.Close()
+}
+if len(rejects) != 1 || rejects[0].Reason != "spot funds insufficient" {
+	return fmt.Errorf("unexpected rejects: %v", rejects)
 }
 fmt.Println(rejects[0].Reason) // "spot funds insufficient"
 
@@ -918,9 +962,12 @@ if err := engine.Configure().SpotFundsGlobalLimitMode(
 ); err != nil {
 	return err
 }
-reservation, _, err := engine.ExecutePreTrade(order)
+reservation, rejects, err := engine.ExecutePreTrade(order)
 if err != nil {
 	return err
+}
+if rejects != nil {
+	return fmt.Errorf("unexpected rejects: %v", rejects)
 }
 reservation.CommitAndClose() // available: 1 000 - 2 000 = -1 000
 
@@ -931,9 +978,15 @@ if err := engine.Configure().SpotFundsGlobalLimitMode(
 ); err != nil {
 	return err
 }
-_, rejects, err = engine.ExecutePreTrade(order)
+unexpected, rejects, err = engine.ExecutePreTrade(order)
 if err != nil {
 	return err
+}
+if unexpected != nil {
+	unexpected.Close()
+}
+if len(rejects) != 1 || rejects[0].Reason != "spot funds insufficient" {
+	return fmt.Errorf("unexpected rejects: %v", rejects)
 }
 fmt.Println(rejects[0].Reason) // "spot funds insufficient"
 ```
@@ -1070,6 +1123,8 @@ console.log(result.rejects[0]!.reason); // "spot funds insufficient"
 
 <details><summary>C++</summary>
 
+Include `<stdexcept>` for the error checks.
+
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/dynamic_policy_reconfiguration_test.cpp -->
 ```cpp
 namespace aa = openpit::accountadjustment;
@@ -1099,7 +1154,7 @@ const openpit::AdjustmentResult seedResult =
     engine.ApplyAccountAdjustment(account,
                                   std::vector<aa::AccountAdjustment>{seed});
 if (!seedResult.Passed()) {
-  return;
+  throw std::runtime_error("balance adjustment rejected");
 }
 
 openpit::model::Order order;
@@ -1115,21 +1170,30 @@ order.operation = std::move(op);
 
 // Default Enforce: 2 000 notional exceeds 1 000 available - rejected.
 openpit::pretrade::ExecuteResult rejected = engine.ExecutePreTrade(order);
-std::cout << rejected.rejects[0].reason << "\n";
+if (rejected.Passed() || rejected.rejects.size() != 1 ||
+    rejected.rejects.front().reason != "spot funds insufficient") {
+  throw std::logic_error("expected an insufficient funds rejection");
+}
+std::cout << rejected.rejects.front().reason << "\n";
 
 // Switch to TrackOnly: the same order now passes and reserves against deficit.
 engine.Configure().SpotFundsGlobalLimitMode(
     policies::SpotFundsPolicyName, policies::SpotFundsLimitMode::TrackOnly);
 openpit::pretrade::ExecuteResult accepted = engine.ExecutePreTrade(order);
-if (accepted.Passed()) {
-  accepted.reservation->Commit();  // available: 1 000 - 2 000 = -1 000
+if (!accepted.Passed()) {
+  throw std::runtime_error("unexpected order rejection");
 }
+accepted.reservation->Commit();  // available: 1 000 - 2 000 = -1 000
 
 // Restore Enforce: available is negative - still rejected.
 engine.Configure().SpotFundsGlobalLimitMode(
     policies::SpotFundsPolicyName, policies::SpotFundsLimitMode::Enforce);
 rejected = engine.ExecutePreTrade(order);
-std::cout << rejected.rejects[0].reason << "\n";
+if (rejected.Passed() || rejected.rejects.size() != 1 ||
+    rejected.rejects.front().reason != "spot funds insufficient") {
+  throw std::logic_error("expected an insufficient funds rejection");
+}
+std::cout << rejected.rejects.front().reason << "\n";
 ```
 
 </details>
@@ -1163,6 +1227,7 @@ let policy = SpotFundsPolicy::<FullSync, FullSync>::new(
     None::<SpotFundsMarketData<FullSync>>,
     builder.storage_builder(),
 );
+let engine = builder.pre_trade(policy).build()?;
 
 let account = AccountId::from_u64(99224416);
 // Seed 1 000 USD - not enough for 10 AAPL @ 200 (= 2 000 notional).
@@ -1243,7 +1308,7 @@ restores the cascade fall-through and the account is gated again.
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
 engine, err := openpit.NewEngineBuilder().
-	NoSync().
+	FullSync().
 	Builtin(policies.BuildSpotFunds()).
 	Build()
 if err != nil {
@@ -1255,7 +1320,7 @@ accountID := param.NewAccountIDFromUint64(99224416)
 // Seed 1 000 USD - not enough for 10 AAPL @ 200 (= 2 000 notional).
 usd, _ := param.NewAsset("USD")
 total, _ := param.NewPositionSizeFromString("1000")
-seed, _ := model.NewAccountAdjustmentFromValues(model.AccountAdjustmentValues{
+seed, err := model.NewAccountAdjustmentFromValues(model.AccountAdjustmentValues{
 	BalanceOperation: optional.Some(
 		model.NewAccountAdjustmentBalanceOperationFromValues(
 			model.AccountAdjustmentBalanceOperationValues{Asset: optional.Some(usd)},
@@ -1267,10 +1332,17 @@ seed, _ := model.NewAccountAdjustmentFromValues(model.AccountAdjustmentValues{
 		}),
 	),
 })
-if _, err := engine.ApplyAccountAdjustment(
-	accountID, []model.AccountAdjustment{seed},
-); err != nil {
+if err != nil {
 	return err
+}
+seedResult, err := engine.ApplyAccountAdjustment(
+	accountID, []model.AccountAdjustment{seed},
+)
+if err != nil {
+	return err
+}
+if seedResult.BatchError.IsSet() {
+	return fmt.Errorf("adjustment rejected: %v", seedResult.BatchError)
 }
 
 aapl, _ := param.NewAsset("AAPL")
@@ -1285,9 +1357,15 @@ op.SetTradeAmount(param.NewQuantityTradeAmount(qty))
 op.SetPrice(price)
 
 // Global Enforce: under-funded buy is rejected.
-_, rejects, err := engine.ExecutePreTrade(order)
+unexpected, rejects, err := engine.ExecutePreTrade(order)
 if err != nil {
 	return err
+}
+if unexpected != nil {
+	unexpected.Close()
+}
+if len(rejects) != 1 || rejects[0].Reason != "spot funds insufficient" {
+	return fmt.Errorf("unexpected rejects: %v", rejects)
 }
 fmt.Println(rejects[0].Reason) // "spot funds insufficient"
 
@@ -1300,9 +1378,12 @@ if err := engine.Configure().SpotFundsAccountLimitMode(
 ); err != nil {
 	return err
 }
-reservation, _, err := engine.ExecutePreTrade(order)
+reservation, rejects, err := engine.ExecutePreTrade(order)
 if err != nil {
 	return err
+}
+if rejects != nil {
+	return fmt.Errorf("unexpected rejects: %v", rejects)
 }
 reservation.CommitAndClose() // reservation recorded despite insufficient funds
 
@@ -1314,9 +1395,15 @@ if err := engine.Configure().SpotFundsAccountLimitMode(
 ); err != nil {
 	return err
 }
-_, rejects, err = engine.ExecutePreTrade(order)
+unexpected, rejects, err = engine.ExecutePreTrade(order)
 if err != nil {
 	return err
+}
+if unexpected != nil {
+	unexpected.Close()
+}
+if len(rejects) != 1 || rejects[0].Reason != "spot funds insufficient" {
+	return fmt.Errorf("unexpected rejects: %v", rejects)
 }
 fmt.Println(rejects[0].Reason) // "spot funds insufficient"
 ```
@@ -1465,6 +1552,8 @@ console.log(result.rejects[0]!.reason); // "spot funds insufficient"
 
 <details><summary>C++</summary>
 
+Include `<stdexcept>` for the error checks.
+
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/dynamic_policy_reconfiguration_test.cpp -->
 ```cpp
 namespace aa = openpit::accountadjustment;
@@ -1494,7 +1583,7 @@ const openpit::AdjustmentResult seedResult =
     engine.ApplyAccountAdjustment(account,
                                   std::vector<aa::AccountAdjustment>{seed});
 if (!seedResult.Passed()) {
-  return;
+  throw std::runtime_error("balance adjustment rejected");
 }
 
 openpit::model::Order order;
@@ -1510,7 +1599,11 @@ order.operation = std::move(op);
 
 // Global Enforce: under-funded buy is rejected.
 openpit::pretrade::ExecuteResult rejected = engine.ExecutePreTrade(order);
-std::cout << rejected.rejects[0].reason << "\n";
+if (rejected.Passed() || rejected.rejects.size() != 1 ||
+    rejected.rejects.front().reason != "spot funds insufficient") {
+  throw std::logic_error("expected an insufficient funds rejection");
+}
+std::cout << rejected.rejects.front().reason << "\n";
 
 // Pin this account to TrackOnly: per-account override wins over global
 // Enforce.
@@ -1518,16 +1611,21 @@ engine.Configure().SpotFundsAccountLimitMode(
     policies::SpotFundsPolicyName, account,
     policies::SpotFundsLimitMode::TrackOnly);
 openpit::pretrade::ExecuteResult accepted = engine.ExecutePreTrade(order);
-if (accepted.Passed()) {
-  // Reservation recorded despite insufficient funds.
-  accepted.reservation->Commit();
+if (!accepted.Passed()) {
+  throw std::runtime_error("unexpected order rejection");
 }
+// Reservation recorded despite insufficient funds.
+accepted.reservation->Commit();
 
 // Clear the per-account override: cascade falls back to global Enforce.
 engine.Configure().SpotFundsAccountLimitMode(
     policies::SpotFundsPolicyName, account, std::nullopt);
 rejected = engine.ExecutePreTrade(order);
-std::cout << rejected.rejects[0].reason << "\n";
+if (rejected.Passed() || rejected.rejects.size() != 1 ||
+    rejected.rejects.front().reason != "spot funds insufficient") {
+  throw std::logic_error("expected an insufficient funds rejection");
+}
+std::cout << rejected.rejects.front().reason << "\n";
 ```
 
 </details>
@@ -1561,6 +1659,7 @@ let policy = SpotFundsPolicy::<FullSync, FullSync>::new(
     None::<SpotFundsMarketData<FullSync>>,
     builder.storage_builder(),
 );
+let engine = builder.pre_trade(policy).build()?;
 
 let account = AccountId::from_u64(99224416);
 // Seed 1 000 USD - not enough for 10 AAPL @ 200 (= 2 000 notional).

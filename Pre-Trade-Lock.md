@@ -150,7 +150,7 @@ aapl, _ := param.NewAsset("AAPL")
 
 // Seed 10000 USD so the buy can be reserved.
 total, _ := param.NewPositionSizeFromString("10000")
-seed, _ := model.NewAccountAdjustmentFromValues(model.AccountAdjustmentValues{
+seed, err := model.NewAccountAdjustmentFromValues(model.AccountAdjustmentValues{
     BalanceOperation: optional.Some(
         model.NewAccountAdjustmentBalanceOperationFromValues(
             model.AccountAdjustmentBalanceOperationValues{Asset: optional.Some(usd)},
@@ -162,10 +162,17 @@ seed, _ := model.NewAccountAdjustmentFromValues(model.AccountAdjustmentValues{
         }),
     ),
 })
-if _, err := engine.ApplyAccountAdjustment(
-    accountID, []model.AccountAdjustment{seed},
-); err != nil {
+if err != nil {
     panic(err)
+}
+seedResult, err := engine.ApplyAccountAdjustment(
+    accountID, []model.AccountAdjustment{seed},
+)
+if err != nil {
+    panic(err)
+}
+if seedResult.BatchError.IsSet() {
+    panic("unexpected adjustment reject")
 }
 
 // Buy 10 AAPL @ 200 holds 2000 USD and records the lock price (200).
@@ -184,7 +191,7 @@ if err != nil {
     panic(err)
 }
 if execRejects != nil {
-    panic("unexpected post-trade rejects")
+    panic("unexpected pre-trade rejects")
 }
 
 // Persist the lock with its built-in JSON serialization before committing.

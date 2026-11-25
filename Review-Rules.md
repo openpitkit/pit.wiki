@@ -170,7 +170,7 @@ func main() {
  msft := newInstrument("MSFT")
  tsla := newInstrument("TSLA")
 
- engine, err := openpit.NewEngineBuilder().NoSync().
+ engine, err := openpit.NewEngineBuilder().FullSync().
   Builtin(
    policies.BuildReviewRule().AccountGroupRules(policies.ReviewRuleAccountGroupRule{
     AccountGroupID: group,
@@ -345,7 +345,9 @@ const aapl = new Instrument("AAPL", "USD");
 const msft = new Instrument("MSFT", "USD");
 const tsla = new Instrument("TSLA", "USD");
 const builder = Engine.builder().builtin(
-  buildReviewRule().accountGroupRules([new ReviewRule({ accountGroupId: 7 })]),
+  buildReviewRule().accountGroupRules([
+    new ReviewRule({ accountGroupId: 7 }),
+  ]),
   { name: "new-clients-review", mode: RuleMode.ReviewWithHold },
 );
 builder.builtin(
@@ -376,7 +378,19 @@ console.log(review.isPass, review.rejects.length, review.reviews[0]?.mode);
 // A restricted pair: one ComplianceRestriction reject and no marks.
 const checkRejected = (accountId: number, instrument: Instrument) => {
   const result = run(accountId, instrument);
-  console.log(result.rejects.map((reject) => reject.code), result.reviews.length);
+  console.log(
+    result.rejects.map((reject) => reject.code),
+    result.reviews.length,
+  );
+  if (
+    result.rejects.length !== 1 ||
+    result.rejects[0]?.code !== "ComplianceRestriction" ||
+    result.reviews.length !== 0
+  ) {
+    throw new Error(
+      "expected a single compliance rejection without review marks",
+    );
+  }
 };
 checkRejected(1002, msft);
 // The same account on another instrument passes with no marks.
