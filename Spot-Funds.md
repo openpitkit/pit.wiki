@@ -370,9 +370,10 @@ and `held` at 0.
 
 Each step emits one outcome entry per asset it moved, in a fixed order: a buy
 emits settlement then underlying, a sell underlying then settlement. A leg that
-moves neither `held` nor `incoming` is a clean no-op - no holdings slot is
-created and no entry is emitted for it - so consume the entries a result
-actually carries rather than expecting one per instrument leg.
+moves none of `available`, `held` and `incoming` is a clean no-op - no
+holdings slot is created and no entry is emitted for it - so consume the entries
+a result actually carries rather than expecting one per instrument leg. A fill
+the engine never reserved moves only `available` and still emits its entries.
 
 For an order cleared to send, `commit` the reservation once the order is
 accepted downstream, or `rollback` if submission fails. For a reviewed order,
@@ -1275,17 +1276,19 @@ the projection of that side is undefined: an order moving the position toward
 it breaches every configured limit, each in its own mode, with
 `PositionLimitExceeded` and the reason `position projection undefined`. Orders
 moving the other way are checked as usual. For example, `available` 1 and
-`held` -1 with a short limit of 10 reject a sell of 10; taken at face value,
-that sell would have settled the position at -11. The same applies to a rerun
+`held` -1 with a short limit of 10 reject a sell of 10. Taken at face value,
+sells of 10 and then 1 would both pass: the open sell of 10 absorbs the
+residual, and once both fill the position is -11. The same applies to a rerun
 with `already_held` when another order's larger fill already drained part of
 this order's reservation.
 
-Some gaps remain the caller's to avoid:
+The limit does not close these gaps:
 
 - An adjustment that lowers `held` or `incoming` below what working orders
   reserved, but not below zero, loosens the limit without the policy noticing.
   With a sell of 5 working, an adjustment of `held` to 2 lets a further sell of
-  4 through beyond the limit.
+  4 through beyond the limit. Not making such an adjustment is the caller's
+  obligation.
 - A fill larger than its own order's reservation drains the excess from the
   reservations of other working orders in the same slot, so until those orders
   close the projection under-counts them by that excess. A volume buy is sized

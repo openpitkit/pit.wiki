@@ -58,14 +58,16 @@ that changes how you reconcile it:
   remainder the caller supplies on it, and reports that the same way. Those are
   separate outcomes you reconcile normally. The deltas are what the slot
   actually moved: a fill or release drains `held` and `incoming` only down to
-  zero, so a fill larger than its reservation reports a smaller `held` decrease
-  and takes the rest from `available`.
+  zero, so when a fill's outflow exceeds what the slot still holds, it reports
+  a `held` decrease of only what was there and takes the rest from
+  `available`. A fill with no reservation behind it moves `available` alone
+  and still reports that movement.
 - **`incoming` never gates funds.** It does not factor into spendable capacity
   (`available + min(held, 0)`), so it never affects a funds decision. It gates
   orders only through a configured
   [position limit](Spot-Funds#position-limit), which counts open `incoming` on
-  the long side and treats a negative one as undefined. Track it for position-awareness, but do not use
-  it to compute available-to-spend.
+  the long side and treats a negative one as undefined. Track it for
+  position-awareness, but do not use it to compute available-to-spend.
 
 If your durable ledger tracks only *settled* balances and leaves the
 `held`/`available` split to the engine, you can ignore the reservation outcome
