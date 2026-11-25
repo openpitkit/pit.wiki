@@ -26,15 +26,19 @@ library's version is checked against the SDK version before use.
 The default extraction path is:
 
 ```text
-<user-cache>/pit-go/<version>/<goos>-<goarch>/
+<user-cache>/pit-go/<version>/<goos>-<goarch>/<sha256>/
 ```
+
+The SHA-256 digest comes from the embedded library. The loader reuses a
+file already at that location without checking its digest. Restrict write
+access to trusted processes, including when you override the cache root.
 
 Environment overrides:
 
 | Variable | Effect |
 | --- | --- |
-| `OPENPIT_RUNTIME_LIBRARY_PATH` | Load an explicit pre-extracted library file instead of the embedded copy. Extraction is skipped entirely. |
-| `OPENPIT_RUNTIME_CACHE_DIR` | Replace the user cache directory as the extraction root. The library then lands in `<override>/<version>/<goos>-<goarch>/`. |
+| `OPENPIT_RUNTIME_LIBRARY_PATH` | Load a trusted library by absolute path. Extraction is skipped entirely. |
+| `OPENPIT_RUNTIME_CACHE_DIR` | Replace the user cache directory as the extraction root. The library then lands in `<override>/<version>/<goos>-<goarch>/<sha256>/`. |
 
 `OPENPIT_RUNTIME_LIBRARY_PATH` is what in-repository Go tests use to link
 against a freshly built runtime; see

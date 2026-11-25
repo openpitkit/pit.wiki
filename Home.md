@@ -5,7 +5,6 @@ evaluates orders before they leave the host application, lets the caller
 commit or roll back reserved state explicitly, and feeds realized outcomes
 back into cumulative controls.
 
-**See OpenPit in a real product.**
 **See OpenPit in a real product.** [Pit Officer](https://officer.openpit.dev/video-guides)
 uses OpenPit as pre-trade risk engine. [Watch the Pit Officer video guides](https://officer.openpit.dev/video-guides)
 to see the SDK used for trading risk controls.
@@ -23,6 +22,9 @@ Before the `1.0` release OpenPit follows a relaxed Semantic Versioning:
 
 Breaking API changes can appear in minor releases before `1.0`. Pick version
 constraints that tolerate API evolution during the pre-stable phase.
+
+See [API Compatibility](API-Compatibility) for the public packages and
+headers, changes to make before upgrading, and the policy from 1.0 onward.
 
 ## Examples
 
@@ -80,6 +82,7 @@ directory of the main repository.
   test recipes for every language in the repository
 - [Runtime Delivery](Runtime-Delivery): How each SDK obtains and loads the
   native runtime, plus the environment overrides
+- [API Compatibility](API-Compatibility): Public interfaces and migration notes
 - [Architecture](Architecture): Public integration model and current SDK surfaces
 - [Pre-trade Pipeline](Pre-trade-Pipeline): Lifecycle, result handling, and
   finalization rules
