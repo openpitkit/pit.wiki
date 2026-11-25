@@ -19,12 +19,14 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import quote
 
@@ -58,6 +60,11 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         default=env_path("PIT_WIKI_SOURCE") or WIKI_ROOT,
         help="Existing pit.wiki checkout to consume.",
+    )
+    parser.add_argument(
+        "--sdk",
+        type=Path,
+        help="Verify examples against executable tests in this SDK checkout.",
     )
     parser.add_argument(
         "--remote",
@@ -165,6 +172,220 @@ def visible_wiki_files(source: Path) -> list[Path]:
             continue
         files.append(path)
     return files
+
+
+def contains(source: list[str], block: list[str]) -> bool:
+    return bool(block) and any(
+        source[i : i + len(block)] == block
+        for i, first in enumerate(source)
+        if first == block[0]
+    )
+
+
+PythonBlock = tuple[set[str], list[str]]
+
+
+def python_statements(nodes: list[ast.stmt]) -> PythonBlock:
+    imports, body = set(), []
+    for node in nodes:
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            imports.add(ast.dump(node))
+        else:
+            body.append(ast.dump(node))
+    return imports, body
+
+
+@lru_cache(maxsize=16)
+def python_scopes(mirror: str) -> tuple[set[str], set[str], list[PythonBlock]]:
+    module = ast.parse(mirror)
+    imports, _ = python_statements(module.body)
+    classes = {ast.dump(node) for node in module.body if isinstance(node, ast.ClassDef)}
+    tests = [
+        python_statements(fn.body)
+        for fn in module.body
+        if isinstance(fn, ast.FunctionDef) and fn.name.startswith("test_")
+    ]
+    return imports, classes, tests
+
+
+def python_matches(code: str, mirror: str) -> bool:
+    shared, classes, tests = python_scopes(mirror)
+    imports, body = python_statements(ast.parse(code).body)
+    # A reusable policy class may live at module scope in the test file.
+    statements = [stmt for stmt in body if stmt not in classes]
+    if not statements:
+        return bool(body) and imports <= shared
+    return any(
+        imports <= shared | local and contains(test, statements)
+        for local, test in tests
+    )
+
+
+# Keep literals intact, including whitespace and comment delimiters inside strings.
+TOKEN = re.compile(
+    r"""//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\x60[^\x60]*\x60|"""
+    r"""\b\d[\d']*(?:\.\d+)?\w*|'(?:\\.|[^'\\])*'|\w+|"""
+    r"===|!==|::|:=|=>|->|==|!=|<=|>=|&&|\|\||\+\+|--|[^\s]",
+    re.DOTALL,
+)
+CPP_INCLUDE = re.compile(r'^#include [<"](.+?)[>"]', re.MULTILINE)
+CPP_DECL = re.compile(
+    r"^(?:namespace \w+ = [^\n]+;|using [^;]+;|(?:struct |class ).*?^};|\[\[nodiscard\]\].*?^})",
+    re.MULTILINE | re.DOTALL,
+)
+GO_IMPORT = re.compile(r"^import \(\n(.*?)^\)", re.MULTILINE | re.DOTALL)
+TS_IMPORT = re.compile(r'^import \{([^}]+)\} from "([^"]+)";', re.MULTILINE)
+
+
+@lru_cache(maxsize=64)
+def tokens(text: str) -> list[str]:
+    return [t for t in TOKEN.findall(text) if not t.startswith(("//", "/*"))]
+
+
+def ts_imports(text: str) -> set[tuple[str, str]]:
+    return {
+        (module, name.strip())
+        for names, module in TS_IMPORT.findall(text)
+        for name in names.split(",")
+        if name.strip()
+    }
+
+
+def cpp_matches(code: str, mirror: str) -> bool:
+    if not set(CPP_INCLUDE.findall(code)) <= set(CPP_INCLUDE.findall(mirror)):
+        return False
+    source = tokens(mirror)
+    code = CPP_INCLUDE.sub("", code)
+    declarations = [tokens(m[0]) for m in CPP_DECL.finditer(code)]
+    body = tokens(CPP_DECL.sub("", code))
+    if body[:5] == ["int", "main", "(", ")", "{"]:
+        if body[-1] != "}" or len(body) == 6:
+            return False
+        body = body[5:-1]
+    if body:
+        declarations.append(["ASSERT_TRUE" if t == "assert" else t for t in body])
+    return bool(declarations) and all(contains(source, block) for block in declarations)
+
+
+def go_imports(text: str) -> set[str]:
+    return {
+        line.strip()
+        for group in GO_IMPORT.findall(text)
+        for line in group.splitlines()
+        if line.strip()
+    }
+
+
+def go_matches(code: str, mirror: str) -> bool:
+    shared = go_imports(mirror)
+    same_package = re.search(r"^package openpit$", mirror, re.MULTILINE)
+    if same_package:
+        shared.add('"go.openpit.dev/openpit"')
+    if not go_imports(code) <= shared:
+        return False
+
+    # Tests in package openpit use local names and testing.T instead of os.Exit.
+    code = GO_IMPORT.sub("", code).removeprefix("package main\n")
+    source = tokens(mirror)
+    parts = []
+    for token in tokens(code):
+        if same_package and parts[-2:] == ["openpit", "."] and token[0].isupper():
+            del parts[-2:]
+        if token in {"Fatal", "Fatalf"} and parts[-2:] == ["log", "."]:
+            parts[-2] = "t"
+        parts.append(token)
+
+    # Declarations are at file scope, the example runs inside a Test function.
+    for i, token in enumerate(parts):
+        if token == "func" and parts[i : i + 5] == ["func", "main", "(", ")", "{"]:
+            return (
+                parts[-1] == "}"
+                and (not i or contains(source, parts[:i]))
+                and contains(source, parts[i + 5 : -1])
+            )
+    return contains(source, parts)
+
+
+MIRROR_PATHS = {
+    "go": re.compile(r"bindings/go/examples_\w+_test\.go"),
+    "cpp": re.compile(r"bindings/cpp/test/wiki/\w+_test\.cpp"),
+    "python": re.compile(r"bindings/python/tests/integration/test_examples_\w+\.py"),
+    "ts": re.compile(r"bindings/js/tests/examples_wiki\.test\.ts"),
+}
+MIRROR_LINK = re.compile(
+    r"<!-- Test mirror: https://github\.com/openpitkit/pit/blob/main/(\S+) -->"
+)
+FENCE = re.compile(r"^\x60{3}(\w*)[ \t]*$", re.MULTILINE)
+
+
+def matches_example(language: str, code: str, mirror: str) -> bool:
+    if language == "python":
+        return python_matches(code, mirror)
+    if language == "cpp":
+        return cpp_matches(code, mirror)
+    if language == "go":
+        return go_matches(code, mirror)
+    if language == "ts":
+        return ts_imports(code) <= ts_imports(mirror) and contains(
+            tokens(mirror), tokens(TS_IMPORT.sub("", code))
+        )
+    raise ValueError(f"unsupported example language {language}")
+
+
+def check_mirrors(source: Path, sdk: Path) -> int:
+    """Compare published blocks to test sources without executing either."""
+    sdk = sdk.resolve(strict=True)
+    count = 0
+    mirrors = {}
+    for page in visible_wiki_files(source):
+        if page.suffix != ".md":
+            continue
+        text = page.read_text(encoding="utf-8")
+        paths = {
+            language: pattern
+            for language, pattern in MIRROR_PATHS.items()
+            if language != "ts" or page.name == "Review-Rules.md"
+        }
+        links = {
+            link.start(): link[1]
+            for link in MIRROR_LINK.finditer(text)
+            if any(pattern.fullmatch(link[1]) for pattern in paths.values())
+        }
+        fences = FENCE.finditer(text)
+        for start in fences:
+            language = start[1]
+            if language not in paths:
+                continue
+            line = text.count("\n", 0, start.start()) + 1
+            where = f"{page.relative_to(source)}:{line} ({language})"
+            end = next(fences, None)
+            if end is None or end[1]:
+                raise ValueError(f"{where} expected a closing code fence")
+            offset = text[: start.start()].rstrip().rfind("\n") + 1
+            link = links.pop(offset, None)
+            if not link or not paths[language].fullmatch(link):
+                raise ValueError(f"{where} expected a Test mirror link to an SDK test")
+            target = sdk / link
+            if not target.is_file() or not target.resolve().is_relative_to(sdk):
+                raise ValueError(f"{where} missing SDK test {link}")
+            if target not in mirrors:
+                mirrors[target] = target.read_text(encoding="utf-8")
+            code = text[start.end() + 1 : end.start()]
+            try:
+                matches = matches_example(language, code, mirrors[target])
+            except SyntaxError as exc:
+                raise ValueError(
+                    f"{where} invalid syntax in example or {link} ({exc})"
+                ) from exc
+            if not matches:
+                raise ValueError(f"{where} example does not match {link}")
+            count += 1
+        if links:
+            line = text.count("\n", 0, min(links)) + 1
+            raise ValueError(f"{page.name}:{line} Test mirror has no matching example")
+    if not count:
+        raise ValueError("no mirrored SDK examples found")
+    return count
 
 
 def wiki_slugs(source: Path) -> set[str]:
@@ -390,6 +611,10 @@ def main() -> int:
     source = wiki_source(args)
     output = args.output.expanduser().resolve()
     metadata = source_metadata(source)
+
+    if args.sdk is not None:
+        count = check_mirrors(source, args.sdk.expanduser())
+        print(f"verified {count} SDK examples")
 
     clean_output(output)
     copy_static_files(args.static_dir.expanduser().resolve(), output)

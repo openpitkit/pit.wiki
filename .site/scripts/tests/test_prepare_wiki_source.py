@@ -33,6 +33,115 @@ prepare = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(prepare)
 
 
+class MirrorTests(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.sdk = Path(directory.name) / "sdk"
+        self.wiki = Path(directory.name) / "wiki"
+        self.wiki.mkdir()
+        self.page = self.wiki / "Review-Rules.md"
+
+    def write_example(self, language: str, target: str, code: str) -> None:
+        self.page.write_text(
+            f"<!-- Test mirror: https://github.com/openpitkit/pit/blob/main/{target} -->\n"
+            f"\n\x60\x60\x60{language}\n{code}\n\x60\x60\x60\n",
+            encoding="utf-8",
+        )
+
+    def test_examples_and_mutations(self) -> None:
+        fixtures = [
+            (
+                "go",
+                "bindings/go/examples_wiki_test.go",
+                (
+                    'package main\nimport (\n "go.openpit.dev/openpit"\n "log"\n)\n'
+                    'func main() { log.Print("start"); log.Fatal(openpit.Check("a // b")) }'
+                ),
+                (
+                    'package openpit\nimport (\n "log"\n "testing"\n)\n'
+                    'func TestCheck(t *testing.T) { log.Print("start"); t.Fatal(Check("a // b")) }'
+                ),
+            ),
+            (
+                "cpp",
+                "bindings/cpp/test/wiki/review_rules_test.cpp",
+                '#include <cassert>\nint main() { assert(check("a // b")); }',
+                '#include <cassert>\nTEST(Wiki, Check) { ASSERT_TRUE(check("a // b")); }',
+            ),
+            (
+                "python",
+                "bindings/python/tests/integration/test_examples_wiki.py",
+                'import openpit\nopenpit.check("a // b")',
+                "import openpit\n\ndef test_check():\n    openpit.check('a // b')",
+            ),
+            (
+                "ts",
+                "bindings/js/tests/examples_wiki.test.ts",
+                'import { check } from "sdk";\ncheck("a // b");',
+                'import { check, run } from "sdk";\nit("check", () => { check("a // b"); });',
+            ),
+        ]
+        for language, target, code, test in fixtures:
+            with self.subTest(language=language):
+                mirror = self.sdk / target
+                mirror.parent.mkdir(parents=True)
+                mirror.write_text(test, encoding="utf-8")
+                self.write_example(language, target, code)
+                self.assertEqual(prepare.check_mirrors(self.wiki, self.sdk), 1)
+                self.write_example(language, target, code.replace("a // b", "a // c"))
+                with self.assertRaisesRegex(ValueError, "Review-Rules.md:3"):
+                    prepare.check_mirrors(self.wiki, self.sdk)
+                self.write_example(language, target, code)
+                mirror.write_text(test.replace("a // b", "a// b"), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "does not match"):
+                    prepare.check_mirrors(self.wiki, self.sdk)
+
+    def test_imports_and_order_are_part_of_the_example(self) -> None:
+        self.assertFalse(prepare.cpp_matches("#include <missing>\nrun();", "run();"))
+        self.assertFalse(prepare.go_matches("first()\nsecond()", "second()\nfirst()"))
+        self.assertFalse(
+            prepare.python_matches(
+                "import sdk\nrun()",
+                "def test_first():\n    import sdk\ndef test_second():\n    run()",
+            )
+        )
+        self.assertFalse(
+            prepare.matches_example(
+                "ts",
+                'import { run } from "sdk";\nrun();',
+                'import { run } from "other";\nrun();',
+            )
+        )
+
+    def test_missing_or_invalid_mirror_cannot_skip_a_block(self) -> None:
+        self.sdk.mkdir()
+        self.page.write_text("\x60\x60\x60go\nrun()\n\x60\x60\x60\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Test mirror"):
+            prepare.check_mirrors(self.wiki, self.sdk)
+        self.write_example("go", "../examples_wiki_test.go", "run()")
+        with self.assertRaisesRegex(ValueError, "Test mirror"):
+            prepare.check_mirrors(self.wiki, self.sdk)
+        self.write_example("go", "bindings/go/examples_wiki_test.go", "run()")
+        with self.assertRaisesRegex(ValueError, "missing SDK test"):
+            prepare.check_mirrors(self.wiki, self.sdk)
+        self.write_example("golang", "bindings/go/examples_wiki_test.go", "run()")
+        with self.assertRaisesRegex(ValueError, "no matching example"):
+            prepare.check_mirrors(self.wiki, self.sdk)
+
+    def test_empty_or_unclosed_example_fails(self) -> None:
+        target = "bindings/go/examples_wiki_test.go"
+        (self.sdk / target).parent.mkdir(parents=True)
+        (self.sdk / target).write_text("package openpit\n", encoding="utf-8")
+        self.write_example("go", target, "// empty")
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            prepare.check_mirrors(self.wiki, self.sdk)
+        text = self.page.read_text(encoding="utf-8")
+        self.page.write_text(text.rsplit("\n", 2)[0], encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "closing code fence"):
+            prepare.check_mirrors(self.wiki, self.sdk)
+
+
 class DiscoveryTests(unittest.TestCase):
     def test_new_pages_are_indexed_and_exported_with_source_identity(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
