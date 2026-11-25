@@ -146,16 +146,15 @@ where
         account: AccountId,
         settlement: Asset,
         delta: Pnl,
-    ) {
+    ) -> Result<(), openpit::param::Error> {
         self.realized.with_mut(
             (account, settlement),
             || Pnl::ZERO,
             |entry, _is_new| {
-                if let Ok(updated) = entry.checked_add(delta) {
-                    *entry = updated;
-                }
+                *entry = entry.checked_add(delta)?;
+                Ok(())
             },
-        );
+        )
     }
 
     pub fn current_pnl(

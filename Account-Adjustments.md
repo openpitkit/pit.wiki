@@ -724,7 +724,10 @@ assert after_rollback.ok
 ```ts
 import { Engine } from "@openpit/engine";
 import { type AccountAdjustmentContext } from "@openpit/engine/accountadjustment";
-import { type AccountAdjustment } from "@openpit/engine/model";
+import {
+  type AccountAdjustment,
+  AccountAdjustmentBalanceOperation,
+} from "@openpit/engine/model";
 import {
   type AccountId,
   AdjustmentAmount,
@@ -760,12 +763,16 @@ class CumulativeLimitPolicy implements Policy {
     _accountId: AccountId,
     adjustment: AccountAdjustment,
   ): PolicyAccountAdjustmentResult {
-    // Use the asset as the aggregation key for the cumulative limit.
+    // Only balance operations with an asset count toward the limit; the
+    // asset is the aggregation key.
     const operation = adjustment.operation;
-    const assetId =
-      operation !== undefined && "asset" in operation
-        ? (operation.asset ?? "")
-        : "";
+    if (
+      !(operation instanceof AccountAdjustmentBalanceOperation) ||
+      operation.asset === undefined
+    ) {
+      return { accountBlocks: [] };
+    }
+    const assetId = operation.asset;
 
     const previous = this.totals.get(assetId);
     const current = previous ?? PositionSize.fromInt(0n);
