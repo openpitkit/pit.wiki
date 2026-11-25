@@ -359,6 +359,15 @@ The policy moves funds between buckets across the order lifecycle:
    - settlement (USD): 4 × 100 = 400 released from `held` back to `available`.
    - base (AAPL): `incoming` reduced by 4 (the unfilled remainder).
 
+A fill or a release never takes `held` or `incoming` below zero: each drains
+at most what the field holds. A fill larger than what the slot reserved - a
+volume order filled for more units than it reserved, or a fill of an order the
+engine never reserved - takes the rest of the outflow from `available`, and a
+fill the slot never projected leaves `incoming` at zero. The position
+`available + held` still moves by exactly what was filled. A sell of 10 that
+the engine never reserved, filled from an empty slot, leaves `available` at -10
+and `held` at 0.
+
 Each step emits one outcome entry per asset it moved, in a fixed order: a buy
 emits settlement then underlying, a sell underlying then settlement. A leg that
 moves neither `held` nor `incoming` is a clean no-op - no holdings slot is
@@ -432,7 +441,10 @@ adjustment to move it. Manager-initiated `held` adjustments are allowed to go
 negative to model a venue-side shortfall: a negative `held` is added to
 `available` to give net spendable, so a `held` of -2000 against an `available`
 of 2000 leaves nothing spendable. A positive `held` is ordinary reserved money
-and does not add to what a new order may commit.
+and does not add to what a new order may commit. An adjustment is the only way
+`held` or `incoming` becomes negative: execution reports stop at zero. A
+[position limit](#position-limit) on the asset treats a negative value as an
+undefined projection.
 
 An adjustment may carry its own `balance`, `held`, and `incoming` bounds. Each
 field is applied first and then checked against the bounds that arrived with it;
@@ -1231,15 +1243,15 @@ for code examples.
 A position limit caps an account's worst-case position in one asset on the side
 each order moves it toward. Each `(account, asset, rule mode)` key has a
 non-negative quantity `L`. The projection starts from the slot's recorded
-`available + held`, a negative `held` included, and adds the order's own net
-effect on the asset. Working orders count through what they reserved:
+`available + held` and adds the order's own net effect on the asset. Working
+orders count through what they reserved:
 
 - An order that raises the position is checked on the long side, with the
-  slot's open positive `incoming` added, and breaches the limit when that
-  projection goes above `L`.
+  slot's open `incoming` added, and breaches the limit when that projection
+  goes above `L`.
 - An order that lowers the position is checked on the short side, with the
-  slot's open positive `held` subtracted, and breaches the limit when that
-  projection goes below `-L`.
+  slot's open `held` subtracted, and breaches the limit when that projection
+  goes below `-L`.
 
 The bound is inclusive and exact-decimal, and only the side the order moves
 toward is checked - the limit is not a symmetric bound on the position. A zero
@@ -1255,6 +1267,29 @@ equals its settlement asset, the order's net effect on that asset is judged
 once. A position the policy has never seen is zero. The projection reads the
 holdings slot as recorded, so an account adjustment that rewrites `held` or
 `incoming` is authoritative for the next check.
+
+Execution reports never make `held` or `incoming` negative, so a negative value
+was written by an account adjustment, and the policy cannot tell how much of it
+belongs to working orders. Until an adjustment brings it back to zero or above,
+the projection of that side is undefined: an order moving the position toward
+it breaches every configured limit, each in its own mode, with
+`PositionLimitExceeded` and the reason `position projection undefined`. Orders
+moving the other way are checked as usual. For example, `available` 1 and
+`held` -1 with a short limit of 10 reject a sell of 10; taken at face value,
+that sell would have settled the position at -11. The same applies to a rerun
+with `already_held` when another order's larger fill already drained part of
+this order's reservation.
+
+Some gaps remain the caller's to avoid:
+
+- An adjustment that lowers `held` or `incoming` below what working orders
+  reserved, but not below zero, loosens the limit without the policy noticing.
+  With a sell of 5 working, an adjustment of `held` to 2 lets a further sell of
+  4 through beyond the limit.
+- A fill larger than its own order's reservation drains the excess from the
+  reservations of other working orders in the same slot, so until those orders
+  close the projection under-counts them by that excess. A volume buy is sized
+  at the reservation price, so a fill at a better price can also end above `L`.
 
 A `Reject` limit and a review limit can coexist on the same `(account, asset)`;
 each is evaluated independently. A `Reject` limit's breach rejects the order

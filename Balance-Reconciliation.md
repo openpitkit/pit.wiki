@@ -56,12 +56,15 @@ that changes how you reconcile it:
   the acquired asset crediting `available`); it also reports `incoming` coming
   back down on the acquiring leg. A final report releases the reservation
   remainder the caller supplies on it, and reports that the same way. Those are
-  separate outcomes you reconcile normally.
+  separate outcomes you reconcile normally. The deltas are what the slot
+  actually moved: a fill or release drains `held` and `incoming` only down to
+  zero, so a fill larger than its reservation reports a smaller `held` decrease
+  and takes the rest from `available`.
 - **`incoming` never gates funds.** It does not factor into spendable capacity
   (`available + min(held, 0)`), so it never affects a funds decision. It gates
   orders only through a configured
-  [position limit](Spot-Funds#position-limit), which counts open positive
-  `incoming` on the long side. Track it for position-awareness, but do not use
+  [position limit](Spot-Funds#position-limit), which counts open `incoming` on
+  the long side and treats a negative one as undefined. Track it for position-awareness, but do not use
   it to compute available-to-spend.
 
 If your durable ledger tracks only *settled* balances and leaves the

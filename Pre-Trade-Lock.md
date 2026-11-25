@@ -90,8 +90,10 @@ against it:
 
 Like the lock, `remaining_reserved_quantity` is required input on every
 execution report. The caller calculates and supplies
-`remaining_reserved_quantity`; the engine releases exactly that quantity from
-the reservation on finalization. It is not the venue-reported remaining order
+`remaining_reserved_quantity`; the engine releases that quantity from the
+reservation on finalization, up to what `held` and `incoming` still hold. A fill
+likewise consumes `held` and `incoming` only down to zero and takes the rest of
+an outflow from `available`. It is not the venue-reported remaining order
 quantity (FIX `LeavesQty`).
 It is always a quantity of the instrument's underlying asset, never a
 settlement or money amount, including for volume orders sized at the lock
