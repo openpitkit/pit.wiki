@@ -1333,6 +1333,39 @@ still follows the funds mode, including any cash due on a negative-price
 sale. A short limit on cash does not fund purchases. The engine does not
 check borrow availability, calculate margin or liquidate positions.
 
+### Short-Sale Proceeds
+
+The proceeds of the part of a sale that takes the position below zero are not
+free funds. The engine holds them apart, per asset and settlement currency,
+and only covering that short releases them. Selling 10 shares at 100 from a
+position of 4 credits 400 to available cash and holds 600 for the short of 6.
+
+A buy within the open short is never refused for funds. It releases the share
+of the held proceeds that matches the covered quantity: covering 3 of 6 shares
+releases half, and the last cover releases whatever is left. The difference
+between the cover's cost and the released share settles in available cash. A
+cheaper cover leaves the gain there; a dearer one takes the shortfall from it,
+even below zero. Only the part of a buy beyond the open short needs available
+cash. A cover settling in another currency is paid from that currency's cash,
+while the held proceeds are released in their own currency.
+
+While available cash in a settlement currency is negative, a new short sale
+settling in it fails with `ShortSaleRestriction` in the order's funds mode:
+rejected in Enforce, marked in the review modes and allowed in TrackOnly.
+Ordinary buys in that currency fail the funds check as usual. A working cover
+holds its whole cost, so available cash can stay negative until it fills. An
+instrument that settles in its own underlying asset holds no proceeds apart.
+
+Every change of the held proceeds is reported on the shorted asset's outcome
+entry as `short proceeds`: the currency, a signed `delta` and an `absolute`
+amount. When one operation changes the proceeds in several currencies, the
+first currency rides on the asset's entry and each further one on an extra
+entry for the same asset that carries only this field. A balance
+[account adjustment](Account-Adjustments) on the shorted asset corrects the
+held proceeds in one currency, as an absolute value or a delta. It is
+rejected when the result would be negative or would leave proceeds held for an
+asset that is not short. Account retirement refuses while proceeds are held.
+
 The [position projection](#position-limit) counts working sales. Where both
 limits apply, the smaller depth wins for that rule mode. The position limit
 still applies on the long side. Modes are independent. In TrackOnly a

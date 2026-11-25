@@ -27,8 +27,10 @@ Three engine surfaces return position outcomes, all carrying the same
   from `reservation`.
 
 Each outcome entry names one `asset` and exposes an optional `balance`, `held`,
-and `incoming` amount. A field is present only when it changed. Every present
-amount carries both `delta` and `absolute`.
+and `incoming` amount. A shorted asset's entry may also carry the
+[short-sale proceeds](Spot-Funds#short-sale-proceeds) held for it, with their
+currency. A field is present only when it changed. Every present amount carries
+both `delta` and `absolute`.
 
 ### The reservation outcome is provisional
 
@@ -393,7 +395,8 @@ Keep the durable copy in your own database and reconcile it with deltas:
    persisted balance from your database and apply it through the
    [account adjustment](Account-Adjustments) pipeline. The engine and your store
    start aligned. Replay **all** of `available`, `held`, and `incoming`, not
-   just spendable funds - and for any order still working at shutdown, also
+   just spendable funds, plus the short-sale proceeds held for every open
+   short - and for any order still working at shutdown, also
    reload its persisted [pre-trade lock](Pre-Trade-Lock) so its fills still
    reconcile. See [Pre-Trade Lock → Surviving a Restart](Pre-Trade-Lock#surviving-a-restart).
 2. **On every settled outcome, apply the delta.** For each
