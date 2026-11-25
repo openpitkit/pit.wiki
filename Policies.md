@@ -1118,7 +1118,6 @@ std::cout << (third.rejects.front().mode == RuleMode::Reject)
 <!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/crates/openpit/tests/examples_wiki.rs -->
 ```rust
-use std::str::FromStr;
 use std::time::Duration;
 
 use openpit::param::{AccountId, Asset, Price, Quantity, Side, TradeAmount};

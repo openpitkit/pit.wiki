@@ -316,7 +316,7 @@ assert(quote->Mark()->ToString() == "205");
 ```rust
 use std::time::Duration;
 
-use openpit::param::{AccountId, AccountGroupId, Asset, Price};
+use openpit::param::{AccountGroupId, AccountId, Asset, Price};
 use openpit::{Engine, Instrument, Quote, QuoteResolution, QuoteTtl};
 
 // A 50 ms service-wide lifetime: quotes older than that read as absent.

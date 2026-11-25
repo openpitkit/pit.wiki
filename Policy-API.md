@@ -2093,9 +2093,7 @@ assert blocked.rejects[0].code == openpit.pretrade.RejectCode.ACCOUNT_BLOCKED
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/js/tests/examples_wiki.test.ts -->
 ```ts
 import { Engine } from "@openpit/engine";
-import { type AccountAdjustmentContext } from "@openpit/engine/accountadjustment";
-import { type AccountAdjustment } from "@openpit/engine/model";
-import { AccountId, TradeAmount } from "@openpit/engine/param";
+import { TradeAmount } from "@openpit/engine/param";
 import {
   type Policy,
   type PolicyAccountAdjustmentResult,
@@ -2113,11 +2111,7 @@ const blockOnAdjustmentPolicy: Policy = {
     return null;
   },
 
-  applyAccountAdjustment(
-    _ctx: AccountAdjustmentContext,
-    _accountId: AccountId,
-    _adjustment: AccountAdjustment,
-  ): PolicyAccountAdjustmentResult {
+  applyAccountAdjustment(): PolicyAccountAdjustmentResult {
     return {
       accountBlocks: [new AccountBlock(
         "BlockOnAdjustmentPolicy",

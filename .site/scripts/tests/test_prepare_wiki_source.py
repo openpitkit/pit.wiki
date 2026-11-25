@@ -81,6 +81,12 @@ class MirrorTests(unittest.TestCase):
                 'import { check } from "sdk";\ncheck("a // b");',
                 'import { check, run } from "sdk";\nit("check", () => { check("a // b"); });',
             ),
+            (
+                "rust",
+                "crates/openpit/tests/examples_wiki.rs",
+                'use sdk::check;\ncheck("a // b");',
+                '#[test]\nfn example() { use sdk::check; /* source */ check("a // b"); }',
+            ),
         ]
         for language, target, code, test in fixtures:
             with self.subTest(language=language):
@@ -113,6 +119,172 @@ class MirrorTests(unittest.TestCase):
                 'import { run } from "other";\nrun();',
             )
         )
+
+    def test_rust_use_stays_in_order_and_in_place(self) -> None:
+        code = "use sdk::a; use sdk::b; a(b());"
+        for mirror in (
+            "#[test] fn example() { use sdk::b; use sdk::a; a(b()); }",
+            "use sdk::a; #[test] fn example() { use sdk::b; a(b()); }",
+        ):
+            with self.subTest(mirror=mirror):
+                self.assertFalse(prepare.matches_example("rust", code, mirror))
+
+    def test_rust_main_must_match_whole(self) -> None:
+        code = "fn main() { run(); }"
+        mirror = f"#[test] fn example() {{ {code} main(); }}"
+        self.assertTrue(prepare.matches_example("rust", code, mirror))
+        self.assertFalse(
+            prepare.matches_example("rust", code, "#[test] fn example() { run(); }")
+        )
+
+    def test_rust_lifetimes_and_char_literals(self) -> None:
+        literals = r"""'a '_ 'static 'a' '\'' '\n'"""
+        self.assertEqual(prepare.rust_ts_tokens("rust", literals), literals.split())
+        code = f"check!({literals});"
+        mirror = f"#[test] fn example() {{ {code} }}"
+        self.assertTrue(prepare.matches_example("rust", code, mirror))
+        self.assertFalse(
+            prepare.matches_example("rust", code, mirror.replace("'a'", "'b'"))
+        )
+
+    def test_rust_raw_strings(self) -> None:
+        for literal in ('r"a // b"', 'r#"{"note":"a // b"}"#', 'br###"a "# // b"###'):
+            with self.subTest(literal=literal):
+                self.assertEqual(prepare.rust_ts_tokens("rust", literal), [literal])
+                self.assertFalse(
+                    prepare.matches_example(
+                        "rust", literal, literal.replace("// b", "// c")
+                    )
+                )
+
+    def test_rust_nested_block_comment(self) -> None:
+        target = "crates/openpit/tests/examples_wiki.rs"
+        mirror = self.sdk / target
+        mirror.parent.mkdir(parents=True)
+        comment = "/* outer /* inner */ run(); */"
+        with self.assertRaisesRegex(SyntaxError, "nested Rust block comment"):
+            prepare.matches_example("rust", "run();", comment)
+        for code, test in (("run();", comment), (comment, "run();")):
+            with self.subTest(code=code):
+                self.write_example("rust", target, code)
+                mirror.write_text(test, encoding="utf-8")
+                with self.assertRaisesRegex(
+                    ValueError,
+                    rf"Review-Rules\.md:3 .*{target} .*nested Rust block comment",
+                ):
+                    prepare.check_mirrors(self.wiki, self.sdk)
+
+    def test_formatter_trailing_commas(self) -> None:
+        for language in ("rust", "ts"):
+            for code, mirror in (
+                ("f(a, b,)", "f(a, b)"),
+                ("S { a, }", "S { a }"),
+                ("[a,]", "[a]"),
+                ("T<A,>", "T<A>"),
+                ("f(a, b < c,)", "f(a, b < c)"),
+            ):
+                with self.subTest(language=language, code=code):
+                    self.assertTrue(prepare.matches_example(language, code, mirror))
+                    self.assertTrue(prepare.matches_example(language, mirror, code))
+
+    def test_rust_formatter_trailing_commas(self) -> None:
+        for code, mirror in (
+            ("f(x,)", "f(x)"),
+            ("fn f(a: T,)", "fn f(a: T)"),
+            ("Some(x,)", "Some(x)"),
+            ("<S as P<A, B>>::name(\n    self,\n)", "<S as P<A, B>>::name(self)"),
+            ("foo::<T>(x,)", "foo::<T>(x)"),
+            ("factory()(x,)", "factory()(x)"),
+            ("handlers[0](x,)", "handlers[0](x)"),
+            ("run!(x,)", "run!(x)"),
+            ("(a, b,)", "(a, b)"),
+            ("(a, f(x < y),)", "(a, f(x < y))"),
+        ):
+            with self.subTest(code=code):
+                self.assertTrue(prepare.matches_example("rust", code, mirror))
+                self.assertTrue(prepare.matches_example("rust", mirror, code))
+
+    def test_significant_commas(self) -> None:
+        for language, code, mirror in (
+            ("ts", "[,]", "[]"),
+            ("ts", "[a,,]", "[a]"),
+            ("rust", "(x,)", "(x)"),
+            ("rust", "(a > b,)", "(a > b)"),
+            ("rust", "(f(a, b),)", "(f(a, b))"),
+            ("rust", "(Vec<A, B>,)", "(Vec<A, B>)"),
+            ("rust", "(Ok::<u8, u8>(1),)", "(Ok::<u8, u8>(1))"),
+            ("rust", "(|a, b| a + b,)", "(|a, b| a + b)"),
+            ("rust", "return (x,)", "return (x)"),
+            ("rust", "let (a,) = t;", "let (a) = t;"),
+        ):
+            with self.subTest(language=language, code=code):
+                self.assertFalse(prepare.matches_example(language, code, mirror))
+                self.assertFalse(prepare.matches_example(language, mirror, code))
+        self.assertEqual(prepare.rust_ts_tokens("ts", "[a,,]"), list("[a,,]"))
+
+    def test_ts_mirror_paths_on_another_page(self) -> None:
+        self.page = self.wiki / "Getting-Started.md"
+        for name in ("examples_market_data", "examples.readme", "configure", "dry_run"):
+            with self.subTest(name=name):
+                target = f"bindings/js/tests/{name}.test.ts"
+                mirror = self.sdk / target
+                mirror.parent.mkdir(parents=True, exist_ok=True)
+                mirror.write_text('it("run", () => { run(); });', encoding="utf-8")
+                self.write_example("ts", target, "run();")
+                self.assertEqual(prepare.check_mirrors(self.wiki, self.sdk), 1)
+        self.write_example("ts", "bindings/js/tests/configure.ts", "run();")
+        with self.assertRaisesRegex(
+            ValueError, r"Getting-Started\.md:3 \(ts\) expected a Test mirror"
+        ):
+            prepare.check_mirrors(self.wiki, self.sdk)
+
+    def test_ts_import_only(self) -> None:
+        code = 'import { Engine as DenoEngine } from "npm:@openpit/engine";'
+        mirror = f'{code}\nimport {{ run }} from "sdk";\nrun();'
+        self.assertTrue(prepare.matches_example("ts", code, mirror))
+        for block in (
+            code.replace("Engine as", "Other as"),
+            code.replace("npm:", ""),
+            "",
+            "// empty",
+        ):
+            with self.subTest(block=block):
+                self.assertFalse(prepare.matches_example("ts", block, mirror))
+
+    def test_ts_imports_outside_comments_and_templates(self) -> None:
+        code = 'import { Engine } from "@openpit/engine";'
+        comment = f"/*\n{code}\n*/"
+        self.assertFalse(prepare.matches_example("ts", comment, code))
+        self.assertFalse(prepare.matches_example("ts", code, comment))
+        line = 'import { X } from "y";'
+        template = f"const text = \x60\n{line}\n\x60;"
+        self.assertFalse(prepare.matches_example("ts", line, template))
+        self.assertTrue(prepare.matches_example("ts", template, template))
+        self.assertFalse(
+            prepare.matches_example("ts", template, template.replace(line, ""))
+        )
+
+    def test_rust_and_ts_require_a_mirror_inside_the_sdk(self) -> None:
+        self.sdk.mkdir()
+        for language, target in (
+            ("rust", "crates/openpit/tests/examples_wiki.rs"),
+            ("ts", "bindings/js/tests/examples_wiki.test.ts"),
+        ):
+            with self.subTest(language=language):
+                self.page.write_text(f"```{language}\nrun();\n```\n", encoding="utf-8")
+                with self.assertRaisesRegex(
+                    ValueError,
+                    rf"Review-Rules\.md:1 \({language}\) expected a Test mirror",
+                ):
+                    prepare.check_mirrors(self.wiki, self.sdk)
+                mirror = self.sdk / target
+                mirror.parent.mkdir(parents=True)
+                mirror.symlink_to(self.page)
+                self.write_example(language, target, "run();")
+                with self.assertRaisesRegex(
+                    ValueError, rf"Review-Rules\.md:3 \({language}\) missing SDK test"
+                ):
+                    prepare.check_mirrors(self.wiki, self.sdk)
 
     def test_missing_or_invalid_mirror_cannot_skip_a_block(self) -> None:
         self.sdk.mkdir()

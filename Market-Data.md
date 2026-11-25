@@ -385,7 +385,7 @@ assert(service.Resolve(aapl) == aaplId);
 ```rust
 use std::time::Duration;
 
-use openpit::param::{AccountId, AccountGroupId, Asset, Price};
+use openpit::param::{AccountGroupId, AccountId, Asset, Price};
 use openpit::{Engine, Instrument, Quote, QuoteResolution, QuoteTtl};
 
 let service = Engine::builder::<(), (), ()>().no_sync().market_data(QuoteTtl::Infinite).build();
@@ -909,7 +909,7 @@ assert(!quote->Ask().has_value());
 ```rust
 use std::time::Duration;
 
-use openpit::param::{AccountId, AccountGroupId, Asset, Price};
+use openpit::param::{AccountGroupId, AccountId, Asset, Price};
 use openpit::{Engine, Instrument, Quote, QuoteResolution, QuoteTtl};
 
 let service = Engine::builder::<(), (), ()>().no_sync().market_data(QuoteTtl::Infinite).build();
@@ -1180,7 +1180,7 @@ assert(service
 ```rust
 use std::time::Duration;
 
-use openpit::param::{AccountId, AccountGroupId, Asset, Price};
+use openpit::param::{AccountGroupId, AccountId, Asset, Price};
 use openpit::{Engine, Instrument, Quote, QuoteResolution, QuoteTtl};
 
 let service = Engine::builder::<(), (), ()>().no_sync().market_data(QuoteTtl::Infinite).build();

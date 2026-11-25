@@ -228,6 +228,10 @@ TOKEN = re.compile(
     r"===|!==|::|:=|=>|->|==|!=|<=|>=|&&|\|\||\+\+|--|[^\s]",
     re.DOTALL,
 )
+RUST_TOKEN = re.compile(r"""b?r(#*)".*?"\1|'\w+\b(?!')|""" + TOKEN.pattern, re.DOTALL)
+RUST_NON_CALL_KEYWORDS = frozenset(
+    "as break dyn else for if impl in let loop match move mut ref return unsafe where while yield".split()
+)
 CPP_INCLUDE = re.compile(r'^#include [<"](.+?)[>"]', re.MULTILINE)
 CPP_DECL = re.compile(
     r"^(?:namespace \w+ = [^\n]+;|using [^;]+;|(?:struct |class ).*?^};|\[\[nodiscard\]\].*?^})",
@@ -238,17 +242,70 @@ TS_IMPORT = re.compile(r'^import \{([^}]+)\} from "([^"]+)";', re.MULTILINE)
 
 
 @lru_cache(maxsize=64)
-def tokens(text: str) -> list[str]:
-    return [t for t in TOKEN.findall(text) if not t.startswith(("//", "/*"))]
+def tokens(text: str, pattern: re.Pattern[str] = TOKEN) -> list[str]:
+    result = []
+    for match in pattern.finditer(text):
+        token = match[0]
+        if token.startswith("/*") and pattern is RUST_TOKEN and "/*" in token[2:]:
+            raise SyntaxError("nested Rust block comment")
+        if not token.startswith(("//", "/*")):
+            result.append(token)
+    return result
 
 
-def ts_imports(text: str) -> set[tuple[str, str]]:
-    return {
-        (module, name.strip())
-        for names, module in TS_IMPORT.findall(text)
-        for name in names.split(",")
-        if name.strip()
-    }
+@lru_cache(maxsize=64)
+def rust_ts_tokens(language: str, text: str) -> list[str]:
+    parts = tokens(text, RUST_TOKEN if language == "rust" else TOKEN)
+    result = []
+    groups: list[tuple[bool, set[str]]] = []
+    for i, token in enumerate(parts):
+        previous = parts[i - 1] if i else ""
+        if token in {"(", "[", "{"}:
+            call = token == "(" and (
+                previous in {">", ")", "]", "!"}
+                or (previous.isidentifier() and previous not in RUST_NON_CALL_KEYWORDS)
+            )
+            groups.append((call, set()))
+        elif token in {")", "]", "}"} and groups:
+            groups.pop()
+        elif (
+            token == ","
+            and i > 0
+            and previous not in {"(", "[", "{", "<", ","}
+            and i + 1 < len(parts)
+            and parts[i + 1] in {")", "]", "}", ">"}
+        ):
+            if language != "rust" or parts[i + 1] != ")" or not groups:
+                continue
+            call, markers = groups[-1]
+            # A comma may belong to generic arguments or closure parameters.
+            # Only an unambiguous earlier comma proves a multi-element tuple.
+            if call or markers == {","}:
+                continue
+        if token in {",", "<", "|"} and groups:
+            groups[-1][1].add(token)
+        result.append(token)
+    return result
+
+
+@lru_cache(maxsize=64)
+def split_ts_imports(text: str) -> tuple[set[tuple[str, str]], str]:
+    imports = set()
+    body = []
+    start = 0
+    for token in TOKEN.finditer(text):
+        if token[0] != "import":
+            continue
+        match = TS_IMPORT.match(text, token.start())
+        if match:
+            names, module = match.groups()
+            imports.update(
+                (module, name.strip()) for name in names.split(",") if name.strip()
+            )
+            body.append(text[start : match.start()])
+            start = match.end()
+    body.append(text[start:])
+    return imports, "".join(body)
 
 
 def cpp_matches(code: str, mirror: str) -> bool:
@@ -310,7 +367,8 @@ MIRROR_PATHS = {
     "go": re.compile(r"bindings/go/examples_\w+_test\.go"),
     "cpp": re.compile(r"bindings/cpp/test/wiki/\w+_test\.cpp"),
     "python": re.compile(r"bindings/python/tests/integration/test_examples_\w+\.py"),
-    "ts": re.compile(r"bindings/js/tests/examples_wiki\.test\.ts"),
+    "ts": re.compile(r"bindings/js/tests/[\w.]+\.test\.ts"),
+    "rust": re.compile(r"crates/openpit/tests/examples_\w+\.rs"),
 }
 MIRROR_LINK = re.compile(
     r"<!-- Test mirror: https://github\.com/openpitkit/pit/blob/main/(\S+) -->"
@@ -326,9 +384,15 @@ def matches_example(language: str, code: str, mirror: str) -> bool:
     if language == "go":
         return go_matches(code, mirror)
     if language == "ts":
-        return ts_imports(code) <= ts_imports(mirror) and contains(
-            tokens(mirror), tokens(TS_IMPORT.sub("", code))
-        )
+        imports, code = split_ts_imports(code)
+        shared, _ = split_ts_imports(mirror)
+        if not imports <= shared:
+            return False
+    if language in {"rust", "ts"}:
+        block = rust_ts_tokens(language, code)
+        if language == "ts" and not block:
+            return bool(imports)
+        return contains(rust_ts_tokens(language, mirror), block)
     raise ValueError(f"unsupported example language {language}")
 
 
@@ -341,20 +405,15 @@ def check_mirrors(source: Path, sdk: Path) -> int:
         if page.suffix != ".md":
             continue
         text = page.read_text(encoding="utf-8")
-        paths = {
-            language: pattern
-            for language, pattern in MIRROR_PATHS.items()
-            if language != "ts" or page.name == "Review-Rules.md"
-        }
         links = {
             link.start(): link[1]
             for link in MIRROR_LINK.finditer(text)
-            if any(pattern.fullmatch(link[1]) for pattern in paths.values())
+            if any(pattern.fullmatch(link[1]) for pattern in MIRROR_PATHS.values())
         }
         fences = FENCE.finditer(text)
         for start in fences:
             language = start[1]
-            if language not in paths:
+            if language not in MIRROR_PATHS:
                 continue
             line = text.count("\n", 0, start.start()) + 1
             where = f"{page.relative_to(source)}:{line} ({language})"
@@ -363,7 +422,7 @@ def check_mirrors(source: Path, sdk: Path) -> int:
                 raise ValueError(f"{where} expected a closing code fence")
             offset = text[: start.start()].rstrip().rfind("\n") + 1
             link = links.pop(offset, None)
-            if not link or not paths[language].fullmatch(link):
+            if not link or not MIRROR_PATHS[language].fullmatch(link):
                 raise ValueError(f"{where} expected a Test mirror link to an SDK test")
             target = sdk / link
             if not target.is_file() or not target.resolve().is_relative_to(sdk):

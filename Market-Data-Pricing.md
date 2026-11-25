@@ -119,13 +119,29 @@ buy := func() model.Order {
     return order
 }
 
-// Market buy (no price): priced at the ask 200.5, which the balance covers.
+// With zero slippage, the market buy must lock only the ask of 200.5.
 reservation, execRejects, err := engine.ExecutePreTrade(buy())
 if err != nil {
     panic(err)
 }
 if execRejects != nil {
     panic("unexpected rejects on first market buy")
+}
+defer reservation.Close()
+lock, err := reservation.Lock()
+if err != nil {
+    panic(err)
+}
+prices, err := lock.Prices()
+if err != nil {
+    panic(err)
+}
+expectedAsk, err := param.NewPriceFromString("200.5")
+if err != nil {
+    panic(err)
+}
+if len(prices) != 1 || !prices[0].Equal(expectedAsk) {
+    panic("market buy must lock only the ask of 200.5")
 }
 reservation.CommitAndClose()
 
@@ -224,9 +240,11 @@ def market_buy() -> openpit.Order:
     )
 
 
-# Market buy (no price): priced at the ask 200.5, which the balance covers.
+# With zero slippage, the market buy must lock only the ask of 200.5.
 passed = engine.execute_pre_trade(order=market_buy())
 assert passed.ok
+prices = [price for _, price in passed.reservation.lock.entries()]
+assert prices == [openpit.param.Price("200.5")]
 passed.reservation.commit()
 
 # Replace with a mark-only quote: bid and ask are gone, so BookTop can no
@@ -247,7 +265,7 @@ assert rejected.rejects[0].code == openpit.pretrade.RejectCode.MARK_PRICE_UNAVAI
 ```ts
 import { Engine } from "@openpit/engine";
 import { QuoteTtl } from "@openpit/engine/marketdata";
-import { TradeAmount } from "@openpit/engine/param";
+import { Price, TradeAmount } from "@openpit/engine/param";
 import { type OrderInit } from "@openpit/engine/model";
 import { AdjustmentAmount } from "@openpit/engine/param";
 import {
@@ -293,6 +311,7 @@ const marketBuy = (): OrderInit => ({
   },
 });
 
+// With zero slippage, the market buy must lock only the ask of 200.5.
 const passed = engine.executePreTrade(marketBuy());
 if (!passed.ok) {
   throw new Error("market buy must pass with a complete book quote");
@@ -300,6 +319,10 @@ if (!passed.ok) {
 const reservation = passed.reservation;
 if (reservation === undefined) {
   throw new Error("accepted execute result is missing its reservation");
+}
+const prices = reservation.lock().prices();
+if (prices.length !== 1 || !prices[0]?.equals(Price.fromString("200.5"))) {
+  throw new Error("market buy must lock only the ask of 200.5");
 }
 reservation.commit();
 
@@ -384,11 +407,14 @@ auto marketBuy = [&]() {
           openpit::param::Quantity::FromString("1")));
 };
 
-// Market buy (no price): priced at the ask 200.5, which the balance covers.
+// With zero slippage, the market buy must lock only the ask of 200.5.
 openpit::pretrade::ExecuteResult first = engine.ExecutePreTrade(marketBuy());
 if (!first.Passed()) {
   throw std::runtime_error("market order rejected");
 }
+const auto prices = first.reservation->Lock().Prices();
+assert(prices.size() == 1u);
+assert(prices[0] == openpit::param::Price::FromString("200.5"));
 first.reservation->Commit();
 
 // Replace with a mark-only quote: bid and ask are gone, so BookTop can no
@@ -516,9 +542,11 @@ let buy = |quantity: &str| OrderOperation {
     price: None,
 };
 
-// Market buy (no price): priced at the ask 200.5 because the override
-// pins slippage to zero. The seeded balance covers it, so it passes.
-engine.execute_pre_trade(buy("1"))?.commit();
+// With zero slippage, the market buy must lock only the ask of 200.5.
+let mut reservation = engine.execute_pre_trade(buy("1"))?;
+let prices = reservation.lock().entries().map(|(_, price)| price);
+assert!(prices.eq([Price::from_str("200.5")?]));
+reservation.commit();
 
 // A full replace that carries only the mark drops bid and ask. With the
 // BookTop source there is no ask to price a buy, so it is rejected.
