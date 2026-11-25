@@ -260,15 +260,17 @@ Python exposes a unified policy class over record-style `openpit.Order` and
 Business outcomes are returned, not raised:
 
 - start stage returns `Iterable[PolicyReject]`
-- main stage returns `PolicyPreTradeResult` or `None`
+- main stage returns `PolicyPreTradeResult`
 - post-trade returns `PostTradeResult` or `None`
 - account adjustment returns `PolicyAccountAdjustmentResult`; its independent
   `rejects`, `mutations`, `account_blocks`, and `account_adjustments` channels may
   be omitted or empty for a no-op
 
 Derive from `openpit.pretrade.Policy`. Return `()` to pass the start
-stage. In the main stage, return `None` for no objection and no other outcome,
-or use `PolicyPreTradeResult.accept()` to include additional results.
+stage and `PolicyPreTradeResult.accept()` to pass the main stage. A start or
+main stage hook that returns `None`, for example after a forgotten `return`, or
+another value its stage does not accept makes the engine call raise
+`TypeError`.
 By default, dry runs call the corresponding live checks. Override
 `check_pre_trade_start_dry_run` and `perform_pre_trade_check_dry_run` whenever
 the live hook changes state.
