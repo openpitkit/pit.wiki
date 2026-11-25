@@ -73,19 +73,27 @@ if err := service.Push(
 }
 
 accountID := param.NewAccountIDFromUint64(1)
-if _, ok := service.GetOptional(
+result, err := service.GetOptional(
     aaplID, accountID, noGroupInfo{},
     marketdata.QuoteResolutionAccountThenGroupThenDefault,
-).Get(); !ok {
+)
+if err != nil {
+    panic(err)
+}
+if !result.IsSet() {
     panic("quote must be present right after push")
 }
 
 // After the lifetime elapses the quote reads as absent.
 time.Sleep(80 * time.Millisecond)
-if _, ok := service.GetOptional(
+result, err = service.GetOptional(
     aaplID, accountID, noGroupInfo{},
     marketdata.QuoteResolutionAccountThenGroupThenDefault,
-).Get(); ok {
+)
+if err != nil {
+    panic(err)
+}
+if result.IsSet() {
     panic("quote must be absent after TTL expires")
 }
 
@@ -98,10 +106,14 @@ if err := service.Push(
 ); err != nil {
     panic(err)
 }
-quote, ok := service.GetOptional(
+result, err = service.GetOptional(
     aaplID, accountID, noGroupInfo{},
     marketdata.QuoteResolutionAccountThenGroupThenDefault,
-).Get()
+)
+if err != nil {
+    panic(err)
+}
+quote, ok := result.Get()
 if !ok {
     panic("quote must be present after fresh push")
 }
@@ -372,8 +384,8 @@ A set `Infinite` TTL stops the cascade immediately and means "no expiry". The
 TTL is resolved for the **requested** `(account, group)`, independent of which
 bucket (account, group, or default) the quote was actually found in.
 
-Tiers 2 and 5 use the same lazy group resolution as quote selection, and it
-shares its three-valued answer: a group, no group, or an accessor that could not
+Tiers 2 and 5 share the group resolution used for quote selection. The
+resolver can report a group, no group, or an accessor that could not
 answer. The last case fails the read instead of skipping the group tiers - see
 [Resolving the Account Group](Market-Data#resolving-the-account-group).
 

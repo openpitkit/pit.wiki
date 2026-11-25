@@ -91,7 +91,7 @@ A zero source age explicitly means the quote was observed at the moment of
 publication.
 
 A read supplies the **reading account**, an **`account info`** object (which
-provides the account group lazily on demand), and a **resolution mode** that
+provides the account group), and a **resolution mode** that
 controls which buckets are consulted, in order:
 
 <!-- markdownlint-disable MD013 MD060 -->
@@ -165,12 +165,16 @@ if err := service.Push(
 // default bucket. Pass any marketdata.AccountInfo; in policy code this is
 // usually the pretrade.Context. The test mirror uses a no-group stub.
 accountID := param.NewAccountIDFromUint64(1)
-quote, ok := service.GetOptional(
+result, err := service.GetOptional(
     aaplID,
     accountID,
     noGroupInfo{},
     marketdata.QuoteResolutionAccountThenGroupThenDefault,
-).Get()
+)
+if err != nil {
+    panic(err)
+}
+quote, ok := result.Get()
 if !ok {
     panic("quote must be present")
 }
@@ -425,11 +429,14 @@ assert_eq!(service.resolve(&aapl), Some(aapl_id));
 
 A group can be needed to select the quote or to determine its TTL.
 Even an account-only read that finds an account quote needs the group when
-the instrument has no TTL for that account. The resolver must never call back
-into the same service, including through another handle. In Rust, C++, Go
-and Python, the service holds read guards while calling the resolver.
-Re-entry can deadlock a synchronized service or violate exclusive access
-in single-threaded mode.
+the instrument has no TTL for that account.
+
+In C, C++, Go, Python and JavaScript, an engine call resolves the supplied
+group once before each lookup, even on a cache hit or an account-only read.
+Outside an engine call the resolver runs only when the lookup needs it.
+Do not re-enter the service through any handle from the resolver. Standalone
+reads in Rust, C, C++, Go and Python can hold service read locks during the
+callback. Re-entry can deadlock or violate exclusive access.
 
 The resolver can give three answers.
 
@@ -438,31 +445,25 @@ The resolver can give three answers.
   when the selected resolution allows it;
 - **could not be determined** - the accessor failed.
 
-If resolution fails, abort the operation. Do not retry with another
-resolver in the same engine call. Reads share a cache for the entire call.
+A failed resolver stops the read before it can use or populate the shared
+quote cache. Another policy reading the same key in the same engine call
+can still resolve its group. A successful lookup remains shared for that call.
 
-**JavaScript.** Outside an engine call the binding reads `accountGroup` only
-when the lookup needs it. Inside an engine call, such as in a policy
-callback, it reads the group once before every lookup, so a throwing getter
-fails even a lookup that would not have needed the group.
-
-How the failure is reported follows each language:
-
-- Go: `Service.Get` returns `ErrAccountGroupResolution`, an
-  `*AccountGroupResolutionError` carrying the recovered panic value, or, when
-  `AccountGroup` answers with an uninitialized `param.AccountGroupID`, an `Err`
-  of `param.ErrUninitializedAccountGroupID`; `Service.GetOptional` yields
-  nothing. The Go handle holds a read lock during the callback. Do not call
-  back into the service or close it from `AccountGroup`.
-- Python: the exception raised by the `account_group` attribute is re-raised by
-  the lookup that asked for it.
+- C returns `AccountGroupResolutionFailed` and leaves the output untouched.
+- Go's `Service.Get` and `Service.GetOptional` return an error matching
+  `ErrAccountGroupResolution`. The `*AccountGroupResolutionError` carries
+  the panic value or wraps `param.ErrUninitializedAccountGroupID`. The Go
+  handle holds a read lock during the callback. Do not call back into the
+  service or close it from `AccountGroup`.
+- Python propagates `account_group` exceptions from both `get` and `get_optional`.
 - JavaScript propagates getter exceptions. An absent `accountGroup`,
   `undefined` or `null` means no group. Any other value must be an
   `AccountGroupId` or the read throws `TypeError`.
-- C++: an exception thrown by `AccountGroup()` is rethrown from `Service::Get`
-  with its original type once the native frame has unwound.
+- C++ rethrows an `AccountGroup()` exception from `Service::Get` or
+  `Service::Find` with its original type once the native frame has unwound.
 - Rust's `AccountInfo::group` returns `Option<AccountGroupId>`. Resolve
-  fallible inputs before the read and propagate any error to the caller.
+  fallible inputs with `get_with_group_resolver`. Its outer result reports
+  resolver errors and its inner result reports the quote lookup.
 
 ## Targeted Fan-Out: `push for`
 
@@ -494,12 +495,16 @@ if err := service.PushFor(
 }
 
 // Read back for account 10 under AccountOnly - hits the per-account bucket.
-quote, ok := service.GetOptional(
+result, err := service.GetOptional(
     aaplID,
     param.NewAccountIDFromUint64(10),
     noGroupInfo{},
     marketdata.QuoteResolutionAccountOnly,
-).Get()
+)
+if err != nil {
+    panic(err)
+}
+quote, ok := result.Get()
 if !ok {
     panic("quote must be present for account 10")
 }
@@ -722,12 +727,16 @@ if err := service.Push(
 }
 
 accountID := param.NewAccountIDFromUint64(1)
-quote, ok := service.GetOptional(
+result, err := service.GetOptional(
     aaplID,
     accountID,
     noGroupInfo{},
     marketdata.QuoteResolutionAccountThenGroupThenDefault,
-).Get()
+)
+if err != nil {
+    panic(err)
+}
+quote, ok := result.Get()
 if !ok {
     panic("quote must be present")
 }
@@ -979,10 +988,14 @@ if err := service.Push(
 // Clear hides the quote but keeps the instrument registered.
 service.Clear(aaplID)
 accountID := param.NewAccountIDFromUint64(1)
-if _, ok := service.GetOptional(
+result, err := service.GetOptional(
     aaplID, accountID, noGroupInfo{},
     marketdata.QuoteResolutionAccountThenGroupThenDefault,
-).Get(); ok {
+)
+if err != nil {
+    panic(err)
+}
+if result.IsSet() {
     panic("quote must be absent after clear")
 }
 
@@ -995,10 +1008,14 @@ if err := service.Push(
 ); err != nil {
     panic(err)
 }
-quote, ok := service.GetOptional(
+result, err = service.GetOptional(
     aaplID, accountID, noGroupInfo{},
     marketdata.QuoteResolutionAccountThenGroupThenDefault,
-).Get()
+)
+if err != nil {
+    panic(err)
+}
+quote, ok := result.Get()
 if !ok {
     panic("quote must be present after recovery push")
 }
