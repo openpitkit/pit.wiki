@@ -595,6 +595,7 @@ account is rejected against the breached lower bound.
 
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_wiki_test.go -->
 ```go
+account := param.NewAccountIDFromUint64(99224416)
 usd, err := param.NewAsset("USD")
 if err != nil {
 	return err
@@ -672,6 +673,8 @@ fmt.Println(rejects[0].Reason) // "pnl kill switch triggered: broker barrier"
 ```python
 import openpit
 import openpit.pretrade.policies
+
+account = openpit.param.AccountId.from_int(99224416)
 
 # Register the kill-switch policy through builtin so the engine keeps a
 # handle to its accumulator; built-in policies are configurable by name.

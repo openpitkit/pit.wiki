@@ -38,7 +38,8 @@ Use the built-in market-data synchronization modes. The
 The [distributed header](https://github.com/openpitkit/pit/blob/main/bindings/c/openpit.h)
 lists the C ABI for the development version. For a release, use its
 `openpit.h` as the complete list of `openpit_*` functions, `OpenPit*` types,
-and `OPENPIT_*` constants. Follow the ownership and lifetime rules on each
+`OpenPit<Type>_<Variant>` enum values such as `OpenPitSyncPolicy_Full`, and
+`OPENPIT_*` constants. Follow the ownership and lifetime rules on each
 declaration. See the [C reference](https://docs.openpit.dev/c-api/).
 
 ### C++
@@ -74,11 +75,40 @@ these entry points.
 
 ## Upgrading from 0.12 to the development version
 
-- **Reference book.** Keep instrument registration and ID lookup. Remove
-  calls to set, read, or clear settlement schemes and imports of
-  `SettlementScheme`, `SettlementLag`, and `SettlementUnit`. The reference book
-  stored those values without scheduling delivery or payment. Applications
-  that read them back must keep that metadata themselves.
+- **Reference book.** Keep instrument registration and ID lookup. The
+  settlement-scheme API is removed:
+  - Rust: `SettlementScheme`, `SettlementLag`, `SettlementUnit`,
+    `UnknownReferenceBookInstrumentId`, and the `ReferenceBook` methods
+    `set_settlement_scheme`, `clear_settlement_scheme`, and
+    `settlement_scheme`.
+  - Python: `SettlementScheme`, `SettlementLag`, `SettlementUnit`, and
+    `UnknownReferenceBookInstrumentId` from `openpit.core`, and the
+    `ReferenceBook` methods `set_settlement_scheme`, `clear_settlement_scheme`,
+    and `settlement_scheme`.
+  - JavaScript and TypeScript: `SettlementScheme`, `SettlementLag`,
+    `SettlementUnit`, `UnknownReferenceBookInstrumentId`, and the
+    `ReferenceBook` methods `setSettlementScheme`, `clearSettlementScheme`, and
+    `settlementScheme`.
+  - Go: `SettlementScheme`, `SettlementLag`, `SettlementUnit` with its
+    `SettlementUnitBusinessDays` and `SettlementUnitCalendarDays` constants,
+    `NewSettlementLag`, `NewSettlementScheme`, `UniformSettlementScheme`,
+    `ErrReferenceBookUnknownInstrument`, `ErrInvalidSettlementUnit`, and the
+    `ReferenceBook` methods `SetSettlementScheme`, `ClearSettlementScheme`, and
+    `SettlementScheme`.
+  - C++: `SettlementScheme`, `SettlementLag`, `SettlementUnit`,
+    `ReferenceBookStatus`, `ReferenceBookSettlementSchemeResult`, and the
+    `ReferenceBook` methods `SetSettlementScheme`, `ClearSettlementScheme`, and
+    `SettlementSchemeFor`.
+  - C: `OpenPitSettlementScheme`, `OpenPitSettlementLag`,
+    `OpenPitSettlementUnit`, the `OPENPIT_SETTLEMENT_UNIT_*` constants,
+    `OpenPitReferenceBookStatus` with its `OpenPitReferenceBookStatus_*`
+    values, and
+    `openpit_reference_book_set_settlement_scheme`,
+    `openpit_reference_book_clear_settlement_scheme`, and
+    `openpit_reference_book_get_settlement_scheme`.
+
+  The reference book stored those values without scheduling delivery or
+  payment. Applications that read them back must keep that metadata themselves.
 - **Market data.** Keep the mode inherited from the engine or upgrade it
   with `FullSync()` in Go and C++ or `full_sync()` in Python. Remove
   `NoSync()` or `no_sync()` from builders that already have a mode. A standalone

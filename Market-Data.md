@@ -441,11 +441,10 @@ The resolver can give three answers.
 If resolution fails, abort the operation. Do not retry with another
 resolver in the same engine call. Reads share a cache for the entire call.
 
-**JavaScript policy callbacks.** When a lookup needs the account group,
-the current binding can cache the result of a preliminary read without
-the group. A policy can then receive the default quote instead of the
-group quote, or apply the wrong TTL. Avoid relying on group-specific
-quotes or lifetimes in JavaScript policy callbacks until this is fixed.
+**JavaScript.** Outside an engine call the binding reads `accountGroup` only
+when the lookup needs it. Inside an engine call, such as in a policy
+callback, it reads the group once before every lookup, so a throwing getter
+fails even a lookup that would not have needed the group.
 
 How the failure is reported follows each language:
 

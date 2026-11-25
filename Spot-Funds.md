@@ -308,10 +308,17 @@ balances when [reconciling](Balance-Reconciliation) the account.
 230 USD market buy at a mark of 200 with 1500 bps of slippage, the lock
 price is 230. Spot Funds holds 230 USD and projects one unit. If the venue
 spends the full 230 USD at 200, it fills 1.15 units. The final report
-has zero remaining reserved quantity. The engine deducts 264.50 USD from
-`held` and 1.15 units from `incoming`. Starting from empty buckets, this
-leaves −34.50 USD held and −0.15 units incoming, even with exact division.
-Report the actual fill and reconcile both buckets with the venue.
+has zero remaining reserved quantity. The engine consumes 264.50 USD (the
+lock price times the filled quantity) from `held` and credits the 34.50 USD
+above the actual 230 USD cost back to `available`. It also consumes
+1.15 units from `incoming` and credits them to `available`. Starting from
+empty `held` and `incoming`, this leaves −34.50 USD held, a 34.50 USD
+credit in `available`, and −0.15 units incoming, even with exact division.
+The negative `held` offsets the credit: spendable USD is `available` plus
+any negative `held`, so it already matches the venue. Report the actual
+fill. When you reconcile with the venue, adjust `available`, `held`, and
+`incoming` together. Clearing only `held` and `incoming` keeps the credit
+and overstates spendable USD by 34.50.
 
 ## Holdings Lifecycle
 
