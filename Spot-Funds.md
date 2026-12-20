@@ -121,7 +121,9 @@ settled.
 Alongside the three buckets the policy derives an **average entry price** and a
 running **position PnL** for each `(account, asset)` holdings slot on a
 weighted-average-cost basis. The average price is set as a position is opened
-or added to, and PnL is booked when it is reduced or closed. Position PnL is
+or added to, and PnL is booked when it is reduced or closed. A settlement leg, a
+fee and released short-sale proceeds move a position too
+([Cash and Fee Movements](#cash-and-fee-movements)). Position PnL is
 published with the asset it belongs to and never participates directly in the
 realized-bound kill switch. See
 [Unrealized and Total PnL Bounds](#unrealized-and-total-pnl-bounds) for the
@@ -134,7 +136,8 @@ state evaluated by the Spot Funds realized-bound kill switch. See
 [Unrealized and Total PnL Bounds](#unrealized-and-total-pnl-bounds) for the
 additional axes. An account that has never recorded a realized contribution
 has no account-PnL state yet; opening and same-direction fills without a
-non-zero fee leave that state unset.
+non-zero fee leave that state unset, unless their payment reduces a position in
+the settlement asset.
 
 The account currency is optional account metadata managed through
 `engine.accounts()`. Its effective value resolves through the explicit account
@@ -213,7 +216,9 @@ block.
 - If the instrument quote equals the account currency, no FX market data is
   needed and tracking continues from the fill values directly.
 - An opening or same-direction fill with no fee or an explicitly zero fee has no
-  realized contribution, so the account ledger needs no FX and stays unset.
+  realized contribution of its own, so the account ledger needs no FX and stays
+  unset. Its payment can still contribute, see
+  [Cash and Fee Movements](#cash-and-fee-movements).
   Position accounting still needs FX when the quote differs from the account
   currency so it can write or update cost basis. Without that FX the fill
   applies, but position PnL halts immediately with `MissingFx`. A reducing or
@@ -1811,11 +1816,12 @@ not block the account.
 Position accounting and account PnL have separate engagement requirements:
 
 - Position average entry price and position realized PnL belong to the
-  `(account, underlying asset)` holdings slot. The same slot is used when that
-  asset is traded against multiple quote currencies. An opening or
+  `(account, asset)` holdings slot. The same slot is used when that asset is
+  traded against multiple quote currencies, pays for a trade in another asset or
+  carries a fee. An opening or
   same-direction fill needs the account currency to store a cost basis at all,
   and uses FX to denominate it when the quote differs. It publishes no realized
-  PnL of its own and leaves a previously unset position ledger unset.
+  PnL for the traded asset and leaves a previously unset position ledger unset.
 - The account contribution is calculated independently and accumulated across
   positions. Both calculations convert through the market-data `mark` when the
   instrument quote differs from the account currency, under the FX rules stated
@@ -1830,6 +1836,51 @@ Position accounting and account PnL have separate engagement requirements:
   contribution. An exact zero fee is a complete no-op that contributes to
   neither line and requires nothing of either. [Fees](#fees) covers the fee's
   second, unconditional effect on the balance.
+
+#### Cash and Fee Movements
+
+A trade also moves assets it does not trade: the settlement leg pays or receives
+one, a fee or a rebate moves another, and covering a short returns the held
+proceeds. When such an asset is a position, the movement counts as a trade in it
+at its current rate to the account currency. An inflow into a short closes it, an
+outflow from a long sells it, and the rest opens or extends the position at that
+rate.
+
+With a USD account that is short 1 BTC at 50 000 and BTC at 55 000, selling ETH
+for 3 BTC closes the short with -5 000 and leaves 2 BTC at 55 000. Selling them
+at 60 000 books +10 000.
+
+What counts as a position:
+
+<!-- markdownlint-disable MD013 MD060 -->
+| Balance before the movement | Effect |
+| --- | --- |
+| Has an average entry price | Average and PnL change as for a trade. |
+| Zero | Opens at the current rate. |
+| Non-zero, never had an average | Only the quantity changes. If the movement crosses zero, the part beyond it opens at the current rate. |
+| Lost its average, for example opened while no FX was available | A reduction halts account PnL with `MissingCostBasis`. |
+| Account currency without an average | Only the quantity changes. |
+<!-- markdownlint-enable MD013 MD060 -->
+
+Cash deposited without an average entry price therefore stays outside PnL, and
+paying with it never halts the account. The other side of that rule: later
+trade inflows into the same balance stay outside PnL as well, however small the
+deposit was. To have a balance tracked, supply its average entry price with the
+deposit.
+
+All such movements of one asset in one report count as a single net movement. A
+cover paid from the proceeds it releases leaves the cash position, its average
+and its PnL as they were. Released proceeds are valued at the rate of the
+report that releases them, so with proceeds held in another currency than the
+account's, the change of that rate since the sale is not part of PnL.
+
+A movement that needs a rate and has none still changes the balance. The
+position halts with `MissingFx`, or `MissingAccountCurrency` when the account
+has no currency; account PnL halts too when the movement reduces a position.
+Realized PnL and the average entry price are published on the entry of the asset
+that moved. A position created this way is included in the
+[unrealized and total axes](#unrealized-and-total-pnl-bounds), and its non-zero
+or halted PnL blocks account retirement like any other.
 
 Position and account PnL are calculated independently, but an account PnL must
 not silently omit a required contribution. A missing contribution - including
@@ -2264,7 +2315,7 @@ The axes:
 
 Unrealized PnL is what a full close of the owned quantity (`available + held`)
 at the current price would add to realized PnL, computed by the same realized
-contribution calculation. Settlement balances without an average entry price
+contribution calculation. Balances without an average entry price
 are not positions unless their position PnL is halted. A flat position has zero
 unrealized PnL; a halted realized operand still halts its total. `AccountTotal`
 reads an unset account PnL ledger as zero realized PnL, the same implicit zero
