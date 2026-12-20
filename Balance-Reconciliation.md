@@ -29,8 +29,8 @@ Three engine surfaces return position outcomes, all carrying the same
 Each outcome entry names one `asset` and exposes an optional `balance`, `held`,
 and `incoming` amount. A shorted asset's entry may also carry the
 [short-sale proceeds](Spot-Funds#short-sale-proceeds) held for it, with their
-currency. A field is present only when it changed. Every present amount carries
-both `delta` and `absolute`.
+currency and their cost in the account currency. A field is present only when it
+changed. Every present amount carries both `delta` and `absolute`.
 
 ### The reservation outcome is provisional
 
@@ -415,11 +415,13 @@ Keep the durable copy in your own database and reconcile it with deltas:
    persisted balance from your database and apply it through the
    [account adjustment](Account-Adjustments) pipeline. The engine and your store
    start aligned. Replay **all** of `available`, `held`, and `incoming`, not
-   just spendable funds, plus the short-sale proceeds held for every open
-   short - and for any order still working at shutdown, also
-   reload its persisted [pre-trade lock](Pre-Trade-Lock) and the reserved
-   amount it has left in the order's own unit (quantity or unspent budget), so
-   its later reports carry a correct `reserved_amount_before`. See
+   just spendable funds, plus the short-sale proceeds held for every open short
+   with their `cost basis` (without it, the first cover
+   [halts account PnL](Spot-Funds#held-short-sale-proceeds) when they are held
+   in another currency than the account's) - and for any order still working at
+   shutdown, also reload its persisted [pre-trade lock](Pre-Trade-Lock) and the
+   reserved amount it has left in the order's own unit (quantity or unspent
+   budget), so its later reports carry a correct `reserved_amount_before`. See
    [Pre-Trade Lock → Surviving a Restart](Pre-Trade-Lock#surviving-a-restart).
 2. **On every settled outcome, apply the delta.** For each
    `apply account adjustment` and `apply execution report`, read each outcome's
@@ -430,9 +432,14 @@ Keep the durable copy in your own database and reconcile it with deltas:
    if it tracks only settled balances, skip them.
 3. **Treat `absolute` as diagnostic.** Log it, alert on a mismatch against your
    own running total, but never write it back as the authoritative balance.
-4. **Repeat.** Because reconciliation is delta-based, it is order-independent:
-   concurrent chains can interleave freely and your store still converges to the
-   engine's view.
+4. **Keep the last published average entry price and `cost basis`.** They have
+   no delta, so store them in the order the engine applied the operations. Under
+   `FullSync`, a value published while an account adjustment batch of the same
+   account was running can include that batch. If the batch is then rejected,
+   state the values you hold as correct with a new adjustment.
+5. **Repeat.** Because quantities are reconciled by delta, they are
+   order-independent: concurrent chains can interleave freely and your store
+   still converges to the engine's view.
 
 A mismatch between your delta-summed total and a reported `absolute` is a signal
 worth investigating - it usually means an operation was applied to one side but

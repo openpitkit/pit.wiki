@@ -24,7 +24,8 @@ Typical examples:
   slot with a numeric PnL or an explicit `Halted` reason.
 - A balance operation may also correct the
   [short-sale proceeds](Spot-Funds#short-sale-proceeds) held for its asset's
-  open short, in one currency, with an absolute value or a delta.
+  open short, in one currency, with an absolute value or a delta, and may state
+  what the resulting amount cost in the account currency.
 
 Balance and position operations may include optional amount and bounds groups:
 

@@ -1479,6 +1479,14 @@ asset stays short, and everything once it does not. Paying in the asset, or a
 fee in it, deepens the short and leaves the held proceeds as they are. After a
 fill, proceeds are held only for assets that are short.
 
+Held proceeds remember their cost: what they were worth in the account currency
+when they were received. If their currency moves before the cover, the difference
+is a gain or a loss of the short that earned them, and it
+[counts in PnL](#held-short-sale-proceeds). A sale adds its proceeds at the rate
+of the report, and a release takes the same share of the cost as of the amount.
+Without a quote or an account currency at the sale, the cost of everything held
+in that currency becomes unknown.
+
 While available cash in a settlement currency is negative, a new short sale
 settling in it fails with `ShortSaleRestriction` in the order's funds mode:
 rejected in Enforce, marked in the review modes and allowed in TrackOnly.
@@ -1489,20 +1497,25 @@ never fails with `ShortSaleRestriction`, and a buy of one goes through the
 ordinary funds check even when it covers a short.
 
 Every change of the held proceeds is reported on the shorted asset's outcome
-entry as `short proceeds`: the currency, a signed `delta` and an `absolute`
-amount. One report can change the proceeds of several assets, each on its own
-entry. When one operation changes an asset's proceeds in several currencies, the
-first currency rides on the asset's entry and each further one on an extra
-entry for the same asset that carries only this field. A balance
-[account adjustment](Account-Adjustments) on the shorted asset corrects the
-held proceeds in one currency, as an absolute value or a delta. It is
-rejected when the result would be negative or would leave proceeds held for an
-asset that is not short. Under `FullSync` a fill can release proceeds that a
-batch added. If the batch is then rejected and the proceeds still held do not
-cover what it takes back, the account is blocked, and the block details name the
-asset, the currency and the missing amount. An account that is already blocked
-keeps its cause, with this text added to the details. Account retirement refuses
-while proceeds are held.
+entry as `short proceeds`: the currency, a signed `delta`, an `absolute` amount
+and the `cost basis` of that amount in the account currency. The cost is absent
+when it is unknown or nothing is held. One report can change the proceeds of
+several assets, each on its own entry. When one operation changes an asset's
+proceeds in several currencies, the first currency rides on the asset's entry
+and each further one on an extra entry for the same asset that carries only this
+field. A balance [account adjustment](Account-Adjustments) on the shorted asset
+corrects the held proceeds in one currency, as an absolute value or a delta. Its
+optional `cost basis` is the cost of the whole resulting amount. Without it, the
+cost changes in proportion to the amount, and proceeds that appear from nothing
+have an unknown cost. Proceeds in the account currency are an exception: they
+always cost their own amount, whatever the record states. A record is rejected
+when the result would be negative or would leave proceeds held for an asset that
+is not short. Under `FullSync` a fill can release proceeds that a batch added.
+If the batch is then rejected and the proceeds still held do not cover what it
+takes back, the account is blocked, and the block details name the asset, the
+currency and the missing amount. An account that is already blocked keeps its
+cause, with this text added to the details. Account retirement refuses while
+proceeds are held.
 
 The [position projection](#position-limit) counts working sales. Where both
 limits apply, the smaller depth wins for that rule mode. The position limit
@@ -1946,8 +1959,7 @@ deposit.
 All such movements of one asset in one report count as a single net movement. A
 cover paid from the proceeds it releases leaves the cash position, its average
 and its PnL as they were. Released proceeds are valued at the rate of the
-report that releases them, so with proceeds held in another currency than the
-account's, the change of that rate since the sale is not part of PnL.
+report that releases them.
 
 A movement that needs a rate and has none still changes the balance. The
 position halts with `MissingFx`, or `MissingAccountCurrency` when the account
@@ -1973,6 +1985,35 @@ the [additional axes](#unrealized-and-total-pnl-bounds) can watch positions.
 Account PnL re-arms through its account-adjustment operation or the
 configurator; position PnL re-arms only through a balance adjustment for that
 asset.
+
+#### Held Short-Sale Proceeds
+
+While a short is open, its [held proceeds](#short-sale-proceeds) belong to the
+account, and their rate to the account currency moves. Releasing them books the
+released amount at the current rate minus its cost. The result goes to the
+position PnL of the shorted asset and to the account PnL.
+
+With a USD account, sell 1 ETH short for 0.05 BTC while BTC is at 50 000. The
+average is 2 500 and the proceeds cost 2 500. Covering for 0.05 BTC with BTC at
+60 000 books -500 on ETH itself and +500 on the proceeds, so the total is zero:
+the account is back where it started.
+
+- Proceeds in the account currency are worth their amount, whatever cost an
+  adjustment states. They add nothing and need no quote.
+- An unknown cost halts the PnL of the shorted position and of the account with
+  `MissingCostBasis` at the release. A missing quote at that moment halts both
+  with `MissingFx`.
+- The proceeds of a short that stays outside PnL, a balance that never had an
+  average, stay outside PnL as well. A short in the account currency always
+  counts.
+- The same difference is part of the short's
+  [unrealized and total PnL](#unrealized-and-total-pnl-bounds) while the proceeds
+  are held.
+
+The cost lives in memory like the balance. If you store the held proceeds and
+seed them after a restart, store and seed their `cost basis` too. Otherwise the
+first cover of a short that counts in PnL halts account PnL when its proceeds
+are in another currency than the account's.
 
 #### Trades of the Account Currency
 
@@ -2423,6 +2464,12 @@ zero unrealized PnL even when its position PnL is halted. A flat position has
 zero unrealized PnL; a halted realized operand still halts its total. `AccountTotal`
 reads an unset account PnL ledger as zero realized PnL, the same implicit zero
 the realized barriers use.
+
+The unrealized PnL of a short includes its
+[held proceeds](#held-short-sale-proceeds): their amount at the current rate
+minus their cost. An unknown cost halts these axes with `MissingCostBasis`, a
+missing quote with `MissingFx`. A short in the account currency without an
+average is counted for this part when it holds proceeds in another currency.
 
 Each axis has independent global, account-group, and account tiers for every
 rule mode, with the
