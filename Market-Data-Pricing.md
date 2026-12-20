@@ -18,6 +18,13 @@ account -> group -> instrument -> global. With the `book top` source there is no
 fallback to `mark`: once a replace drops the `ask`, a market buy is rejected with
 `mark price unavailable`.
 
+A market buy sized by quantity reserves at the higher of the configured
+source's price with slippage and the same quote's ask, when present. The
+configured base price must still exist and be positive: the ask does not
+replace a missing or invalid base. Without an ask, or with one no higher
+than the computed price, pricing stays the same. Buys by volume and sells
+use the slippage-adjusted source price as-is.
+
 The publisher supplies the source age with each book snapshot. For example, a
 book observed 20 ms earlier is already 20 ms into the TTL budget when a policy
 uses it; publishing it now does not reset that age.

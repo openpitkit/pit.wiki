@@ -7,12 +7,15 @@ hard pre-trade control that sees every order, reserves the exact funds it would
 consume, and rejects - deterministically, in microseconds - anything the account
 cannot actually pay for. No order can bypass it.
 
-The behavior below assumes the default `Reject` instance mode. In pre-trade,
-a review rule keeps its mode in any instance; a `Reject` rule in a review
-instance becomes a mark of the instance's mode. Evaluation failures remain
-rejects in every mode. See [Review Mode](Review-Mode) for classification,
-[Already-Held Rerun](#already-held-rerun) for review handling and
-[Account Blocking](Account-Blocking) for blocks returned by review instances.
+The behavior below assumes the defaults: `Reject` instance mode, Enforce
+[funds mode](#funds-limit-mode), and no [short limit](#short-limit).
+On its first run, only the
+[part of a buy that covers a short](#short-sale-proceeds) can pass without
+the cash it costs. In pre-trade, a review rule keeps its mode in any instance;
+a `Reject` rule in a review instance becomes a mark of the instance's mode.
+Evaluation failures remain rejects in every mode. See [Review Mode](Review-Mode)
+for classification, [Already-Held Rerun](#already-held-rerun) for review handling
+and [Account Blocking](Account-Blocking) for blocks returned by review instances.
 
 It is the control most teams adopt first, because it eliminates the single most
 expensive class of trading incident: the over-spend. Oversells, double-spends,
@@ -22,9 +25,12 @@ building.
 
 ## Why It Matters
 
-- **Zero over-spend, by construction.** Funds are reserved before an order is
-  accepted and released the instant it is cancelled or filled. The account can
-  never commit to more than it holds.
+- **Funds are set aside before an order is accepted.**
+  With the defaults, a buy's first run needs the cash it costs except for its
+  [short-covering part](#short-sale-proceeds), and a sell needs the holding
+  unless a [short limit](#short-limit) permits otherwise.
+  A market buy by quantity [filled above its lock price](#holdings-lifecycle)
+  takes the difference from `available`, even below zero.
 - **Penny-accurate accounting.** A per-`(account, asset)` ledger tracks
   spendable, reserved, and incoming funds across the full order lifecycle, with
   exact-decimal arithmetic - no floating-point drift.
@@ -33,9 +39,10 @@ building.
   latency.
 - **Reconcilable.** Every balance change emits a signed delta and the resulting
   absolute, so your books stay provably in step with the engine's.
-- **Spot, long-only, no leverage.** A deliberately conservative model: an
-  account spends only what it owns. The right control for cash trading desks,
-  custody-backed venues, and any flow where credit risk is not on the table.
+- **Spot, [long-only by default](#short-limit), no leverage.** A deliberately
+  conservative model: an account spends only what it owns. The right control
+  for cash trading desks, custody-backed venues, and any flow where credit
+  risk is not on the table.
 
 ## What It Can Do
 
@@ -51,7 +58,8 @@ building.
 - **Configurable market-order pricing** - price from the quote mark or from the
   top of book (`ask` for buys, `bid` for sells), with per-instrument slippage
   overrides that can be further narrowed to a specific account or
-  [account group](Account-Groups).
+  [account group](Account-Groups); a market buy sized by quantity reserves at
+  no less than the same quote's ask, when present.
 - **Full holdings lifecycle** - reserve on accept, consume on every fill, and
   release the reservation remainder the caller supplies on the order's final
   report.
@@ -323,7 +331,10 @@ price derives `Quantity::ZERO`, records empty reservation and incoming legs,
 and records a zero lock price.
 
 **Pricing a market order.** Spot Funds derives the lock price from market
-data. When the policy has a market-data bundle but cannot derive a price,
+data. For a buy sized by quantity, it uses the higher of the configured
+source's price with slippage and the same quote's ask, when present; buys by
+volume and sells keep the slippage-adjusted source price. When the policy
+has a market-data bundle but cannot derive a price,
 it rejects the order before reserving funds. `MarkPriceUnavailable` covers
 an unregistered instrument, an absent or stale quote, or a quote missing
 the required field. `OrderValueCalculationFailed` covers a nonpositive
@@ -473,7 +484,13 @@ are returned as in the first run - a breached review-mode P&L bound,
 position limit, or funds control - with no hold, lock price, or account
 adjustment. For a market order, Spot Funds prices the hold it gives back using
 the current price. A price move since the first run changes the amount given
-back.
+back, including a move of the ask for a quantity buy. The first hold and its
+lock price stay unchanged: approval holds nothing anew. The rerun can refuse
+for funds or a position limit, or pass with a first hold smaller than the
+current cost, for example when another order holds enough
+in that currency. In Enforce mode, negative available cash can refuse the
+rerun even without a price move, but the short-covering part of a buy is
+exempt; a pure cover or a buy whose remaining part still fits can pass.
 
 On approval, rerun the order from the start with `confirmed` set, adding
 `already_held` only if Spot Funds kept its own hold in the committed review. If
@@ -506,9 +523,9 @@ negative to model a venue-side shortfall: a negative `held` is added to
 `available` to give net spendable, so a `held` of -2000 against an `available`
 of 2000 leaves nothing spendable. A positive `held` is ordinary reserved money
 and does not add to what a new order may commit. An adjustment is the only way
-`held` or `incoming` becomes negative: execution reports stop at zero. A
-[position limit](#position-limit) on the asset treats a negative value as an
-undefined projection.
+stored `held` or `incoming` becomes negative. For the effect on checks,
+including [already-held reruns](#already-held-rerun), see
+[Position Limit](#position-limit).
 
 An adjustment may carry its own `balance`, `held`, and `incoming` bounds. Each
 field is applied first and then checked against the bounds that arrived with it;
@@ -826,18 +843,24 @@ cushion so the held amount is conservative.
 
 The bundle has three parameters:
 
-- **global slippage** in basis points: the buffer applied to the quoted price
-  when computing the worst-case commitment. It always moves against the
-  account - a buy prices at `quote × (1 + bps)`, a sell at `quote × (1 - bps)` -
-  so 1500 bps means a buy holds 15% more than the quote implies. It must not
-  exceed 10000 bps (100%); a larger one is a configuration error, at
+- **global slippage** in basis points: the buffer applied to the base price
+  when computing the worst-case commitment. Before the ask floor, a buy
+  prices at `quote × (1 + bps)` and a sell at `quote × (1 - bps)`, where
+  `quote` is the base price and `bps` is the basis-point fraction. Thus
+  1500 bps adds 15% to a buy's base price. Slippage must not exceed
+  10000 bps (100%); a larger one is a configuration error, at
   construction and at runtime alike, and leaves the prior value unchanged. Note
   that exactly 10000 bps prices every market sell at zero, which is rejected
   with `OrderValueCalculationFailed`.
-- **pricing source**: `Mark` (default) prices from the quote's mark; `BookTop`
-  prices a buy from the `ask` and a sell from the `bid`. `BookTop` does not fall
-  back to mark - a market buy with no `ask` is rejected with
-  `MarkPriceUnavailable`.
+- **pricing source** selects the base price, the raw quote field: `Mark`
+  (default) selects `mark`; `BookTop` selects `ask` for a buy and `bid` for a
+  sell. `BookTop` does not fall back to mark - a market buy with no `ask` is
+  rejected with `MarkPriceUnavailable`. A buy sized by quantity reserves at
+  the higher of the slippage-adjusted source price and the same quote's ask,
+  when present.
+  The source's base price must still exist and be positive, whatever the ask
+  is. With no ask, or one no higher than the computed price, pricing is
+  unchanged; buys by volume and sells use the computed price as-is.
 - **instrument overrides**: per-instrument slippage that replaces the global for
   a specific registered instrument. An override can be further scoped to a
   specific account or [account group](Account-Groups); resolution order is
@@ -845,10 +868,21 @@ The bundle has three parameters:
   the global value, and one that carries no slippage is ignored so the cascade
   falls through to the next tier.
 
-A market order whose worst-case commitment exceeds `available` is rejected with
-`InsufficientFunds` under the default Enforce mode; a
-[review funds limit mode](#funds-limit-mode) produces a review mark instead,
-exactly like a priced order.
+A market order that fails the funds check is rejected with `InsufficientFunds`
+under Enforce; a [review funds limit mode](#funds-limit-mode) produces a review
+mark instead, exactly like a priced order.
+
+A quantity buy holds its whole cost at that same price, including the
+[part exempt from the funds check](#short-sale-proceeds). A high ask does
+not refuse that cover for funds, but a position limit on the settlement
+asset can still refuse it. A feed's stub ask outside the session is a price
+a market buy can execute at: with `Mark` pricing, mark 100, 15% slippage,
+ask 199,999.99, short 10, 50,000 free and no other open orders, a buy of 10
+is accepted, holds 1,999,999.90 and leaves -1,949,999.90 available.
+The [negative-cash restrictions](#short-sale-proceeds) apply while that
+currency's available cash is negative; a deposit can end the shortfall.
+Such an ask makes an ordinary quantity buy unaffordable; use a limit order
+to bound the price.
 
 The market-data publisher supplies each quote's source age. If it observed a
 mark 20 ms before publishing it, it passes a 20 ms age; with a finite effective
@@ -1346,18 +1380,23 @@ once. A position the policy has never seen is zero. The projection reads the
 holdings slot as recorded, so an account adjustment that rewrites `held` or
 `incoming` is authoritative for the next check.
 
-Execution reports never make `held` or `incoming` negative, so a negative value
-was written by an account adjustment, and the policy cannot tell how much of it
-belongs to working orders. Until an adjustment brings it back to zero or above,
-the projection of that side is undefined: an order moving the position toward
-it breaches every configured limit, each in its own mode, with
+Execution reports never make `held` or `incoming` negative. A negative value
+comes from an account adjustment or from an already-held rerun giving back
+more of this order's hold than the slot still holds. This can happen even
+at an unchanged price after another order's larger fill drains part of the
+reservation. The policy cannot tell how much belongs to working orders.
+Until the value is zero or above, the projection of that side is undefined:
+an order moving the position toward it breaches every configured limit,
+each in its own mode, with
 `PositionLimitExceeded` and the reason `position projection undefined`. Orders
 moving the other way are checked as usual. For example, `available` 1 and
 `held` -1 with a short limit of 10 reject a sell of 10. Taken at face value,
 sells of 10 and then 1 would both pass: the open sell of 10 absorbs the
-residual, and once both fill the position is -11. The same applies to a rerun
-with `already_held` when another order's larger fill already drained part of
-this order's reservation.
+residual, and once both fill the position is -11. A higher price on a rerun
+can likewise make the rebuilt `held` negative and refuse a buy under a
+settlement-asset position limit, even when the numeric limit is large.
+That limit also applies to a buy covering a short, using its whole settlement
+outflow.
 
 The limit does not close these gaps:
 
@@ -1421,8 +1460,9 @@ until the short is covered or closed. Selling 10 shares at 100 from a position
 of 4 credits 400 to available cash and holds 600 for the short of 6.
 
 A buy needs no available cash for the part of the open short that the asset's
-`incoming` does not already cover; the rest goes through the ordinary funds
-check. Its fill releases the share of the held proceeds that matches the covered
+`incoming`, including projections from open buys, does not already cover;
+the rest goes through the ordinary funds check. Its fill releases the share
+of the held proceeds that matches the covered
 quantity: covering 3 of 6 shares releases half, and the last cover releases
 whatever is left. The difference between the cover's cost and the released share
 settles in available cash. A cheaper cover leaves the gain there; a dearer one
@@ -1442,11 +1482,11 @@ fill, proceeds are held only for assets that are short.
 While available cash in a settlement currency is negative, a new short sale
 settling in it fails with `ShortSaleRestriction` in the order's funds mode:
 rejected in Enforce, marked in the review modes and allowed in TrackOnly.
-Ordinary buys in that currency fail the funds check as usual. A working cover
-holds its whole cost, so available cash can stay negative until it fills. A
-sale of an instrument that settles in its own underlying asset adds no held
-proceeds and never fails with `ShortSaleRestriction`, and a buy of one goes
-through the ordinary funds check even when it covers a short.
+Ordinary buys in that currency that cost money and do not cover a short fail
+the funds check as usual, including approvals under Enforce. A sale of an
+instrument that settles in its own underlying asset adds no held proceeds and
+never fails with `ShortSaleRestriction`, and a buy of one goes through the
+ordinary funds check even when it covers a short.
 
 Every change of the held proceeds is reported on the shorted asset's outcome
 entry as `short proceeds`: the currency, a signed `delta` and an `absolute`
@@ -1620,8 +1660,10 @@ switch is a distinct builder entry point that produces the same
 funds ledger live in one policy.
 
 That entry point is a **preset**, not a bare constructor. Besides the barriers
-it pins mark pricing with zero slippage and no overrides, and it sets the
-global [funds limit mode](#funds-limit-mode) to **TrackOnly**. Track-only mode
+it pins mark pricing with zero slippage and no overrides; a market buy sized
+by quantity still reserves at no less than the quote's ask, when present.
+It sets the global [funds limit mode](#funds-limit-mode) to **TrackOnly**.
+Track-only mode
 disables insufficient-funds rejects while the policy continues to reconcile
 holdings and account PnL: a policy built this way watches PnL but does not gate
 solvency, so no order is ever stopped for want of funds. To keep the funds gate
