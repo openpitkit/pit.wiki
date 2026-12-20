@@ -261,9 +261,34 @@ outcome. Position PnL is the optional realized-PnL state of an asset-scoped
 balance operation, supplied as a numeric PnL or a halt reason. That balance
 operation can correct the position PnL together with its account-currency
 average entry price. Each supplied PnL state replaces only its exact state.
-Spot Funds does not apply FX to manager-supplied values. When an asset-scoped
-adjustment leaves the position flat - `available` plus `held` at zero - the
-average entry price of that slot is cleared.
+Spot Funds does not apply FX to manager-supplied values.
+
+An asset-scoped adjustment without an average entry price treats the stored one
+by the side of the position, the sign of `available` plus `held` before and
+after that adjustment:
+
+- Same side, larger or smaller: the average stays, and an added quantity takes
+  it. Supply the average with the quantity when the added part cost something
+  else. With 10 BTC at 50 000 set to 15, a sale of 5 at 60 000 books +50 000; if
+  the added 5 were bought at 60 000, the right result is +33 333.
+- Flat: the average is cleared.
+- Other side: the average is cleared, because the entry price of the new side is
+  unknown. The next reduction halts account PnL with `MissingCostBasis`. The
+  adjustment itself halts nothing. The account currency is always worth one, so
+  its new side gets an average of 1 instead. Until the account has an effective
+  currency, the ordinary rule applies.
+
+A position without an average stays without one: a balance that never had a cost
+basis still has none, and a lost basis stays lost.
+
+A halted position PnL in the same adjustment clears the average on any side, even
+one supplied with it.
+
+Send `balance`, `held` and the average of one asset in one adjustment. Split in
+two, they can cross to the other side halfway and lose a correct average. An
+adjustment that sets `balance`, `held`, the average or the position PnL reports
+the resulting average. An outcome without one then means that the position has
+none, so if you store averages, store what the outcome says.
 
 ## Order Sizing
 
