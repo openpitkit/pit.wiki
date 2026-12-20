@@ -46,10 +46,10 @@ function.
 <!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/go/examples_market_data_test.go -->
 ```go
-// A 50 ms service-wide lifetime: quotes older than that read as absent.
+// A one-hour service-wide lifetime: quotes older than that read as absent.
 service, err := openpit.NewEngineBuilder().
     FullSync().
-    MarketData(marketdata.WithinTTL(50 * time.Millisecond)).
+    MarketData(marketdata.WithinTTL(time.Hour)).
     Build()
 if err != nil {
     panic(err)
@@ -84,8 +84,15 @@ if !result.IsSet() {
     panic("quote must be present right after push")
 }
 
-// After the lifetime elapses the quote reads as absent.
-time.Sleep(80 * time.Millisecond)
+// A quote already two hours old at its source reads as absent.
+stale, _ := param.NewPriceFromString("195")
+if err := service.Push(
+    aaplID,
+    marketdata.NewQuote().WithMark(stale),
+    2*time.Hour,
+); err != nil {
+    panic(err)
+}
 result, err = service.GetOptional(
     aaplID, accountID, noGroupInfo{},
     marketdata.QuoteResolutionAccountThenGroupThenDefault,
@@ -94,7 +101,7 @@ if err != nil {
     panic(err)
 }
 if result.IsSet() {
-    panic("quote must be absent after TTL expires")
+    panic("quote must be absent once its age exceeds the TTL")
 }
 
 // A fresh push restores visibility.
@@ -130,18 +137,17 @@ if got, _ := quote.Mark().Get(); !got.Equal(fresh) {
 <!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/python/tests/integration/test_examples_market_data.py -->
 ```python
-import time
 import types
 from datetime import timedelta
 
 import openpit
 import openpit.marketdata
 
-# A 50 ms service-wide lifetime: quotes older than that read as absent.
+# A one-hour service-wide lifetime: quotes older than that read as absent.
 service = (
     openpit.Engine.builder()
     .no_sync()
-    .market_data(openpit.marketdata.QuoteTtl.within(timedelta(milliseconds=50)))
+    .market_data(openpit.marketdata.QuoteTtl.within(timedelta(hours=1)))
     .build()
 )
 aapl_id = service.register(openpit.Instrument("AAPL", "USD"))
@@ -160,8 +166,8 @@ def read():
 service.push(aapl_id, openpit.marketdata.Quote(mark="200"), timedelta())
 assert read() is not None
 
-# After the lifetime elapses the quote reads as absent.
-time.sleep(0.08)
+# A quote already two hours old at its source reads as absent.
+service.push(aapl_id, openpit.marketdata.Quote(mark="195"), timedelta(hours=2))
 assert read() is None
 
 # A fresh push restores visibility.
@@ -184,9 +190,10 @@ import {
   QuoteTtl,
 } from "@openpit/engine/marketdata";
 
-// A 50 ms service-wide lifetime: getOrErr distinguishes expired quotes.
+// A one-hour service-wide lifetime: getOrErr distinguishes expired quotes.
+const hourMs = 3_600_000;
 const service = Engine.builder()
-  .marketData(QuoteTtl.within(50))
+  .marketData(QuoteTtl.within(hourMs))
   .build();
 const aaplId = service.register({
   underlyingAsset: "AAPL",
@@ -208,8 +215,9 @@ const read = () =>
 service.push(aaplId, { mark: "200" }, 0);
 const fresh = read();
 
-// After the lifetime elapses, QuoteExpired preserves the stale snapshot.
-await new Promise<void>((resolve) => setTimeout(resolve, 80));
+// A quote already two hours old at its source is expired: QuoteExpired
+// preserves the stale snapshot.
+service.push(aaplId, { mark: "195" }, 2 * hourMs);
 
 let expiredMark: string | undefined;
 try {
@@ -228,7 +236,7 @@ const restored = read();
 
 if (
   fresh.mark?.toString() !== "200" ||
-  expiredMark !== "200" ||
+  expiredMark !== "195" ||
   restored.mark?.toString() !== "205"
 ) {
   throw new Error("unexpected quote freshness result");
@@ -243,16 +251,14 @@ if (
 <!-- markdownlint-disable-next-line MD013 -->
 <!-- Test mirror: https://github.com/openpitkit/pit/blob/main/bindings/cpp/test/wiki/market_data_ttl_test.cpp -->
 ```cpp
-#include "openpit/param/account_id.hpp"
 #include "openpit/marketdata.hpp"
 #include "openpit/model/model.hpp"
+#include "openpit/param/account_id.hpp"
 #include "openpit/param/param.hpp"
 
-#include <cassert>
 #include <chrono>
 #include <optional>
 #include <stdexcept>
-#include <thread>
 
 namespace md = openpit::marketdata;
 using openpit::param::AccountGroupId;
@@ -266,17 +272,19 @@ struct NoGroupInfo {
   }
 };
 
-// A 50 ms service-wide lifetime: quotes older than that read as absent.
+// A one-hour service-wide lifetime: quotes older than that read as absent.
 md::Service service =
-    md::Builder(md::QuoteTtl::Within(std::chrono::milliseconds(50)),
+    md::Builder(md::QuoteTtl::Within(std::chrono::hours(1)),
                 md::SyncPolicy::None)
         .Build();
 
 const md::RegisterResult registration =
     service.Register(openpit::model::Instrument(
         ::openpit::param::Asset("AAPL"), ::openpit::param::Asset("USD")));
-assert(registration.status == md::RegisterStatus::Ok);
-assert(registration.instrumentId.has_value());
+if (registration.status != md::RegisterStatus::Ok ||
+    !registration.instrumentId.has_value()) {
+  throw std::runtime_error("instrument registration failed");
+}
 const md::InstrumentId aaplId = registration.instrumentId.value();
 
 const AccountId accountId = AccountId::FromUint64(1);
@@ -290,11 +298,18 @@ if (service.Push(aaplId, md::Quote().WithMark(Price::FromString("200")),
                  std::chrono::nanoseconds::zero()) != md::RegisterStatus::Ok) {
   throw std::runtime_error("quote publication failed");
 }
-assert(read().has_value());
+if (!read().has_value()) {
+  throw std::runtime_error("quote must be present right after push");
+}
 
-// After the lifetime elapses the quote reads as absent.
-std::this_thread::sleep_for(std::chrono::milliseconds(80));
-assert(!read().has_value());
+// A quote already two hours old at its source reads as absent.
+if (service.Push(aaplId, md::Quote().WithMark(Price::FromString("195")),
+                 std::chrono::hours(2)) != md::RegisterStatus::Ok) {
+  throw std::runtime_error("quote publication failed");
+}
+if (read().has_value()) {
+  throw std::runtime_error("quote must be absent once its age exceeds the TTL");
+}
 
 // A fresh push restores visibility.
 if (service.Push(aaplId, md::Quote().WithMark(Price::FromString("205")),
@@ -302,8 +317,12 @@ if (service.Push(aaplId, md::Quote().WithMark(Price::FromString("205")),
   throw std::runtime_error("quote publication failed");
 }
 const std::optional<md::Quote> quote = read();
-assert(quote.has_value());
-assert(quote->Mark()->ToString() == "205");
+if (!quote.has_value()) {
+  throw std::runtime_error("quote must be present after fresh push");
+}
+if (quote->Mark()->ToString() != "205") {
+  throw std::runtime_error("unexpected mark after fresh push");
+}
 ```
 
 </details>
@@ -319,10 +338,10 @@ use std::time::Duration;
 use openpit::param::{AccountGroupId, AccountId, Asset, Price};
 use openpit::{Engine, Instrument, Quote, QuoteResolution, QuoteTtl};
 
-// A 50 ms service-wide lifetime: quotes older than that read as absent.
+// A one-hour service-wide lifetime: quotes older than that read as absent.
 let service = Engine::builder::<(), (), ()>()
     .no_sync()
-    .market_data(QuoteTtl::Within(Duration::from_millis(50)))
+    .market_data(QuoteTtl::Within(Duration::from_secs(3600)))
     .build();
 let aapl_id = service.register(Instrument::new(Asset::new("AAPL")?, Asset::new("USD")?))?;
 
@@ -345,8 +364,12 @@ service.push(
 )?;
 assert!(read(aapl_id).is_some());
 
-// After the lifetime elapses the quote is hidden until the next push.
-std::thread::sleep(Duration::from_millis(80));
+// A quote already two hours old at its source reads as absent.
+service.push(
+    aapl_id,
+    Quote::new().with_mark(Price::from_str("195")?),
+    Duration::from_secs(2 * 3600),
+)?;
 assert!(read(aapl_id).is_none());
 
 // A fresh push restores visibility.
