@@ -309,7 +309,7 @@ How each is reserved:
 <!-- markdownlint-disable MD013 MD060 -->
 | Side | By quantity | By volume |
 |------|-------------|-----------|
-| **Buy** | Holds `price × quantity` of the settlement asset. | At a positive price, holds the declared volume in settlement and projects the derived underlying quantity as incoming. At a negative price, holds no settlement outflow but still projects the derived quantity as incoming. An ordinary order at an explicit zero price is rejected with `OrderValueCalculationFailed`. |
+| **Buy** | At a non-negative price, holds `price × quantity` of the settlement asset; at a negative price, holds nothing in settlement. | At a positive price, holds the declared volume in settlement and projects the derived underlying quantity as incoming. At a negative price, holds no settlement outflow but still projects the derived quantity as incoming. An ordinary order at an explicit zero price is rejected with `OrderValueCalculationFailed`. |
 | **Sell** | Reserves `quantity` of the underlying asset. | At a positive price, reserves the derived underlying quantity and projects `price × quantity` to settlement `incoming` - the declared volume, up to the rounding of the quantity division. At a negative price, reserves that quantity and the settlement outflow produced by the negative price. An ordinary order at an explicit zero price is rejected with `OrderValueCalculationFailed`. |
 <!-- markdownlint-enable MD013 MD060 -->
 
@@ -364,8 +364,8 @@ The policy moves funds between buckets across the order lifecycle:
    (outflow leg) and credits the acquired asset to `available` (inflow leg).
    Simultaneously, the acquiring leg's `incoming` is reduced by the filled
    quantity. A full fill of the example order:
-   - settlement (USD): 2000 consumed from `held`; `available` credited with the
-     fill proceeds (net of any price improvement).
+   - settlement (USD): a fill at 200 consumes 2000 from `held` and leaves
+     `available` unchanged; a cheaper fill returns the difference there.
    - base (AAPL): `available` credited with 10; `incoming` reduced by 10.
 3. **Cancel / partial** - every execution report carries
    `reserved_amount_before`, like the lock: the order's still-unconsumed
