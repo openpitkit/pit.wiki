@@ -2316,7 +2316,12 @@ The axes:
 Unrealized PnL is what a full close of the owned quantity (`available + held`)
 at the current price would add to realized PnL, computed by the same realized
 contribution calculation. Balances without an average entry price
-are not positions unless their position PnL is halted. A flat position has zero
+are not positions unless their position PnL is halted or they
+[lost their average](#cash-and-fee-movements). A position that lost its average
+halts these axes with `MissingCostBasis`, or with a higher-priority reason,
+until an average is supplied or the position closes; setting its PnL to a number
+is not enough. An account-currency balance without an average is cash unless
+halted. A flat position has zero
 unrealized PnL; a halted realized operand still halts its total. `AccountTotal`
 reads an unset account PnL ledger as zero realized PnL, the same implicit zero
 the realized barriers use.
