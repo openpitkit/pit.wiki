@@ -14,10 +14,11 @@ the reserved quantity and track cumulative fills. For monetary orders, see
 
 ## Why It Matters
 
-- **One price throughout the order.** A later quote cannot change the
-  price used to release or consume a hold. For a buy sized by volume,
-  rounding or a fill above the reserved quantity can leave a nonzero
-  settlement `held`.
+- **One price throughout the order.** A later quote cannot change the price used
+  to release or consume a hold. For a buy sized by volume at a positive lock
+  price, successful reconciliation consumes the money spent and releases any
+  unspent budget still held on the final report, even when the venue fills more
+  units than projected.
 - **Crash-safe by design.** The lock is a small, self-contained value with a
   compact wire format. Persist it next to the order and a restart loses nothing:
   the engine reconciles the order exactly as the pre-restart process would have.
@@ -44,8 +45,10 @@ price** the order was reserved at:
 
 - A **buy** at a positive price holds `price × quantity` of the settlement
   asset for a quantity order or the declared volume for a volume order.
-  Fills reduce settlement `held` by `lock_price × filled_quantity` and
-  reduce base `incoming` by the filled quantity.
+  For a quantity order, fills reduce settlement `held` by
+  `lock_price × filled_quantity` and base `incoming` by the filled quantity.
+  For a volume order, both follow the unspent budget, as described
+  [below](#why-spot-funds-needs-it).
 - A **sell** also records its lock price. Every accepted sell has a resolvable
   price (a sell with no order price and no market-data price is rejected at
   pre-trade). The policy reserves the underlying asset as `held` and records
