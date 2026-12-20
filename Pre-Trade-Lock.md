@@ -60,7 +60,22 @@ process any execution report. When a fill or cancel arrives, the policy reads th
 lock price for its group and reconciles both the outflow and the incoming legs
 against it:
 
-- On a **fill**, for a non-negative lock price:
+Every execution report also carries `reserved_amount_before`: the order's
+still-unconsumed reservation in the order's own unit, as it stood immediately
+before this report (this report's fill excluded). The caller calculates it:
+
+- An order sized by quantity `Q` passes
+  `Quantity(max(0, Q - sum of the quantities of its earlier fills))`.
+- An order sized by volume `V` passes
+  `Volume(max(0, V - sum of |price × quantity| of its earlier fills))`: the
+  unspent budget in money.
+
+A report without a fill (a cancel, a reject, a fee-only correction) carries the
+whole open remainder. The engine derives the remainder after the report itself:
+`before - min(before, this fill)`, where the fill counts as its quantity for a
+quantity order and as its cost `|price × quantity|` for a volume order.
+
+- On a **fill** of an order sized by quantity, for a non-negative lock price:
   - Outflow leg: buys consume `lock_price × filled_quantity` from settlement
     `held` and return the price improvement
     `(lock_price - fill_price) × filled_quantity` to `available`, negative
@@ -74,34 +89,41 @@ against it:
   With a negative lock price, a sell also consumes settlement `held` instead of
   settlement `incoming`, while a buy consumes no settlement `held`.
 
-  A fill consumes `held` and `incoming` only down to zero and takes the rest
-  of an outflow from `available`.
+- On a **fill** of an order sized by volume, every reserved leg gives up the
+  difference between what the reservation holds for the budget before the fill
+  and what it holds for the budget after it, sized the way the reservation was:
+  the money itself for a buy's settlement `held`, and `budget / |lock_price|`
+  units for the quantity legs. An open volume order therefore keeps its whole
+  unspent budget reserved: a buy filled below the lock price returns no price
+  improvement until its final report, because the venue may still spend the
+  rest of the budget. A fill that spends more than the budget takes only the
+  order's own remaining reservation and the rest from `available`.
 
-- On any report that is final and carries a non-zero
-  `remaining_reserved_quantity`, a release runs in addition to any fill on the
-  same report. For a non-negative lock price:
-  - Outflow leg: buys release
-    `lock_price × remaining_reserved_quantity` from settlement `held` back to
-    `available`; sells release `remaining_reserved_quantity` from underlying
-    `held` back to `available`.
+  A fill consumes `held` and `incoming` only down to zero and takes the rest
+  of an outflow from `available`. Real cash and asset movements always follow
+  the actual fill.
+
+- On any report that is final and leaves a non-zero remainder, a release runs
+  in addition to any fill on the same report. For an order sized by quantity
+  with a non-negative lock price:
+  - Outflow leg: buys release `lock_price × remainder` from settlement `held`
+    back to `available`; sells release `remainder` from underlying `held` back
+    to `available`.
   - Incoming leg: the acquiring asset's `incoming` is reduced by the reserved
-    remainder (buys: `remaining_reserved_quantity` in base units; sells:
-    `lock_price × remaining_reserved_quantity` in settlement units).
+    remainder (buys: `remainder` in base units; sells:
+    `lock_price × remainder` in settlement units).
 
   With a negative lock price, a sell also releases settlement `held` instead of
-  settlement `incoming`, while a buy releases no settlement `held`.
+  settlement `incoming`, while a buy releases no settlement `held`. An order
+  sized by volume releases what its reservation holds for the remaining budget.
 
-Like the lock, `remaining_reserved_quantity` is required input on every
-execution report. The caller calculates and supplies
-`remaining_reserved_quantity`; the engine releases that quantity from the
-reservation on finalization, up to what `held` and `incoming` still hold. It is
-not the venue-reported remaining order quantity (FIX `LeavesQty`).
-It is always a quantity of the instrument's underlying asset, never a
-settlement or money amount, including for volume orders sized at the lock
-price during reservation. Supply the greater of zero and the reserved quantity
-minus all fill quantities recorded for the order so far, including the fill on
-this report. See [Spot Funds](Spot-Funds#holdings-lifecycle) for the partial-fill
-and cancel cases.
+The engine trusts `reserved_amount_before`: an overstated value on a final
+report can release reservation that belongs to another order on the same
+asset, and an understated one leaves this order's own reservation held. It is
+not the venue-reported remaining order quantity (FIX `LeavesQty`), which may be
+a money amount for an order sized by volume. See
+[Spot Funds](Spot-Funds#holdings-lifecycle) for the partial-fill and cancel
+cases.
 
 An execution report - fill or cancel - that arrives **without** its lock price
 blocks the account with `MissingRequiredField`, for both buys and sells. The
@@ -224,10 +246,9 @@ reportOp.SetSide(param.SideBuy)
 report.SetOperation(reportOp)
 
 filledQty, _ := param.NewQuantityFromString("10")
-remainingReservedQty, _ := param.NewQuantityFromString("0")
 fill := report.EnsureFillView()
 fill.SetLastTrade(model.NewExecutionReportTrade(price, filledQty))
-fill.SetRemainingReservedQuantity(remainingReservedQty)
+fill.SetReservedAmountBefore(param.NewQuantityTradeAmount(filledQty))
 if err := fill.SetLock(restored.Bytes()); err != nil {
     panic(err)
 }
@@ -304,7 +325,7 @@ report = openpit.ExecutionReport(
             price=openpit.param.Price("200"),
             quantity=openpit.param.Quantity("10"),
         ),
-        remaining_reserved_quantity=openpit.param.Quantity("0"),
+        reserved_amount_before=openpit.param.TradeAmount.quantity("10"),
         lock=restored,
         is_final=True,
     ),
@@ -373,7 +394,7 @@ const post = engine.applyExecutionReport({
   },
   fill: {
     lastTrade: { price: "200", quantity: "10" },
-    remainingReservedQuantity: "0",
+    reservedAmountBefore: TradeAmount.quantity("10"),
     lock: restored,
     isFinal: true,
   },
@@ -471,7 +492,8 @@ openpit::model::Fill fill;
 fill.lastTrade =
     openpit::model::Trade(openpit::param::Price::FromString("200"),
                           openpit::param::Quantity::FromString("10"));
-fill.remainingReservedQuantity = openpit::param::Quantity::FromString("0");
+fill.reservedAmountBefore = openpit::model::TradeAmount::OfQuantity(
+    openpit::param::Quantity::FromString("10"));
 fill.isFinal = true;
 fill.lock = std::move(restored);
 
@@ -582,7 +604,7 @@ let report = WithExecutionReportOperation {
                 quantity: Quantity::from_str("10")?,
             }),
             fee: None,
-            remaining_reserved_quantity: Quantity::from_str("0")?,
+            reserved_amount_before: TradeAmount::Quantity(Quantity::from_str("10")?),
             lock: restored,
             is_final: true,
         },
@@ -697,11 +719,15 @@ must be reloaded, and missing either one corrupts reconciliation:
    Hold](Review-Mode#review-with-hold). Keep the lock until its final execution
    report is processed. An order whose lock is lost cannot have its settlement
    reconciled. Any report - buy or sell - that arrives without its lock blocks
-   the account with `MissingRequiredField`.
+   the account with `MissingRequiredField`. Keep with it the reserved amount the
+   order has left in its own unit - the quantity not yet filled, or the unspent
+   budget of an order sized by volume - so its next report carries a correct
+   `reserved_amount_before`.
 
-In short: persist `(available, held, incoming)` per holding **and** the lock per
-non-finalized order, restore both on startup, and the engine resumes exactly
-where it left off. See [Balance Reconciliation](Balance-Reconciliation) for
+In short: persist `(available, held, incoming)` per holding **and** the lock
+and remaining reserved amount per non-finalized order, restore them on startup,
+and the engine resumes exactly where it left off. See
+[Balance Reconciliation](Balance-Reconciliation) for
 keeping those balances in step while the process runs.
 
 ## Rejects

@@ -415,8 +415,10 @@ Keep the durable copy in your own database and reconcile it with deltas:
    start aligned. Replay **all** of `available`, `held`, and `incoming`, not
    just spendable funds, plus the short-sale proceeds held for every open
    short - and for any order still working at shutdown, also
-   reload its persisted [pre-trade lock](Pre-Trade-Lock) so its fills still
-   reconcile. See [Pre-Trade Lock → Surviving a Restart](Pre-Trade-Lock#surviving-a-restart).
+   reload its persisted [pre-trade lock](Pre-Trade-Lock) and the reserved
+   amount it has left in the order's own unit (quantity or unspent budget), so
+   its later reports carry a correct `reserved_amount_before`. See
+   [Pre-Trade Lock → Surviving a Restart](Pre-Trade-Lock#surviving-a-restart).
 2. **On every settled outcome, apply the delta.** For each
    `apply account adjustment` and `apply execution report`, read each outcome's
    `delta` and add the same signed value to your store - in the same transaction

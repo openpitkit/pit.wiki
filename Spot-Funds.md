@@ -296,30 +296,24 @@ the policy rejects market orders with `UnsupportedOrderType`. Drop copy
 requires a historical price. A missing price produces `MissingRequiredField`
 (see [Funds Limit Mode](#funds-limit-mode)).
 
-**Rounding on buys by volume.** At a positive price, Spot Funds holds the
-declared volume. A fill or final cancellation reduces that hold using the
-lock price times the filled or released quantity. If the division rounded
-the quantity, settlement `held` can retain a small positive or negative
-balance. This also applies to a market buy at the effective price after
-slippage. For example, cancelling a 1 USD buy at a lock price of 3 can
-leave `0.0000000000000000000000000001` USD held. Check the resulting
-balances when [reconciling](Balance-Reconciliation) the account.
+**Buys by volume.** At a positive price, Spot Funds holds the declared
+volume and projects `volume / lock price` units of `incoming`. Fills and the
+final report reduce the hold by the money actually spent and by the unspent
+budget, so settlement `held` returns to exactly zero. The quantity projection
+uses the engine's decimal division; in rare cases the subtraction of two
+rounded projections can leave a residue such as
+`0.0000000000000000000000000001` in `incoming`. Check the resulting balances
+when [reconciling](Balance-Reconciliation) the account.
 
 **A venue can fill more units than the reservation projected.** For a
 230 USD market buy at a mark of 200 with 1500 bps of slippage, the lock
 price is 230. Spot Funds holds 230 USD and projects one unit. If the venue
-spends the full 230 USD at 200, it fills 1.15 units. The final report
-has zero remaining reserved quantity. The engine consumes 264.50 USD (the
-lock price times the filled quantity) from `held` and credits the 34.50 USD
-above the actual 230 USD cost back to `available`. It also consumes
-1.15 units from `incoming` and credits them to `available`. Starting from
-empty `held` and `incoming`, this leaves −34.50 USD held, a 34.50 USD
-credit in `available`, and −0.15 units incoming, even with exact division.
-The negative `held` offsets the credit: spendable USD is `available` plus
-any negative `held`, so it already matches the venue. Report the actual
-fill. When you reconcile with the venue, adjust `available`, `held`, and
-`incoming` together. Clearing only `held` and `incoming` keeps the credit
-and overstates spendable USD by 34.50.
+spends the full 230 USD at 200, it fills 1.15 units. The engine consumes the
+230 USD actually spent from `held` and drains the one projected unit from
+`incoming`; the position receives all 1.15 units. `held` and `incoming` end at
+zero. While such an order is open, it keeps its unspent budget held: after
+spending 115 USD at 200 it still holds 115 USD, because the venue may spend
+the rest at any price up to the lock.
 
 ## Holdings Lifecycle
 
@@ -337,48 +331,61 @@ The policy moves funds between buckets across the order lifecycle:
    - settlement (USD): 2000 consumed from `held`; `available` credited with the
      fill proceeds (net of any price improvement).
    - base (AAPL): `available` credited with 10; `incoming` reduced by 10.
-3. **Cancel / partial** - `remaining_reserved_quantity` is required input on
-   every execution report, like the lock. The caller calculates and supplies it
-   as the remainder of its own pre-trade reservation. This value is not the
-   venue-reported remaining order quantity (FIX `LeavesQty`). Never copy venue
-   leaves into it: for a volume order, they may be a money amount. The remainder
-   is always a quantity of the instrument's underlying asset, never a settlement
-   or money amount, including for volume orders. On every report, supply the
-   greater of zero and the reserved quantity minus all fill quantities recorded
-   for the order so far, including the fill on this report. The release runs
-   only on a report that marks the order final and carries a non-zero remainder:
-   at a non-negative lock price, a buy releases lock price × remainder from
+3. **Cancel / partial** - every execution report carries
+   `reserved_amount_before`, like the lock: the order's still-unconsumed
+   reservation in the order's own unit, as it stood immediately before this
+   report. The caller calculates it from its own order record; it is not the
+   venue-reported remaining order quantity (FIX `LeavesQty`).
+   - An order sized by quantity supplies
+     `Quantity(max(0, ordered quantity - quantities of earlier fills))`.
+   - An order sized by volume supplies
+     `Volume(max(0, budget - sum of |price × quantity| of earlier fills))`.
+   - A report without a fill supplies the whole open remainder.
+
+   The engine derives the remainder after the report and releases it only on a
+   report that marks the order final. For an order sized by quantity at a
+   non-negative lock price, a buy releases lock price × remainder from
    settlement `held` back to `available` and reduces base `incoming` by the
-   remainder; a sell releases the remainder from base `held` back to `available`
-   and reduces settlement `incoming` by lock price × remainder. At a negative
-   lock price, a buy only reduces base `incoming`; a sell also releases
-   |lock price| × remainder from settlement `held` back to `available`, leaving
-   settlement `incoming` unchanged (see [Order Sizing](#order-sizing)). An
-   intermediate partial fill reconciles only what it filled and releases
-   nothing. It supplies the remainder after that fill. A final report supplies
-   the same remainder, whether cancelling a partially filled order or reporting
-   it fully filled. The remainder is never negative and is zero only once the
-   recorded fills reach or exceed the reserved quantity; a volume order reported
-   fully filled can still carry a positive remainder that must be released.
-   A cancel after filling 4 of 10 units supplies
-   `remaining_reserved_quantity = 6`:
+   remainder; a sell releases the remainder from base `held` back to
+   `available` and reduces settlement `incoming` by lock price × remainder. At
+   a negative lock price, a buy only reduces base `incoming`; a sell also
+   releases |lock price| × remainder from settlement `held` back to
+   `available`, leaving settlement `incoming` unchanged (see
+   [Order Sizing](#order-sizing)). An intermediate partial fill reconciles only
+   what it filled and releases nothing. A cancel after filling 4 of 10 units
+   supplies `Quantity(6)`:
    - settlement (USD): 6 × 200 = 1200 released from `held` back to `available`.
    - base (AAPL): `incoming` reduced by 6 (the unfilled remainder).
 
-   For a volume order, use the quantity sized at the lock price during
-   reservation by the engine's decimal division (see
-   [Order Sizing](#order-sizing)), not a quantity re-derived from unspent volume
-   at fill prices. A buy of 1000 USD by volume at a lock price of 100 reserves
-   10 AAPL. A partial fill of 6 supplies 4 and releases nothing; a cancel then
-   supplies 4:
-   - settlement (USD): 4 × 100 = 400 released from `held` back to `available`.
-   - base (AAPL): `incoming` reduced by 4 (the unfilled remainder).
+   An order sized by volume releases what its reservation holds for the unspent
+   budget. A buy of 1000 USD by volume at a lock price of 100 holds 1000 USD and
+   projects 10 AAPL. A partial fill of 6 AAPL at 90 supplies `Volume(1000)`,
+   spends 540 USD and keeps 460 USD held; a cancel then supplies `Volume(460)`:
+   - settlement (USD): 460 released from `held` back to `available`.
+   - base (AAPL): `incoming` reduced by 4.6 (460 / 100).
+
+   The engine trusts this value: an overstated amount on a final report can
+   release reservation that belongs to another order on the same asset, and an
+   understated one leaves this order's own reservation held.
 
 A fill or a release never takes `held` or `incoming` below zero: each drains
-at most what the field holds. A fill larger than what the slot reserved - a
-volume order filled for more units than it reserved, or a fill of an order the
-engine never reserved - takes the rest of the outflow from `available`, and a
-fill the slot never projected leaves `incoming` at zero. The position
+at most what the field holds. What a fill consumes from `held` depends on the
+order's unit:
+
+- A quantity order consumes the filled quantity at the lock price, whatever it
+  reported in `reserved_amount_before`. The slot is shared by every open order
+  on the asset, so a fill beyond the order's own reservation, or a fill of an
+  order the engine never reserved, can take the excess from other orders'
+  shares. Two sales reserving 10 each leave `held` 20; an 11-unit fill of one
+  of them leaves `held` 9 against the other sale's open 10.
+- A volume order consumes what the reservation of its reported budget held
+  before the fill minus what it holds for the budget left after it - never
+  more than the reservation of the reported budget, even when the fill spends
+  more than that budget.
+
+A quantity buy of 10 at a lock price of 100 that fills 10 at 110 consumes 1000
+USD from `held` and pays the other 100 USD from `available`. A fill the slot
+never projected leaves `incoming` at zero. The position
 `available + held` still moves by exactly what was filled. A sell of 10 that
 the engine never reserved, filled from an empty slot, leaves `available` at -10
 and `held` at 0.
@@ -438,7 +445,7 @@ hold to release. A review of an already-held rerun changes no Spot Funds
 hold: whatever its marks, the hold the first review kept stays. On approval,
 rerun with `confirmed` and `already_held` again; if the order ends without a
 committed approval rerun, release that hold with a final cancel report
-carrying the remaining reserved quantity and the first run's Spot Funds lock
+carrying the open reserved amount and the first run's Spot Funds lock
 prices (the first run's lock when Spot Funds is the only policy that locks
 prices).
 
