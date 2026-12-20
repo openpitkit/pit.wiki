@@ -137,7 +137,8 @@ state evaluated by the Spot Funds realized-bound kill switch. See
 additional axes. An account that has never recorded a realized contribution
 has no account-PnL state yet; opening and same-direction fills without a
 non-zero fee leave that state unset, unless their payment reduces a position in
-the settlement asset.
+the settlement asset or the traded asset is the
+[account currency](#trades-of-the-account-currency).
 
 The account currency is optional account metadata managed through
 `engine.accounts()`. Its effective value resolves through the explicit account
@@ -218,7 +219,9 @@ block.
 - An opening or same-direction fill with no fee or an explicitly zero fee has no
   realized contribution of its own, so the account ledger needs no FX and stays
   unset. Its payment can still contribute, see
-  [Cash and Fee Movements](#cash-and-fee-movements).
+  [Cash and Fee Movements](#cash-and-fee-movements), and a trade of the account
+  currency itself always does, see
+  [Trades of the Account Currency](#trades-of-the-account-currency).
   Position accounting still needs FX when the quote differs from the account
   currency so it can write or update cost basis. Without that FX the fill
   applies, but position PnL halts immediately with `MissingFx`. A reducing or
@@ -1827,9 +1830,12 @@ let engine = builder.pre_trade(policy).build()?;
 ### What Is Tracked, What Is Not
 
 Spot Funds engages the account-PnL accumulator only when a fill reduces, closes,
-or reverses a position, or when a report carries a non-zero fee. An opening or
-same-direction fill with no fee or an explicitly zero fee realizes nothing: it
-publishes no account-PnL outcome and leaves an unset account ledger unset. A
+or reverses a position, when its payment reduces a position in
+[another asset](#cash-and-fee-movements), when it trades the
+[account currency](#trades-of-the-account-currency), or when a report carries a
+non-zero fee. Any other opening or same-direction fill with no fee or an
+explicitly zero fee realizes nothing: it publishes no account-PnL outcome and
+leaves an unset account ledger unset. A
 zero-quantity fill without a non-zero fee likewise leaves the account line
 untouched. If the policy cannot classify a non-zero fill because owned-position
 arithmetic overflows, both PnL lines halt with `ArithmeticOverflow`; the account
@@ -1843,10 +1849,12 @@ Position accounting and account PnL have separate engagement requirements:
 - Position average entry price and position realized PnL belong to the
   `(account, asset)` holdings slot. The same slot is used when that asset is
   traded against multiple quote currencies, pays for a trade in another asset or
-  carries a fee. An opening or
-  same-direction fill needs the account currency to store a cost basis at all,
-  and uses FX to denominate it when the quote differs. It publishes no realized
-  PnL for the traded asset and leaves a previously unset position ledger unset.
+  carries a fee. An opening or same-direction fill needs the account currency to
+  store a cost basis at all, and uses FX to denominate it when the quote differs.
+  It publishes no realized PnL for the traded asset and leaves a previously unset
+  position ledger unset. Trades of the
+  [account currency](#trades-of-the-account-currency) differ: their average needs
+  no FX, and every one of them realizes PnL, which does.
 - The account contribution is calculated independently and accumulated across
   positions. Both calculations convert through the market-data `mark` when the
   instrument quote differs from the account currency, under the FX rules stated
@@ -1923,6 +1931,28 @@ the [additional axes](#unrealized-and-total-pnl-bounds) can watch positions.
 Account PnL re-arms through its account-adjustment operation or the
 configurator; position PnL re-arms only through a balance adjustment for that
 asset.
+
+#### Trades of the Account Currency
+
+A unit of the account currency is worth one, so the result of buying or selling
+it is known at the trade. Position and account PnL book it at once: the signed
+quantity times one minus the trade price in the account currency. This holds
+when the trade opens or adds, too.
+
+With a EUR account and 100 000 EUR deposited without an average, selling
+10 000 EUR/USD at the market books 0, and 1% below the market books -100 EUR.
+Buying 10 000 EUR 0.7% above the market books -70 EUR immediately, not when that
+money is spent.
+
+- A missing average entry price reads as 1, also when the balance lost it. After
+  the trade the balance has an average of 1, or none when it is flat. A later
+  deposit without an average therefore never takes the price of an earlier
+  purchase.
+- Without a quote for the trade price the result is unknown: both lines halt with
+  `MissingFx`, whichever way the trade goes. The quantity and the average need no
+  quote and change as usual, so once you restore the PnL the next trade counts.
+- An average other than 1 comes only from an adjustment. It is the entry price
+  you stated, and it is realized when the money moves.
 
 ### Fees
 
@@ -2346,9 +2376,9 @@ are not positions unless their position PnL is halted or they
 [lost their average](#cash-and-fee-movements). A position that lost its average
 halts these axes with `MissingCostBasis`, or with a higher-priority reason,
 until an average is supplied or the position closes; setting its PnL to a number
-is not enough. An account-currency balance without an average is cash unless
-halted. A flat position has zero
-unrealized PnL; a halted realized operand still halts its total. `AccountTotal`
+is not enough. An account-currency balance without an average is cash: it has
+zero unrealized PnL even when its position PnL is halted. A flat position has
+zero unrealized PnL; a halted realized operand still halts its total. `AccountTotal`
 reads an unset account PnL ledger as zero realized PnL, the same implicit zero
 the realized barriers use.
 
@@ -2365,9 +2395,10 @@ axes.
 Valuation needs the account currency and the position's average entry price.
 For a non-flat position it uses a mark for asset/account-currency, trying the
 direct quote before its inverse, with account -> group -> default resolution.
-An asset already in account currency prices at one without a quote. Accounting
-accepts expired quotes; it does not use bid/ask pricing or order slippage.
-Missing prices produce `MissingFx`. Halt reasons, from highest to lowest
+An asset already in account currency prices at one without a quote, and its
+missing average entry price reads as one. Accounting accepts expired quotes; it
+does not use bid/ask pricing or order slippage. Missing prices produce
+`MissingFx`. Halt reasons, from highest to lowest
 priority, are `ArithmeticOverflow`, `MissingAccountCurrency`, `MissingFx`,
 `MissingCostBasis`, and `MissingInitialPnl` (which totals can inherit from a
 realized operand). Sums propagate the highest-priority halt instead of a
