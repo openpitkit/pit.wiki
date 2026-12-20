@@ -1878,7 +1878,8 @@ A movement that needs a rate and has none still changes the balance. The
 position halts with `MissingFx`, or `MissingAccountCurrency` when the account
 has no currency; account PnL halts too when the movement reduces a position.
 Realized PnL and the average entry price are published on the entry of the asset
-that moved. A position created this way is included in the
+that moved, the average also when the position halts but keeps it. A fee expense
+alone publishes no average. A position created this way is included in the
 [unrealized and total axes](#unrealized-and-total-pnl-bounds), and its non-zero
 or halted PnL blocks account retirement like any other.
 
