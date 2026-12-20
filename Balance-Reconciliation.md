@@ -64,11 +64,13 @@ that changes how you reconcile it:
   a `held` decrease of only what was there and takes the rest from
   `available`. A fill with no reservation behind it moves `available` alone
   and still reports that movement.
-- **`incoming` never gates funds.** It does not factor into spendable capacity
-  (`available + min(held, 0)`), so it never affects a funds decision. It gates
-  orders only through a configured
-  [position limit](Spot-Funds#position-limit), which counts open `incoming` on
-  the long side and treats a negative one as undefined. Track it for
+- **`incoming` never adds to spendable funds.** It does not factor into
+  spendable capacity (`available + min(held, 0)`). It gates orders in two ways:
+  through a configured [position limit](Spot-Funds#position-limit), which counts
+  open `incoming` on the long side and treats a negative one as undefined, and,
+  for an instrument settling in another asset, by shrinking the open short that
+  a buy can cover without a funds check
+  ([Short-Sale Proceeds](Spot-Funds#short-sale-proceeds)). Track it for
   position-awareness, but do not use it to compute available-to-spend.
 
 If your durable ledger tracks only *settled* balances and leaves the

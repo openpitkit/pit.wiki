@@ -206,11 +206,13 @@ Use `scope = order` when an effective reject should affect only the current
 order, for example for a transient condition. Lift an engine-recorded block
 with `accounts().unblock(account)`; see [Account Blocking](Account-Blocking).
 
-Only the first `AccountBlock` recorded for an account is kept. Later
-recordings for the same account are no-ops - first cause wins. When
-`apply execution report` is dispatched across policies, the engine records
-only the first effective block. `PostTradeResult` reports all effective blocks
-from that call.
+Only the first `AccountBlock` recorded for an account is kept. Later recordings
+for the same account are no-ops - first cause wins. One exception extends the
+details of the kept cause: the [short-sale
+proceeds](Spot-Funds#short-sale-proceeds) that a rejected adjustment batch could
+not take back. When `apply execution report` is dispatched across policies, the
+engine records only the first effective block. `PostTradeResult` reports all
+effective blocks from that call.
 
 ### What gets blocked
 
@@ -283,10 +285,11 @@ and simultaneously records the expected inflow on the acquiring leg as
 consumes `held` and credits the acquired asset to `available`, reducing
 `incoming` by the filled amount. A final report releases the reservation
 remainder the caller supplies on it, from both `held` and `incoming`; the engine
-derives no remainder of its own. The `incoming` bucket never enters the
-solvency check; it gates orders only through a configured position limit.
-Balances are seeded only through the [account adjustment](Account-Adjustments)
-pipeline.
+derives no remainder of its own. The `incoming` bucket never adds to spendable
+funds; it gates orders through a configured position limit and, for an
+instrument settling in another asset, by shrinking the open short that a buy can
+cover without a funds check. Balances are seeded only through the
+[account adjustment](Account-Adjustments) pipeline.
 
 For configuration depth - market-order pricing, slippage, per-instrument
 overrides, and the holdings lifecycle - see the dedicated [Spot Funds](Spot-Funds)

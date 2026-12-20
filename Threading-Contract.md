@@ -87,11 +87,12 @@ afterwards.
 Drop-copy apply and finalization do not turn a `FullSync` policy pipeline into
 one isolated critical section. Eager policy state may be observed by an
 interleaving same-account call before an evaluation failure compensates it or
-before the caller finalizes an accepted operation. Integrations
-that need pipeline isolation must serialize the whole same-account operation
-lifetime externally or use the Go or C++ async engine. Those helpers pin apply
-and every explicit commit, rollback, or close to the account queue, and they
-refuse an order with no readable account instead of queueing it.
+before the caller finalizes an accepted operation. An account adjustment batch
+has the same window until it is accepted or its reject is compensated.
+Integrations that need pipeline isolation must serialize the whole same-account
+operation lifetime externally or use the Go or C++ async engine. Those helpers
+pin apply and every explicit commit, rollback, or close to the account queue,
+and they refuse an order with no readable account instead of queueing it.
 
 Implicit cleanup follows the same order. A Go wrapper that is never closed is
 never rolled back. In C++, releasing the last reference to an unclosed

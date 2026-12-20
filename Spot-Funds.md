@@ -110,10 +110,13 @@ The `incoming` bucket is populated both by orders and by account adjustments.
 When an order is reserved, the acquiring leg's expected inflow is recorded as
 `incoming` in parallel with the outflow leg's `held` reservation: a buy records
 the base asset quantity it will receive as `incoming`; a priced sell records the
-settlement proceeds it will receive as `incoming`. This projection never enters
-the solvency calculation; it gates an order only through a configured
-[position limit](#position-limit). As the order fills or cancels, `incoming` is
-reduced to match; it converges to zero once the order is fully settled.
+settlement proceeds it will receive as `incoming`. This projection never adds to
+buying power. It gates an order through a configured
+[position limit](#position-limit), and, for an instrument settling in another
+asset, it shrinks the open short that a buy can cover without a funds check
+([Short-Sale Proceeds](#short-sale-proceeds)). As the order fills or cancels,
+`incoming` is reduced to match; it converges to zero once the order is fully
+settled.
 
 Alongside the three buckets the policy derives an **average entry price** and a
 running **position PnL** for each `(account, asset)` holdings slot on a
@@ -390,12 +393,17 @@ never projected leaves `incoming` at zero. The position
 the engine never reserved, filled from an empty slot, leaves `available` at -10
 and `held` at 0.
 
-Each step emits one outcome entry per asset it moved, in a fixed order: a buy
-emits settlement then underlying, a sell underlying then settlement. A leg that
-moves none of `available`, `held` and `incoming` is a clean no-op - no
-holdings slot is created and no entry is emitted for it - so consume the entries
-a result actually carries rather than expecting one per instrument leg. A fill
-the engine never reserved moves only `available` and still emits its entries.
+Each step emits its outcome entries in a fixed order. A reservation emits one
+entry per leg as it applies them: a buy settlement then underlying, a sell
+underlying then settlement. An execution report emits one entry per asset it
+moved: underlying, settlement, then any other asset. Both legs of an instrument
+that settles in its own underlying asset share that entry, and further entries
+of a report for the same asset carry only
+[short-sale proceeds](#short-sale-proceeds). A leg that moves none of
+`available`, `held` and `incoming` is a clean no-op - no holdings slot is
+created and no entry is emitted for it - so consume the entries a result
+actually carries rather than expecting one per instrument leg. A fill the engine
+never reserved moves only `available` and still emits its entries.
 
 For an order cleared to send, `commit` the reservation once the order is
 accepted downstream, or `rollback` if submission fails. For a reviewed order,
@@ -479,8 +487,8 @@ An asset-scoped adjustment returns a per-asset outcome carrying both the applied
 `delta` and the resulting `absolute` value for each field it set. Persisting
 those deltas is how an embedding keeps its own books in step with the engine -
 see [Balance Reconciliation](Balance-Reconciliation). An adjustment that sets
-none of `balance`, average entry price, realized PnL, `held`, or `incoming` is
-a clean no-op and returns no outcome at all.
+none of `balance`, short-sale proceeds, average entry price, realized PnL,
+`held`, or `incoming` is a clean no-op and returns no outcome at all.
 
 ## Limit-Only Mode (Default)
 
@@ -1329,6 +1337,9 @@ The limit does not close these gaps:
   reservations of other working orders in the same slot, so until those orders
   close the projection under-counts them by that excess. A volume buy is sized
   at the reservation price, so a fill at a better price can also end above `L`.
+- Short-sale proceeds return to available cash when a fill covers the short, and
+  the projection does not see them, so the currency they are held in can end
+  above `L`.
 
 A `Reject` limit and a review limit can coexist on the same `(account, asset)`;
 each is evaluated independently. A `Reject` limit's breach rejects the order
@@ -1373,34 +1384,52 @@ check borrow availability, calculate margin or liquidate positions.
 
 The proceeds of the part of a sale that takes the position below zero are not
 free funds. The engine holds them apart, per asset and settlement currency,
-and only covering that short releases them. Selling 10 shares at 100 from a
-position of 4 credits 400 to available cash and holds 600 for the short of 6.
+until the short is covered or closed. Selling 10 shares at 100 from a position
+of 4 credits 400 to available cash and holds 600 for the short of 6.
 
-A buy within the open short is never refused for funds. It releases the share
-of the held proceeds that matches the covered quantity: covering 3 of 6 shares
-releases half, and the last cover releases whatever is left. The difference
-between the cover's cost and the released share settles in available cash. A
-cheaper cover leaves the gain there; a dearer one takes the shortfall from it,
-even below zero. Only the part of a buy beyond the open short needs available
-cash. A cover settling in another currency is paid from that currency's cash,
-while the held proceeds are released in their own currency.
+A buy needs no available cash for the part of the open short that the asset's
+`incoming` does not already cover; the rest goes through the ordinary funds
+check. Its fill releases the share of the held proceeds that matches the covered
+quantity: covering 3 of 6 shares releases half, and the last cover releases
+whatever is left. The difference between the cover's cost and the released share
+settles in available cash. A cheaper cover leaves the gain there; a dearer one
+takes the shortfall from it, even below zero. A cover settling in another
+currency is paid from that currency's cash, while the held proceeds are released
+in their own currency.
+
+An asset can also be short while it serves as a settlement or fee currency.
+Being paid in it for a trade in another asset covers the short like a buy does:
+short 1 ETH with 2000 USD held, selling owned BTC for 0.4 ETH releases 800 USD.
+Any other inflow - a fee rebate, proceeds released in that currency, a trade
+whose instrument settles in its own underlying - releases nothing while the
+asset stays short, and everything once it does not. Paying in the asset, or a
+fee in it, deepens the short and leaves the held proceeds as they are. After a
+fill, proceeds are held only for assets that are short.
 
 While available cash in a settlement currency is negative, a new short sale
 settling in it fails with `ShortSaleRestriction` in the order's funds mode:
 rejected in Enforce, marked in the review modes and allowed in TrackOnly.
 Ordinary buys in that currency fail the funds check as usual. A working cover
-holds its whole cost, so available cash can stay negative until it fills. An
-instrument that settles in its own underlying asset holds no proceeds apart.
+holds its whole cost, so available cash can stay negative until it fills. A
+sale of an instrument that settles in its own underlying asset adds no held
+proceeds and never fails with `ShortSaleRestriction`, and a buy of one goes
+through the ordinary funds check even when it covers a short.
 
 Every change of the held proceeds is reported on the shorted asset's outcome
 entry as `short proceeds`: the currency, a signed `delta` and an `absolute`
-amount. When one operation changes the proceeds in several currencies, the
+amount. One report can change the proceeds of several assets, each on its own
+entry. When one operation changes an asset's proceeds in several currencies, the
 first currency rides on the asset's entry and each further one on an extra
 entry for the same asset that carries only this field. A balance
 [account adjustment](Account-Adjustments) on the shorted asset corrects the
 held proceeds in one currency, as an absolute value or a delta. It is
 rejected when the result would be negative or would leave proceeds held for an
-asset that is not short. Account retirement refuses while proceeds are held.
+asset that is not short. Under `FullSync` a fill can release proceeds that a
+batch added. If the batch is then rejected and the proceeds still held do not
+cover what it takes back, the account is blocked, and the block details name the
+asset, the currency and the missing amount. An account that is already blocked
+keeps its cause, with this text added to the details. Account retirement refuses
+while proceeds are held.
 
 The [position projection](#position-limit) counts working sales. Where both
 limits apply, the smaller depth wins for that rule mode. The position limit
