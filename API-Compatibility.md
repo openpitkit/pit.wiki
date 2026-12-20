@@ -73,8 +73,52 @@ The package also exports `/package.json` for metadata. Importing files
 directly from `dist/` or calling the generated WebAssembly glue bypasses
 these entry points.
 
-## Upgrading from 0.12 to the development version
+## Upgrading from 0.12 to 0.13
 
+- **Execution reports.** `reserved_amount_before` replaces
+  `remaining_reserved_quantity`, and its meaning changes. The old value was the
+  quantity left after the report. Pass what was left before it, as a
+  `TradeAmount` of the order's own kind: a quantity for an order sized by
+  quantity, the unspent budget for an order sized by volume. See
+  [Pre-Trade Lock](Pre-Trade-Lock#why-spot-funds-needs-it) for the formulas.
+  - Rust: `HasReservedAmountBefore` in place of `HasRemainingReservedQuantity`,
+    and the `reserved_amount_before` field of `ExecutionReportFillDetails`.
+  - Python and C: `reserved_amount_before`.
+  - JavaScript, TypeScript, and C++: `reservedAmountBefore`.
+  - Go: `ReservedAmountBefore`, `SetReservedAmountBefore`, and
+    `UnsetReservedAmountBefore`.
+- **Money and quantity types.** `Price`, `Quantity`, `Volume`, `Notional`,
+  `Pnl`, `Fee`, `CashFlow`, and `PositionSize` no longer take or return binary
+  floats. Pass decimal strings, exact decimals, or integers, multiply and divide
+  by integers, and read values back as decimals or strings. `Leverage` keeps its
+  floating-point constructors. Removed:
+  - Rust: `from_f64`, `from_f64_rounded`, `checked_mul_f64`, `checked_div_f64`,
+    and `checked_rem_f64`.
+  - Python: `from_float`, `from_float_rounded`, and conversion with `float()`.
+    A `float` argument or operand raises `TypeError`.
+  - JavaScript and TypeScript: `fromFloat` and `fromFloatRounded`. A fractional
+    `number` operand throws `TypeError`.
+  - Go: the `New...FromFloat` and `New...FromFloatRounded` constructors, `Float`,
+    `CheckedMulFloat`, `CheckedDivFloat`, `CheckedRemFloat`, and
+    `ErrInvalidFloat`.
+  - C++: `FromDouble`, `FromDoubleRounded`, `ToDouble`, `CheckedMulFloat`,
+    `CheckedDivFloat`, and `CheckedRemFloat`.
+  - C: the `openpit_create_param_*_from_f64`,
+    `openpit_create_param_*_from_f64_rounded`, `openpit_param_*_to_f64`, and
+    `openpit_param_*_checked_*_f64` functions.
+- **Go getters and helpers.** These calls also return an error. Handle it at
+  each call:
+  - `model`: `Side`, `PositionSide`, `PositionEffect`, `Mode`, `Leverage`,
+    `ReduceOnly`, `ClosePosition`, `AutoBorrow`, `Confirmed`, `AlreadyHeld`, and
+    `Values` on the groups that hold them.
+  - `param`: `Side.Opposite`, `Side.Sign`, `PositionSide.Opposite`,
+    `PositionSize.OpenQuantity`, `PositionSize.CloseQuantity`,
+    `NewLeverageFromUint16`, `NewLeverageFromFloat32`, and `Choose` on
+    `TradeAmount` and `AdjustmentAmount`.
+  - `marketdata`: `Service.GetOptional`.
+
+  The zero value of `optional.Bool` is now unset instead of false. Set
+  `optional.False` where an omitted flag stood for an explicit false.
 - **Reference book.** Keep instrument registration and ID lookup. The
   settlement-scheme API is removed:
   - Rust: `SettlementScheme`, `SettlementLag`, `SettlementUnit`,
@@ -115,6 +159,13 @@ these entry points.
   Go builder still needs an initial choice. See
   [Market Data](Market-Data#synchronization) for the concurrency requirements.
 - **Python policies.** Replace `PolicyDecision` with
-  `openpit.pretrade.PolicyPreTradeResult` in main-stage callbacks. For
-  post-trade feedback, implement `apply_execution_report(self, ctx, report)`
-  and return a `PostTradeResult` or `None`. See [Policy API](Policy-API).
+  `openpit.pretrade.PolicyPreTradeResult` in main-stage callbacks. To accept an
+  order, return an empty iterable from the start stage and
+  `PolicyPreTradeResult.accept()` from the main stage. `None` from either raises
+  `TypeError`. From `apply_execution_report`, return a `PostTradeResult` or
+  `None`: `False` no longer stands for `None`. See [Policy API](Policy-API).
+- **Rust account outcomes.** `AccountOutcomeEntry` has a new public field,
+  `short_proceeds`. Set it to `None` in policies that build entries without
+  short-sale proceeds.
+- **C and C++.** Rebuild consumers against the 0.13.0 headers and native
+  runtime. The layout of public structures has changed.
